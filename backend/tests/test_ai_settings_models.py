@@ -1,17 +1,22 @@
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import httpx
 
 from app.models.ai_settings import AIProviderSetting
 from app.routers.ai_settings import (
     ProviderCreate,
+    ProviderProbeRequest,
     ProviderUpdate,
     _connection_value,
     _fetch_model_catalog,
     _get_effective_values,
     _merge_available_models,
     _parse_available_models,
+    _probe_provider_name,
+    probe_provider_connection,
+    probe_provider_models,
 )
 from pydantic import ValidationError
 
@@ -32,6 +37,66 @@ class _StaticResponseClient:
 
 
 class AISettingsModelCatalogTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unsaved_provider_probe_uses_protocol_without_persisting_a_provider(self):
+        self.assertEqual(_probe_provider_name('chat_completions'), 'chat-completions-probe')
+        self.assertEqual(_probe_provider_name('messages'), 'messages-probe')
+        self.assertEqual(_probe_provider_name('gemini_generate_content'), 'gemini-probe')
+
+        with patch(
+            'app.routers.ai_settings.validate_ai_provider_url',
+            new=AsyncMock(return_value='https://proxy.example/v1'),
+        ), patch(
+            'app.routers.ai_settings._fetch_model_catalog',
+            new=AsyncMock(return_value=['model-b', 'model-a', 'model-b']),
+        ) as fetch:
+            result = await probe_provider_models(
+                ProviderProbeRequest(
+                    api_protocol='chat_completions',
+                    api_key='sk-test',
+                    base_url='https://proxy.example/v1',
+                    model='model-a',
+                ),
+                current_user=SimpleNamespace(id=1),
+            )
+
+        self.assertEqual(result.models, ['model-b', 'model-a'])
+        fetch.assert_awaited_once_with(
+            'chat_completions',
+            'sk-test',
+            'https://proxy.example/v1',
+            'model-a',
+        )
+
+    async def test_unsaved_provider_probe_can_test_a_model_connection(self):
+        provider = SimpleNamespace(chat=AsyncMock(return_value='ok'))
+        with patch(
+            'app.routers.ai_settings.validate_ai_provider_url',
+            new=AsyncMock(return_value='https://proxy.example/v1'),
+        ), patch(
+            'app.ai.factory.AIProviderFactory.create_provider_from_settings',
+            return_value=provider,
+        ) as factory:
+            result = await probe_provider_connection(
+                ProviderProbeRequest(
+                    api_protocol='chat_completions',
+                    api_key='sk-test',
+                    base_url='https://proxy.example/v1',
+                    model='model-a',
+                ),
+                current_user=SimpleNamespace(id=1),
+            )
+
+        self.assertTrue(result.success)
+        self.assertEqual(result.model, 'model-a')
+        factory.assert_called_once_with(
+            provider_name='chat-completions-probe',
+            api_key='sk-test',
+            model='model-a',
+            base_url='https://proxy.example/v1',
+            api_protocol='chat_completions',
+        )
+        provider.chat.assert_awaited_once()
+
     async def test_provider_pricing_accepts_free_and_rejects_invalid_values(self):
         free = ProviderUpdate(
             input_price_per_million=0,
@@ -50,7 +115,7 @@ class AISettingsModelCatalogTests(unittest.IsolatedAsyncioTestCase):
 
         with patch("app.routers.ai_settings.httpx.AsyncClient", return_value=_StaticResponseClient(response)):
             models = await _fetch_model_catalog(
-                provider_name="openai-compatible",
+                api_protocol="chat_completions",
                 api_key="sk-test",
                 base_url="https://proxy.example/v1",
                 model_hint="gpt-4.1",
@@ -64,7 +129,7 @@ class AISettingsModelCatalogTests(unittest.IsolatedAsyncioTestCase):
         with patch("app.routers.ai_settings.httpx.AsyncClient", return_value=_StaticResponseClient(response)):
             with self.assertRaises(httpx.HTTPStatusError):
                 await _fetch_model_catalog(
-                    provider_name="openai-compatible",
+                    api_protocol="chat_completions",
                     api_key="bad-key",
                     base_url="https://proxy.example/v1",
                     model_hint="gpt-4.1",

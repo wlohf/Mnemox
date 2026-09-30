@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from sqlalchemy import event, select
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.database import Base, _configure_sqlite_connection
@@ -199,6 +199,56 @@ class ConceptGraphClosureTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await add_edge(session, self.owner, int(second.id), int(first.id), "prerequisite_of"))
             with self.assertRaises(LookupError):
                 await merge_concepts(session, self.owner, int(first.id), int(foreign.id))
+
+    async def test_undirected_relations_are_deduplicated_in_both_directions(self):
+        async with self.sessions() as session:
+            first = await upsert_concept(session, self.owner, "甲概念")
+            second = await upsert_concept(session, self.owner, "乙概念")
+            a, b = int(first.id), int(second.id)
+            self.assertTrue(await add_edge(session, self.owner, a, b, "related_to"))
+            self.assertFalse(await add_edge(session, self.owner, b, a, "related_to"))
+            self.assertTrue(await add_edge(session, self.owner, b, a, "contradicts"))
+            self.assertFalse(await add_edge(session, self.owner, a, b, "contradicts"))
+            # Directed types still allow one edge per direction.
+            self.assertTrue(await add_edge(session, self.owner, a, b, "part_of"))
+            self.assertTrue(await add_edge(session, self.owner, b, a, "part_of"))
+
+            await session.execute(
+                ConceptEdge.__table__.update()
+                .where(ConceptEdge.user_id == self.owner, ConceptEdge.edge_type == "related_to")
+                .values(review_status="rejected")
+            )
+            restored = await create_concept_relation(session, self.owner, b, a, "related_to")
+            self.assertTrue(restored["restored"])
+            self.assertEqual((restored["from_concept_id"], restored["to_concept_id"]), (a, b))
+            count = await session.scalar(
+                select(func.count(ConceptEdge.id)).where(
+                    ConceptEdge.user_id == self.owner, ConceptEdge.edge_type == "related_to",
+                )
+            )
+            self.assertEqual(count, 1)
+
+    async def test_recreating_a_rejected_relation_restores_it_but_still_blocks_cycles(self):
+        async with self.sessions() as session:
+            first = await upsert_concept(session, self.owner, "前置概念")
+            second = await upsert_concept(session, self.owner, "后续概念")
+            third = await upsert_concept(session, self.owner, "再后续概念")
+            await add_edge(
+                session, self.owner, int(first.id), int(second.id), "prerequisite_of", review_status="rejected",
+            )
+            rejected_id = await session.scalar(select(ConceptEdge.id).where(ConceptEdge.user_id == self.owner))
+
+            restored = await create_concept_relation(session, self.owner, int(first.id), int(second.id), "prerequisite_of")
+            self.assertEqual((restored["id"], restored["review_status"]), (rejected_id, "confirmed"))
+            with self.assertRaises(ValueError):
+                await create_concept_relation(session, self.owner, int(first.id), int(second.id), "prerequisite_of")
+
+            await create_concept_relation(session, self.owner, int(second.id), int(third.id), "prerequisite_of")
+            await add_edge(
+                session, self.owner, int(third.id), int(first.id), "prerequisite_of", review_status="rejected",
+            )
+            with self.assertRaises(ValueError):
+                await create_concept_relation(session, self.owner, int(third.id), int(first.id), "prerequisite_of")
 
     async def test_material_service_automatically_extracts_refreshes_and_forgets_concepts(self):
         async with self.sessions() as session:

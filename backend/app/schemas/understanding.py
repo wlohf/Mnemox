@@ -14,7 +14,7 @@ class EvidenceRef(StrictModel):
 
 
 class Condition(StrictModel):
-    field: Literal['task_type', 'local_hour', 'outcome', 'stop_reason', 'actual_minutes', 'planned_minutes']
+    field: Literal['task_type', 'local_hour', 'weekday', 'day_type', 'outcome', 'stop_reason', 'actual_minutes', 'planned_minutes']
     op: Literal['eq', 'ge', 'le'] = 'eq'
     value: str | float
 

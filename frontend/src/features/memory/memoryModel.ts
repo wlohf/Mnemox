@@ -31,6 +31,7 @@ export function categoryLabel(category: string | null | undefined): string {
 /** System bookkeeping and the aggregate profile blob are not user facts. */
 export function isUserFacing(m: Pick<MemoryItem, 'category' | 'memory_type' | 'memory_key'>): boolean {
   if (m.category === 'system') return false
+  if (m.category === 'coach_feedback') return false
   if (m.memory_type === 'profile') return false
   return !m.memory_key.startsWith('agent_learning_profile')
 }

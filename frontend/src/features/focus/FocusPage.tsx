@@ -17,6 +17,7 @@ import {
   toast,
 } from '../../ui'
 import { usePomodoroStore, type DateRange } from '../../stores/pomodoroStore'
+import { useAuthStore } from '../../stores/authStore'
 import { getCurrentQuote } from '../../services/motivationApi'
 import { uploadBackgroundImageStrict } from '../../services/imageApi'
 import { getApiErrorMessage, withAuthQuery } from '../../services/apiClient'
@@ -25,7 +26,7 @@ import { usePageChrome } from '../../app/shell/shellStore'
 import { qk } from '../../app/queryClient'
 import s from './focus.module.css'
 
-/* Reusable focus tasks live in localStorage (legacy keys preserved). */
+/* Reuse the account-scoped keys from the previous focus page. */
 const TASK_KEY = 'mnemox_pomodoro_focus_tasks'
 const SET_KEY = 'mnemox_pomodoro_task_sets'
 const DEFAULT_SET = 'default'
@@ -79,17 +80,24 @@ function clock(seconds: number) {
 
 type StopReason = 'early_done' | 'interrupted' | 'distracted'
 const STOP_REASONS: Array<{ value: StopReason; title: string; description: string }> = [
-  { value: 'early_done', title: '提前完成了', description: '任务做完了，状态不错。会被记为一次高效专注。' },
-  { value: 'interrupted', title: '临时有事，被打断了', description: '外部原因，不计入你的专注评估。' },
+  { value: 'early_done', title: '提前完成了', description: '记录实际用时和提前完成的原因。' },
+  { value: 'interrupted', title: '临时有事，被打断了', description: '保留本次用时，并标记为外部中断。' },
   { value: 'distracted', title: '状态不好，没学进去', description: '走神了。教练会帮你看看怎么调整下一轮。' },
 ]
 const STOP_TOAST: Record<StopReason, string> = {
-  early_done: '提前完成，已记为高效专注',
-  interrupted: '已记录为临时中断，不影响评估',
+  early_done: '已记录提前完成和实际用时',
+  interrupted: '已记录为临时中断',
   distracted: '没关系，先休息一下。教练会参考这次状态',
 }
 
 export function FocusPage() {
+  const accountId = useAuthStore(st => st.user?.id)
+  return <AccountFocusPage key={accountId ?? 'guest'} accountId={accountId ?? 'guest'} />
+}
+
+function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
+  const taskKey = `${TASK_KEY}:user:${accountId}`
+  const setKey = `${SET_KEY}:user:${accountId}`
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const coachAttemptId = params.get('coach_attempt')?.trim() || null
@@ -105,10 +113,10 @@ export function FocusPage() {
   const [stopReason, setStopReason] = useState<StopReason>('early_done')
   const [range, setRange] = useState<DateRange>('week')
   const [sets, setSets] = useState<TaskSet[]>(() => {
-    const list = readJson<TaskSet[]>(SET_KEY, [])
+    const list = readJson<TaskSet[]>(setKey, [])
     return list.some(x => x.id === DEFAULT_SET) ? list : [{ id: DEFAULT_SET, name: '待办', color: SWATCHES[0], createdAt: new Date(0).toISOString() }, ...list]
   })
-  const [tasks, setTasks] = useState<FocusTask[]>(() => readJson<FocusTask[]>(TASK_KEY, []))
+  const [tasks, setTasks] = useState<FocusTask[]>(() => readJson<FocusTask[]>(taskKey, []))
   const [activeSet, setActiveSet] = useState<string>('all')
   const [editing, setEditing] = useState<FocusTask | 'new' | null>(null)
   const [form, setForm] = useState({ title: '', minutes: 25, setId: DEFAULT_SET, color: SWATCHES[0] })
@@ -116,6 +124,7 @@ export function FocusPage() {
   const [newSet, setNewSet] = useState('')
   const [deleting, setDeleting] = useState<FocusTask | null>(null)
   const [uploading, setUploading] = useState(false)
+  const [syncing, setSyncing] = useState(false)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const quote = useQuery({ queryKey: qk.motivation, queryFn: () => getCurrentQuote(), staleTime: 30 * 60_000 })
 
@@ -127,8 +136,8 @@ export function FocusPage() {
   useEffect(() => {
     if (suggestedMinutes && !isRunning && !isPaused) setMinutes(suggestedMinutes)
   }, [isPaused, isRunning, suggestedMinutes])
-  useEffect(() => localStorage.setItem(SET_KEY, JSON.stringify(sets)), [sets])
-  useEffect(() => localStorage.setItem(TASK_KEY, JSON.stringify(tasks)), [tasks])
+  useEffect(() => localStorage.setItem(setKey, JSON.stringify(sets)), [sets, setKey])
+  useEffect(() => localStorage.setItem(taskKey, JSON.stringify(tasks)), [tasks, taskKey])
 
   const active = isRunning || isPaused
   const isBreak = timerMode === 'break'
@@ -371,6 +380,12 @@ export function FocusPage() {
       </section>
 
       <aside className={s.side}>
+        {st.lastSyncError && <Notice tone="warning" title="专注记录同步失败" actions={
+          <Button size="sm" loading={syncing} onClick={() => {
+            setSyncing(true)
+            void st.syncPendingRecords().then(() => st.refreshRecordsFromBackend()).finally(() => setSyncing(false))
+          }}>重试同步</Button>
+        }>{st.lastSyncError}。本机记录仍保留。</Notice>}
         <section className={s.panel} aria-labelledby="focus-tasks">
           <div className={s.panelHead}>
             <h2 id="focus-tasks" className={s.panelTitle}>

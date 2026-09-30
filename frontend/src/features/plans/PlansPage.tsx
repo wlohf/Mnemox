@@ -16,7 +16,7 @@ import {
   Sparkles,
   Undo2,
 } from 'lucide-react'
-import { Button, Confirm, Empty, IconButton, Notice, ProgressBar, Skeleton, toast } from '../../ui'
+import { Button, Empty, IconButton, Notice, ProgressBar, Skeleton, Textarea, toast } from '../../ui'
 import { listPlans, type PlanItem } from '../../services/planApi'
 import { generateDailyPlan } from '../../services/learningApi'
 import { generateFeynmanProbe, type FeynmanProbeResult } from '../../services/feynmanProbeApi'
@@ -30,6 +30,7 @@ import {
   checklistOf,
   dayTitle,
   isPlainDay,
+  mergeGenerated,
   monthGrid,
   monthRange,
   previewOf,
@@ -56,8 +57,9 @@ export function PlansPage() {
   const [probing, setProbing] = useState(false)
   const [probe, setProbe] = useState<FeynmanProbeResult | null>(null)
   const [newTask, setNewTask] = useState('')
-  const [confirmRegen, setConfirmRegen] = useState(false)
   const editorRef = useRef<MarkdownLiveEditorHandle | null>(null)
+  const activeDay = useRef(day)
+  activeDay.current = day
 
   // Keep the visible month on the selected day.
   useEffect(() => setMonth(day.slice(0, 7)), [day])
@@ -77,7 +79,8 @@ export function PlansPage() {
   const planByDay = useMemo(() => new Map((plans.data ?? []).map(p => [p.date, p])), [plans.data])
   const serverPlan = dayInRange ? planByDay.get(day) : single.data?.[0]
   const loadingDoc = dayInRange ? plans.isLoading : single.isLoading
-  const doc = usePlanDoc(day, loadingDoc ? undefined : serverPlan?.content ?? '', dayInRange ? rangeKey : ['plans', day, day])
+  const docError = dayInRange ? plans.isError : single.isError
+  const doc = usePlanDoc(day, serverPlan, !loadingDoc && !docError, dayInRange ? rangeKey : ['plans', day, day])
 
   const stats = statsOf(doc.content)
   const tasks = useMemo(() => checklistOf(doc.content), [doc.content])
@@ -104,19 +107,34 @@ export function PlansPage() {
     setRailOpen(false)
   }
 
-  const requestGenerate = () => {
-    if (doc.content.trim()) setConfirmRegen(true)
-    else void generate()
+  const setDoc = (next: string) => {
+    doc.setContent(next)
+    editorRef.current?.setMarkdown(next)
   }
 
+  // The server only drafts the plan; it is merged here and saved like any edit,
+  // so the learner's own notes and ticks are never overwritten.
   const generate = async () => {
     setGenerating(true)
     try {
-      await doc.flush()
+      if (!await doc.flush()) return
       const r = await generateDailyPlan(day)
-      doc.replaceFromServer(r.content || '')
-      void qc.invalidateQueries({ queryKey: ['plans'] })
-      toast.success(`已生成 ${r.item_count} 项计划`, { description: '根据你的目标、到期复习和最近的学习情况。' })
+      if (activeDay.current !== day) return
+      const before = doc.current()
+      const { content: next, added } = mergeGenerated(before, r.content || '')
+      if (added === 0) {
+        toast.info('没有新的事项', { description: '生成的事项都已经在这一天的计划里了。' })
+        return
+      }
+      setDoc(next)
+      if (before.trim()) {
+        toast.success(`已补充 ${added} 项`, {
+          description: '加在原有事项后面，你写的内容和勾选都保留着。',
+          actions: [{ label: '撤销', onClick: () => setDoc(before) }],
+        })
+      } else {
+        toast.success(`已生成 ${added} 项计划`, { description: '根据你的目标、到期复习和最近的学习情况。' })
+      }
     } catch (error) {
       toast.error(getApiErrorMessage(error, '生成计划失败'))
     } finally {
@@ -226,11 +244,22 @@ export function PlansPage() {
             </Button>
           )}
           <span className={s.spacer} />
-          <SaveIndicator state={doc.state} error={doc.error} onRetry={() => void doc.flush()} />
+          <SaveIndicator state={doc.state} error={doc.error} onRetry={() => void doc.retry()} />
         </div>
 
         <div className={s.docScroll}>
           <div className={s.page}>
+            {doc.state === 'conflict' && (
+              <Notice tone="warning" title="服务器计划已更新，本机草稿仍保留" className={s.draft}>
+                <p>请先核对两份内容。合并时采用服务器最新的任务关联，本机草稿会完整保留供你整理。</p>
+                {doc.conflict ? <>
+                  <Textarea aria-label="服务器最新计划" readOnly value={doc.conflict.content} rows={5} />
+                  <Button size="sm" onClick={() => { doc.keepBoth(); editorRef.current?.setMarkdown(doc.current()) }}>保留两份并继续编辑</Button>
+                </> : <Button size="sm" onClick={() => void doc.retry()}>重新读取服务器计划</Button>}
+                {doc.error && <p role="alert">{doc.error}</p>}
+              </Notice>
+            )}
+            {doc.restored && doc.state !== 'conflict' && <Notice tone="ink" className={s.draft}>已恢复本机未保存的草稿，请核对后保存。</Notice>}
             {(draft.data || draft.isLoading) && (
               <Notice
                 tone="ink"
@@ -257,8 +286,8 @@ export function PlansPage() {
             </header>
 
             <div className={s.dateActions}>
-              <Button variant={stats.total === 0 ? 'primary' : 'secondary'} icon={<Sparkles />} loading={generating} onClick={requestGenerate}>
-                {stats.total === 0 ? 'AI 排这一天' : '重新生成'}
+              <Button variant={stats.total === 0 ? 'primary' : 'secondary'} icon={<Sparkles />} loading={generating} disabled={loadingDoc || docError || doc.state === 'conflict'} onClick={() => void generate()}>
+                {stats.total === 0 ? 'AI 排这一天' : 'AI 补充事项'}
               </Button>
               <Button variant="ghost" icon={<ScanEye />} loading={probing} onClick={() => void runProbe()}>
                 明镜追问
@@ -268,7 +297,7 @@ export function PlansPage() {
               </Button>
             </div>
 
-            {loadingDoc ? (
+            {docError ? <Notice tone="danger" title="计划没能加载" actions={<Button size="sm" onClick={() => void (dayInRange ? plans.refetch() : single.refetch())}>重试</Button>}>本机草稿仍保留，加载成功后可继续编辑。</Notice> : loadingDoc ? (
               <div className={s.skel} aria-busy="true" aria-label="正在加载计划">
                 <Skeleton height={120} radius={12} />
                 <Skeleton height={16} width="70%" />
@@ -352,27 +381,19 @@ export function PlansPage() {
           </div>
         </div>
       </section>
-      <Confirm
-        open={confirmRegen}
-        onOpenChange={setConfirmRegen}
-        title="重新生成这一天的计划？"
-        description="AI 会按你现在的目标和复习情况重新排一版，替换当前内容。已勾选的进度不会保留。"
-        confirmLabel="重新生成"
-        onConfirm={generate}
-      />
     </div>
   )
 }
 
 function SaveIndicator({ state, error, onRetry }: { state: string; error: string | null; onRetry: () => void }) {
-  const text = state === 'saving' ? '正在保存' : state === 'dirty' ? '有改动' : state === 'error' ? error || '保存失败' : '已保存'
+  const text = state === 'saving' ? '正在保存' : state === 'dirty' ? '有改动' : state === 'conflict' ? '等待处理冲突' : state === 'error' ? error || '保存失败' : '已保存'
   return (
     <span className={s.save} data-state={state} role="status">
       <i aria-hidden />
       {text}
-      {state === 'error' && (
+      {(state === 'error' || state === 'dirty') && (
         <Button size="sm" variant="ghost" onClick={onRetry}>
-          重试
+          {state === 'dirty' ? '保存' : '重试'}
         </Button>
       )}
     </span>
@@ -552,4 +573,3 @@ function ProbePanel({ probe, onAppend, onDismiss }: { probe: FeynmanProbeResult;
     </section>
   )
 }
-

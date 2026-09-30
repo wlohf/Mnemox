@@ -1,10 +1,9 @@
-/* Legacy stylesheet for screens not yet rebuilt on the Mnemox UI kit. */
+/* Compatibility styles for shared legacy components and the archived pages. */
 
 /*
  * Legacy variable bridge: maps the old background, text and brand variables
- * onto the Mnemox design tokens (design/tokens.css) so screens that have not
- * been rebuilt yet inherit the new palette. Ant Design itself receives literal
- * hex values from app/LegacyBoundary.tsx.
+ * onto the Mnemox design tokens (design/tokens.css). Routed pages use the
+ * Mnemox UI kit; shared legacy components still need these variable aliases.
  */
 :root {
   font-family: var(--mx-font-sans);

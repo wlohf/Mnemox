@@ -16,12 +16,14 @@ class AIProvider(ABC):
         input_price_per_million: Optional[float] = None,
         output_price_per_million: Optional[float] = None,
         provider_name: Optional[str] = None,
+        api_protocol: Optional[str] = None,
     ):
         self.api_key = api_key
         self.model = model
         self.max_context_tokens = max_context_tokens
         self.max_output_tokens = max_output_tokens or 4096
         self.provider_name = (provider_name or self.__class__.__name__).strip()
+        self.api_protocol = (api_protocol or getattr(self, "api_protocol", "")).strip()
         self.input_price_per_million = self._price_decimal(input_price_per_million)
         self.output_price_per_million = self._price_decimal(output_price_per_million)
         self._last_usage: Dict[str, Any] = {}
@@ -95,6 +97,18 @@ class AIProvider(ABC):
         """Release resources owned by one extraction run (if any)."""
         return None
 
+    def supports_streaming(self) -> bool:
+        """Whether this adapter supports streaming text responses."""
+        return True
+
+    def supports_tool_calling(self) -> bool:
+        """Whether Mnemox has a native tool-calling loop for this adapter."""
+        return False
+
+    def supports_native_web_search(self) -> bool:
+        """Whether the remote protocol exposes a provider-hosted web search tool."""
+        return False
+
     def supports_web_search(self) -> bool:
         """Whether this provider can answer with web search enabled."""
         return False
@@ -102,6 +116,17 @@ class AIProvider(ABC):
     def supports_structured_output(self) -> bool:
         """Whether the provider exposes a native strict-schema response mode."""
         return False
+
+    def capabilities(self) -> Dict[str, bool]:
+        """Return runtime capabilities implemented by the concrete adapter."""
+        return {
+            "chat": True,
+            "streaming": self.supports_streaming(),
+            "tool_calling": self.supports_tool_calling(),
+            "structured_output": self.supports_structured_output(),
+            "native_web_search": self.supports_native_web_search(),
+            "web_search": self.supports_web_search(),
+        }
 
     async def chat_structured(
         self,

@@ -474,17 +474,28 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.titleActions,
 .topbarSlot {
   display: flex;
   align-items: center;
   gap: 0.25rem;
   min-width: 0;
 }
+.titleActions {
+  flex: none;
+}
 .topbarEnd {
   display: flex;
   align-items: center;
   gap: 0.25rem;
   margin-left: auto;
+}
+.localeToggle {
+  min-width: 3.7rem;
+  padding-inline: 0.5rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 .vDivider {
   width: 1px;

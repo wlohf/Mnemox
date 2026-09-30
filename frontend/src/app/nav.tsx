@@ -14,6 +14,7 @@ import {
   Sunrise,
   Target,
   Timer,
+  Waypoints,
 } from 'lucide-react'
 
 /*
@@ -22,7 +23,7 @@ import {
  *   今天 / 教练对话            — where the day starts
  *   学习  复习 · 错题 · 笔记 · 资料 · 卡片
  *   规划  计划 · 目标 · 专注
- *   洞察  掌握度 · 学习报告 · 长期记忆
+ *   洞察  掌握度 · 知识图谱 · 学习报告 · 长期记忆
  * Every legacy route the backend deep-links to (/review, /goals, /pomodoro …)
  * stays a first-class path.
  */
@@ -74,6 +75,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: '洞察',
     items: [
       { key: 'mastery', path: '/mastery', label: '掌握度', icon: <Grid3x3 />, match: ['/progress', '/knowledge-lab'] },
+      { key: 'graph', path: '/graph', label: '知识图谱', icon: <Waypoints /> },
       { key: 'report', path: '/eda', label: '学习报告', icon: <ChartNoAxesColumn />, match: ['/profile'] },
       { key: 'memory', path: '/memory', label: '长期记忆', icon: <Brain />, badgeKey: 'memoryPending' },
     ],

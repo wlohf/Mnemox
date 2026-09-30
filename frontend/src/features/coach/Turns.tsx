@@ -91,6 +91,7 @@ export const UserTurn = memo(function UserTurn({
 export const CoachTurn = memo(function CoachTurn({
   content,
   streaming,
+  status,
   last,
   context,
   onRegenerate,
@@ -99,6 +100,7 @@ export const CoachTurn = memo(function CoachTurn({
 }: {
   content: string
   streaming?: boolean
+  status?: ChatMessage['status']
   last?: boolean
   context?: TurnContext
   onRegenerate?: () => void
@@ -106,6 +108,7 @@ export const CoachTurn = memo(function CoachTurn({
   onQuote?: () => void
 }) {
   const [copied, setCopied] = useState(false)
+  const incomplete = !streaming && (status === 'interrupted' || status === 'streaming')
   return (
     <div className={s.turnCoach} data-last={last || undefined}>
       <span className={s.seal} aria-hidden>
@@ -114,7 +117,7 @@ export const CoachTurn = memo(function CoachTurn({
       <div className={s.coachBody}>
         {content ? (
           <Prose streaming={streaming}>{content}</Prose>
-        ) : (
+        ) : incomplete ? <p>这次回复未能生成正文。</p> : (
           <span className={s.thinking} role="status">
             <span className={s.thinkingDots} aria-hidden>
               <i />
@@ -124,8 +127,9 @@ export const CoachTurn = memo(function CoachTurn({
             正在查阅你的学习记录…
           </span>
         )}
+        {incomplete && <p className={s.incomplete} role="status">未完成的回复 · 已保留收到的内容，可以重新生成。</p>}
         {context && !streaming && <Consulted context={context} />}
-        {!streaming && content && (
+        {!streaming && (content || incomplete) && (
           <div className={s.coachTools}>
             <IconButton
               label={copied ? '已复制' : '复制'}

@@ -451,6 +451,18 @@ class OpenAIProviderWebSearchTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(chunks, ["answer"])
 
+    def test_tool_choice_without_tools_error_is_treated_as_tool_unsupported(self):
+        provider = OpenAIProvider(
+            api_key="test",
+            model="gpt-4o",
+            base_url="https://relay.example/v1",
+        )
+        error = ValueError(
+            "Invalid request_content: A tool_choice was set on the request but no tools were specified."
+        )
+
+        self.assertTrue(provider._looks_like_tool_unsupported_error(error))
+
     async def test_openai_compatible_tool_unsupported_raises_fallback_signal(self):
         provider = OpenAIProvider(
             api_key="test",

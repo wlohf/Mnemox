@@ -52,6 +52,8 @@
 
 实施依次推进 DI-0 → DI-1 → DI-2 → DI-3 → DI-4，每阶段保留回归与回滚。DI-0 同时定义后续阶段的评测格式；真实长期观察不能用合成数据替代。
 
+2026-09-29 工作区补充：统一 Context Builder、按任务情境消费假设、共享 Memory 筛选、可重建的长期推断视图，以及真实资料/回答评测入口。假设不会自动成为 confirmed fact；DI-2 仍等待真实模型质量与费用验收。实现与验证见[本轮记录](updates/2026/2026-09-29_context-memory-quality.md)，用户后续测试见[验收指南](evaluation/context-rag-acceptance.md)。
+
 本方向扩展 Stage 7 的产品目标，不撤销历史 benchmark，也不因文档确认就启用图服务。默认 SQL 与 Graphiti 独立可选边界继续保留；新能力按用户任务收益、正确性、运行成本和可恢复性验收，不能仅用同类查询速度决定是否实现。阶段状态只在本节维护，实施计划不复制第二份完成清单。
 
 ## 1. 轨道总览
@@ -193,7 +195,7 @@ venv/bin/python evaluate_entity_resolution.py --summary-only
 
 | 事项 | 说明 |
 | --- | --- |
-| MCP Server | 暴露画像/图谱/错题/复习状态给外部 AI 客户端 |
+| MCP Server | 按 [ChatGPT MCP 学习桥接方案](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md) 推进：先验证普通聊天模式 PoC，再暴露学习上下文并实现原生 Conversation 同步、滚动窗口补洞、幂等去重与结构化记忆候选；图谱 Widget 后置 |
 | 语音 | TTS 朗读激励与提醒 → 按住说话 STT → 全双工对话（依次评估） |
 | AnkiConnect | 评估用真 Anki 承载复习界面 |
 | 一键 Demo | 示例数据 + 快速体验（沿用需求基线 P2） |

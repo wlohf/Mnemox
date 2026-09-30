@@ -8,8 +8,8 @@
  *   mastery   → a five-step green scale for learning state
  * Semantic success / warning / danger are reserved for real feedback.
  *
- * Tokens live on :root so Radix portals inherit them. Typography defaults are
- * applied by .mx-app (see base.css) so legacy screens keep their own rem base.
+ * Tokens live on :root so Radix portals inherit them. Global typography and
+ * element defaults live in base.css; individual components own their styles.
  */
 
 :root {
@@ -129,9 +129,10 @@
   --mx-z-sticky: 10;
   --mx-z-dock: 20;
   --mx-z-drawer: 40;
-  --mx-z-dropdown: 50;
   --mx-z-overlay: 60;
   --mx-z-modal: 61;
+  /* Popovers, menus and selects are portaled and may open from inside a dialog. */
+  --mx-z-dropdown: 65;
   --mx-z-toast: 70;
   --mx-z-tooltip: 80;
 

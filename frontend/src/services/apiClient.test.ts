@@ -8,6 +8,7 @@ vi.mock('antd', () => ({
 }))
 
 import { apiFetch, getApiErrorMessage } from './apiClient'
+import { useLocaleStore } from '../i18n'
 import { getDashboard } from './learningApi'
 import { getAllProviders, retryRetrievalProjection } from './aiSettingsApi'
 import { startPomodoro } from './pomodoroApi'
@@ -32,6 +33,7 @@ function mockFetchResponse(status: number, body: unknown) {
 describe('apiFetch error handling', () => {
   beforeEach(() => {
     localStorage.clear()
+    useLocaleStore.getState().setLocale('zh-CN')
     vi.restoreAllMocks()
   })
 
@@ -151,6 +153,17 @@ describe('apiFetch error handling', () => {
     await expect(listReviewTasks()).rejects.toMatchObject({
       status: 500,
       message: '复习服务失败',
+    })
+  })
+
+  it('localizes Chinese backend system errors without translating response data', async () => {
+    useLocaleStore.getState().setLocale('en-US')
+    mockFetchResponse(404, { detail: '资料不存在' })
+
+    await expect(apiFetch('/api/materials/404')).rejects.toMatchObject({
+      status: 404,
+      message: 'The requested item was not found.',
+      detail: '资料不存在',
     })
   })
 

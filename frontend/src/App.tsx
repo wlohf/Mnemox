@@ -1,13 +1,11 @@
-import { lazy, useEffect, type ReactNode } from 'react'
+import { lazy, useEffect } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { Toaster, TooltipProvider, toast } from './ui'
 import { queryClient } from './app/queryClient'
 import { AppShell } from './app/shell/AppShell'
 import { useUpdateCheck } from './app/shell/globalBehaviours'
-import { LegacyBoundary } from './app/LegacyBoundary'
 import { setNotifySink } from './services/notify'
-import './app/legacy.css'
 import { syncEngine } from './sync/SyncEngine'
 import { notesSyncAdapter } from './sync/adapters/notesSyncAdapter'
 import { goalsSyncAdapter } from './sync/adapters/goalsSyncAdapter'
@@ -34,12 +32,11 @@ const CardsPage = lazy(() => import('./features/cards/CardsPage').then(m => ({ d
 const MemoryPage = lazy(() => import('./features/memory/MemoryPage').then(m => ({ default: m.MemoryPage })))
 const PlansPage = lazy(() => import('./features/plans/PlansPage').then(m => ({ default: m.PlansPage })))
 const MasteryPage = lazy(() => import('./features/mastery/MasteryPage').then(m => ({ default: m.MasteryPage })))
+const GraphPage = lazy(() => import('./features/graph/GraphPage').then(m => ({ default: m.GraphPage })))
 const ReportPage = lazy(() => import('./features/report/ReportPage').then(m => ({ default: m.ReportPage })))
-
-// Screens still on the legacy stack; rendered inside the new shell.
-const ProgressEnginePage = lazy(() => import('./pages/ProgressEnginePage').then(m => ({ default: m.ProgressEnginePage })))
-const AgentPage = lazy(() => import('./pages/AgentPage').then(m => ({ default: m.AgentPage })))
-const KnowledgeLabPage = lazy(() => import('./pages/KnowledgeLabPage').then(m => ({ default: m.KnowledgeLabPage })))
+const ProgressPage = lazy(() => import('./features/progress/ProgressPage').then(m => ({ default: m.ProgressPage })))
+const AgentPage = lazy(() => import('./features/agent/AgentPage').then(m => ({ default: m.AgentPage })))
+const KnowledgeLabPage = lazy(() => import('./features/knowledgeLab/KnowledgeLabPage').then(m => ({ default: m.KnowledgeLabPage })))
 
 // Route services' notifications into the new toast system.
 setNotifySink((level, text) => {
@@ -48,8 +45,6 @@ setNotifySink((level, text) => {
   else if (level === 'success') toast.success(text)
   else toast.info(text)
 })
-
-const legacy = (node: ReactNode) => <LegacyBoundary>{node}</LegacyBoundary>
 
 function ScrollReset() {
   const { pathname } = useLocation()
@@ -106,15 +101,16 @@ function App() {
               <Route path="/materials" element={<MaterialsPage />} />
               <Route path="/memory" element={<MemoryPage />} />
               <Route path="/mastery" element={<MasteryPage />} />
-              <Route path="/progress" element={legacy(<ProgressEnginePage />)} />
+              <Route path="/graph" element={<GraphPage />} />
+              <Route path="/progress" element={<ProgressPage />} />
               <Route path="/profile" element={<Navigate to="/eda#profile" replace />} />
               <Route path="/prompts" element={<SettingsRedirect section="prompts" />} />
               <Route path="/eda" element={<ReportPage />} />
               <Route path="/intervention" element={<Navigate to="/eda?tab=intervention" replace />} />
-              <Route path="/agent" element={legacy(<AgentPage />)} />
+              <Route path="/agent" element={<AgentPage />} />
               <Route path="/anki" element={<CardsPage />} />
               <Route path="/plans" element={<PlansPage />} />
-              <Route path="/knowledge-lab" element={legacy(<KnowledgeLabPage />)} />
+              <Route path="/knowledge-lab" element={<KnowledgeLabPage />} />
             </Route>
             <Route path="*" element={<Navigate to="/today" replace />} />
           </Routes>

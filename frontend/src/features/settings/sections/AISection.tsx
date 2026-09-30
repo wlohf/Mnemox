@@ -4,11 +4,14 @@ import { ChevronDown, Plus, Search, Trash2, Zap } from 'lucide-react'
 import {
   Badge,
   Button,
+  Checkbox,
   Confirm,
   Dialog,
   Field,
+  IconButton,
   Input,
   Notice,
+  Popover,
   Select,
   SwitchField,
   toast,
@@ -21,6 +24,8 @@ import {
   getRoutingSettings,
   getSearchSettings,
   notifyAIProvidersUpdated,
+  probeProviderConnection,
+  probeProviderModels,
   reindexAllRagMaterials,
   searchProviderModels,
   setActiveProvider,
@@ -32,6 +37,7 @@ import {
   updateRagSettings,
   updateRoutingSetting,
   updateSearchSettings,
+  type AIProtocol,
   type AIProvider,
   type SearchSettings,
   type TestResult,
@@ -50,12 +56,145 @@ const WEB_MODES: Array<{ value: WebSearchMode; label: string }> = [
   { value: 'local_fallback', label: 'DuckDuckGo / Bing' },
 ]
 
+const PROTOCOL_OPTIONS: Array<{ value: AIProtocol; label: string; hint: string }> = [
+  { value: 'chat_completions', label: 'OpenAI Chat Completions', hint: '/v1/chat/completions · 兼容中转最常见' },
+  { value: 'responses', label: 'OpenAI Responses', hint: '/v1/responses · OpenAI 新协议' },
+  { value: 'messages', label: 'Anthropic Messages', hint: '/v1/messages · Claude 兼容' },
+  { value: 'gemini_generate_content', label: 'Gemini GenerateContent', hint: 'Google Gemini 原生协议' },
+]
+
+const protocolLabel = (protocol: AIProtocol) =>
+  PROTOCOL_OPTIONS.find(item => item.value === protocol)?.label ?? protocol
+
 const splitModels = (v: string) =>
   Array.from(new Set(v.split(/[,，\s]+/).map(x => x.trim()).filter(Boolean)))
 
 function numOrNull(v: string): number | null {
   const n = Number(v)
   return v.trim() && Number.isFinite(n) && n > 0 ? n : null
+}
+
+function ModelTools({
+  id,
+  value,
+  onValueChange,
+  catalog,
+  selected,
+  onSelectedChange,
+  open,
+  onOpenChange,
+  onSearch,
+  onTest,
+  preferredTestModel,
+  searching,
+  testing,
+}: {
+  id: string
+  value: string
+  onValueChange: (value: string) => void
+  catalog: string[]
+  selected: string[]
+  onSelectedChange: (models: string[]) => void
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onSearch: () => void | Promise<void>
+  onTest: (model: string) => void | Promise<void>
+  preferredTestModel?: string
+  searching: boolean
+  testing: boolean
+}) {
+  const selectedSet = new Set(selected)
+  const testOptions = useMemo(
+    () => Array.from(new Set([preferredTestModel, ...catalog, ...splitModels(value)].map(item => (item || '').trim()).filter(Boolean))),
+    [preferredTestModel, catalog, value],
+  )
+  const [testModel, setTestModel] = useState('')
+
+  useEffect(() => {
+    if (testModel && testOptions.includes(testModel)) return
+    const preferred = (preferredTestModel || '').trim()
+    setTestModel(preferred && testOptions.includes(preferred) ? preferred : (testOptions[0] || ''))
+  }, [preferredTestModel, testModel, testOptions])
+  const updateSelection = (next: string[]) => {
+    onSelectedChange(next)
+    onValueChange(next.join(', '))
+  }
+  const toggle = (model: string, checked: boolean) => {
+    const next = checked
+      ? catalog.filter(item => item === model || selectedSet.has(item))
+      : selected.filter(item => item !== model)
+    updateSelection(next)
+  }
+
+  return (
+    <div className={s.modelToolsRow}>
+      <Input
+        id={id}
+        value={value}
+        onChange={event => {
+          const nextValue = event.target.value
+          onValueChange(nextValue)
+          const typed = new Set(splitModels(nextValue))
+          onSelectedChange(catalog.filter(item => typed.has(item)))
+        }}
+      />
+      <Popover
+        open={open}
+        onOpenChange={onOpenChange}
+        align="end"
+        width={320}
+        trigger={
+          <Button size="sm" icon={<Search />} loading={searching} disabled={searching} onClick={() => void onSearch()}>
+            搜索模型
+          </Button>
+        }
+      >
+        <div className={s.modelCatalog}>
+          <div className={s.modelCatalogHead}>
+            <div>
+              <strong>可用模型</strong>
+              <span>{searching ? '正在获取…' : catalog.length ? `已选 ${selected.length} / ${catalog.length}` : '暂无结果'}</span>
+            </div>
+            {catalog.length > 0 && (
+              <div className={s.modelCatalogActions}>
+                <Button size="sm" variant="ghost" onClick={() => updateSelection([...catalog])}>全选</Button>
+                <Button size="sm" variant="ghost" onClick={() => updateSelection([])}>清空</Button>
+              </div>
+            )}
+          </div>
+          {catalog.length > 0 ? (
+            <>
+              <div className={s.modelCatalogList}>
+                {catalog.map(item => (
+                  <Checkbox
+                    key={item}
+                    checked={selectedSet.has(item)}
+                    onCheckedChange={checked => toggle(item, checked)}
+                    label={<span className={s.modelCatalogName}>{item}</span>}
+                  />
+                ))}
+              </div>
+            </>
+          ) : (
+            <p className={s.modelCatalogEmpty}>{searching ? '正在向供应商查询模型列表…' : '没有返回可选模型，请检查 API Key 和 Base URL。'}</p>
+          )}
+        </div>
+      </Popover>
+      <div className={s.modelTestSelect}>
+        <Select
+          size="sm"
+          ariaLabel="选择要测试的模型"
+          value={testModel || undefined}
+          placeholder="选择测试模型"
+          onValueChange={setTestModel}
+          options={testOptions.map(item => ({ value: item, label: item }))}
+        />
+      </div>
+      <Button size="sm" icon={<Zap />} loading={testing} disabled={testing || !testModel} onClick={() => void onTest(testModel)}>
+        测试模型
+      </Button>
+    </div>
+  )
 }
 
 export function AISection() {
@@ -194,6 +333,7 @@ function ProviderCard({
 }) {
   const [apiKey, setApiKey] = useState('')
   const [clearKey, setClearKey] = useState(false)
+  const [apiProtocol, setApiProtocol] = useState<AIProtocol>(provider.api_protocol)
   const [baseUrl, setBaseUrl] = useState(provider.base_url)
   const [model, setModel] = useState(provider.model)
   const [models, setModels] = useState((provider.available_models ?? []).join(', '))
@@ -204,12 +344,17 @@ function ProviderCard({
   const [busy, setBusy] = useState<'save' | 'test' | 'search' | 'toggle' | null>(null)
   const [result, setResult] = useState<TestResult | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [catalogOpen, setCatalogOpen] = useState(false)
+  const [catalog, setCatalog] = useState<string[]>([])
+  const [selectedCatalog, setSelectedCatalog] = useState<string[]>(provider.available_models ?? [])
 
   useEffect(() => {
+    setApiProtocol(provider.api_protocol)
     setBaseUrl(provider.base_url)
     setModel(provider.model)
     setModels((provider.available_models ?? []).join(', '))
-  }, [provider.base_url, provider.model, provider.available_models])
+    setSelectedCatalog(provider.available_models ?? [])
+  }, [provider.api_protocol, provider.base_url, provider.model, provider.available_models])
 
   const keyPayload = () => (clearKey ? { api_key: '' } : apiKey.trim() ? { api_key: apiKey.trim() } : {})
 
@@ -219,6 +364,7 @@ function ProviderCard({
       const available = splitModels(models)
       const saved = await updateProvider(provider.provider_name, {
         ...keyPayload(),
+        api_protocol: apiProtocol,
         base_url: baseUrl.trim(),
         model: model.trim(),
         available_models: available,
@@ -238,11 +384,11 @@ function ProviderCard({
     }
   }
 
-  const test = async () => {
+  const test = async (targetModel: string) => {
     setBusy('test')
     setResult(null)
     try {
-      const r = await testProvider(provider.provider_name, { ...keyPayload(), base_url: baseUrl.trim() || undefined, model: model.trim() || undefined })
+      const r = await testProvider(provider.provider_name, { ...keyPayload(), api_protocol: apiProtocol, base_url: baseUrl.trim() || undefined, model: targetModel || undefined })
       setResult(r)
     } catch (e) {
       setResult({ success: false, message: getApiErrorMessage(e, '连接失败') })
@@ -253,12 +399,17 @@ function ProviderCard({
 
   const search = async () => {
     setBusy('search')
+    setResult(null)
     try {
-      const r = await searchProviderModels(provider.provider_name, { ...keyPayload(), base_url: baseUrl.trim() || undefined, model_hint: model.trim() || undefined })
-      const merged = Array.from(new Set([...splitModels(models), ...r.models]))
-      setModels(merged.join(', '))
-      toast.success(`找到 ${r.models.length} 个模型`, { description: '保存后才会出现在对话的模型列表里。' })
+      const r = await searchProviderModels(provider.provider_name, { ...keyPayload(), api_protocol: apiProtocol, base_url: baseUrl.trim() || undefined, model_hint: model.trim() || undefined })
+      const found = Array.from(new Set(r.models.map(item => item.trim()).filter(Boolean)))
+      const current = new Set(splitModels(models))
+      setCatalog(found)
+      setSelectedCatalog(found.filter(item => current.has(item)))
+      setCatalogOpen(true)
+      toast.success(`找到 ${found.length} 个模型`, { description: '请选择需要加入可选模型的项目，也可以使用“全选”。' })
     } catch (e) {
+      setCatalogOpen(false)
       toast.error(getApiErrorMessage(e, '搜索模型失败'))
     } finally {
       setBusy(null)
@@ -280,16 +431,21 @@ function ProviderCard({
   const configured = Boolean(provider.api_key_masked)
   return (
     <div className={s.provider} data-open={open || undefined}>
-      <button type="button" className={s.providerHead} onClick={onToggle} aria-expanded={open}>
-        <span className={s.providerDot} data-on={(configured && provider.enabled) || undefined} aria-hidden />
-        <span className={s.providerName}>
-          <strong>{provider.display_name}</strong>
-          <span>{configured ? `${provider.model || '未设置默认模型'} · Key ${provider.api_key_masked}` : '未配置 API Key'}</span>
-        </span>
-        {provider.is_active && <Badge tone="ink">默认</Badge>}
-        {configured && !provider.enabled && <Badge>已停用</Badge>}
-        <ChevronDown className={s.providerChevron} aria-hidden />
-      </button>
+      <div className={s.providerHead}>
+        <button type="button" className={s.providerToggle} onClick={onToggle} aria-expanded={open}>
+          <span className={s.providerDot} data-on={(configured && provider.enabled) || undefined} aria-hidden />
+          <span className={s.providerName}>
+            <strong>{provider.display_name}</strong>
+            <span>{configured ? `${protocolLabel(provider.api_protocol)} · ${provider.model || '未设置默认模型'} · Key ${provider.api_key_masked}` : `${protocolLabel(provider.api_protocol)} · 未配置 API Key`}</span>
+          </span>
+          {provider.is_active && <Badge tone="ink">默认</Badge>}
+          {configured && !provider.enabled && <Badge>已停用</Badge>}
+          <ChevronDown className={s.providerChevron} aria-hidden />
+        </button>
+        <IconButton label={`删除 ${provider.display_name}`} size="sm" noTooltip onClick={() => setDeleting(true)}>
+          <Trash2 />
+        </IconButton>
+      </div>
       {open && (
         <div className={s.providerBody}>
           <SwitchField label="启用" description="停用后不会出现在对话的模型列表里，已保存的配置保留。" checked={provider.enabled} disabled={busy === 'toggle'} onCheckedChange={v => void toggleEnabled(v)} />
@@ -307,26 +463,41 @@ function ProviderCard({
           >
             <Input id={`key-${provider.provider_name}`} type="password" autoComplete="off" value={apiKey} disabled={clearKey} placeholder={configured ? '••••••••' : 'sk-…'} onChange={e => setApiKey(e.target.value)} />
           </Field>
+          <Field label="API 协议">
+            <div className={s.halfControl}>
+              <Select
+                ariaLabel={`${provider.display_name} API 协议`}
+                value={apiProtocol}
+                onValueChange={value => setApiProtocol(value as AIProtocol)}
+                options={PROTOCOL_OPTIONS}
+              />
+            </div>
+          </Field>
           <Field label="Base URL" htmlFor={`url-${provider.provider_name}`}>
             <Input id={`url-${provider.provider_name}`} value={baseUrl} onChange={e => setBaseUrl(e.target.value)} />
           </Field>
-          <div className={s.grid2}>
-            <Field label="默认模型" htmlFor={`model-${provider.provider_name}`}>
+          <Field label="默认模型" htmlFor={`model-${provider.provider_name}`}>
+            <div className={s.halfControl}>
               <Input id={`model-${provider.provider_name}`} value={model} onChange={e => setModel(e.target.value)} />
-            </Field>
-            <Field label="可选模型" hint="逗号分隔；会出现在对话的模型菜单里" htmlFor={`models-${provider.provider_name}`}>
-              <Input
-                id={`models-${provider.provider_name}`}
-                value={models}
-                onChange={e => setModels(e.target.value)}
-                suffix={
-                  <Button size="sm" variant="ghost" icon={<Search />} loading={busy === 'search'} onClick={() => void search()}>
-                    搜索
-                  </Button>
-                }
-              />
-            </Field>
-          </div>
+            </div>
+          </Field>
+          <Field label="可选模型" hint="可手动输入；搜索只展示结果，勾选后才加入，可一键全选/清空" htmlFor={`models-${provider.provider_name}`}>
+            <ModelTools
+              id={`models-${provider.provider_name}`}
+              value={models}
+              onValueChange={setModels}
+              catalog={catalog}
+              selected={selectedCatalog}
+              onSelectedChange={setSelectedCatalog}
+              open={catalogOpen}
+              onOpenChange={setCatalogOpen}
+              onSearch={search}
+              onTest={test}
+              preferredTestModel={model}
+              searching={busy === 'search'}
+              testing={busy === 'test'}
+            />
+          </Field>
           <div className={s.grid2}>
             <Field label="上下文上限（tokens）" optional htmlFor={`ctx-${provider.provider_name}`}>
               <Input id={`ctx-${provider.provider_name}`} inputMode="numeric" placeholder="32000" value={ctxTokens} onChange={e => setCtxTokens(e.target.value)} />
@@ -350,9 +521,6 @@ function ProviderCard({
           <div className={s.actions}>
             <Button variant="primary" loading={busy === 'save'} onClick={() => void save()}>
               保存
-            </Button>
-            <Button icon={<Zap />} loading={busy === 'test'} onClick={() => void test()}>
-              验证连接
             </Button>
             <span style={{ flex: 1 }} />
             <Button variant="danger" icon={<Trash2 />} onClick={() => setDeleting(true)}>
@@ -387,21 +555,29 @@ function ProviderCard({
    Add provider
 --------------------------------------------------------------------------- */
 function AddProviderDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (v: boolean) => void; onCreated: (p: AIProvider) => void | Promise<void> }) {
-  const [form, setForm] = useState({ display_name: '', provider_type: 'openai', provider_name: '', api_key: '', base_url: '', model: '', models: '' })
-  const [busy, setBusy] = useState(false)
+  const [form, setForm] = useState<{ display_name: string; api_protocol: AIProtocol; provider_name: string; api_key: string; base_url: string; model: string; models: string }>({ display_name: '', api_protocol: 'chat_completions', provider_name: '', api_key: '', base_url: '', model: '', models: '' })
+  const [busy, setBusy] = useState<'add' | 'search' | 'test' | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const placeholder = form.provider_type === 'anthropic' ? 'https://api.anthropic.com' : form.provider_type === 'gemini' ? 'https://generativelanguage.googleapis.com' : 'https://api.example.com/v1'
+  const [testResult, setTestResult] = useState<TestResult | null>(null)
+  const [catalogOpen, setCatalogOpen] = useState(false)
+  const [catalog, setCatalog] = useState<string[]>([])
+  const [selectedCatalog, setSelectedCatalog] = useState<string[]>([])
+  const placeholder = form.api_protocol === 'messages'
+    ? 'https://api.anthropic.com'
+    : form.api_protocol === 'gemini_generate_content'
+      ? 'https://generativelanguage.googleapis.com'
+      : 'https://api.example.com/v1'
   const submit = async () => {
     if (!form.display_name.trim()) {
       setError('请输入供应商显示名称')
       return
     }
-    setBusy(true)
+    setBusy('add')
     setError(null)
     try {
       const p = await createProvider({
         display_name: form.display_name.trim(),
-        provider_type: form.provider_type,
+        api_protocol: form.api_protocol,
         provider_name: form.provider_name.trim() || undefined,
         api_key: form.api_key.trim() || undefined,
         base_url: form.base_url.trim() || undefined,
@@ -410,27 +586,72 @@ function AddProviderDialog({ open, onOpenChange, onCreated }: { open: boolean; o
       })
       toast.success(`已添加 ${p.display_name}`)
       onOpenChange(false)
-      setForm({ display_name: '', provider_type: 'openai', provider_name: '', api_key: '', base_url: '', model: '', models: '' })
+      setForm({ display_name: '', api_protocol: 'chat_completions', provider_name: '', api_key: '', base_url: '', model: '', models: '' })
+      setCatalog([])
+      setSelectedCatalog([])
+      setTestResult(null)
       await onCreated(p)
     } catch (e) {
       setError(getApiErrorMessage(e, '添加失败'))
     } finally {
-      setBusy(false)
+      setBusy(null)
+    }
+  }
+  const searchModels = async () => {
+    setBusy('search')
+    setError(null)
+    setTestResult(null)
+    try {
+      const result = await probeProviderModels({
+        api_protocol: form.api_protocol,
+        api_key: form.api_key.trim() || undefined,
+        base_url: form.base_url.trim() || undefined,
+        model: form.model.trim() || undefined,
+      })
+      const found = Array.from(new Set(result.models.map(item => item.trim()).filter(Boolean)))
+      const current = new Set(splitModels(form.models))
+      setCatalog(found)
+      setSelectedCatalog(found.filter(item => current.has(item)))
+      setCatalogOpen(true)
+      toast.success(`找到 ${found.length} 个模型`, { description: '请选择需要加入可选模型的项目，也可以使用“全选”。' })
+    } catch (e) {
+      setCatalogOpen(false)
+      setError(getApiErrorMessage(e, '搜索模型失败'))
+    } finally {
+      setBusy(null)
+    }
+  }
+  const testModel = async (targetModel: string) => {
+    setBusy('test')
+    setError(null)
+    setTestResult(null)
+    try {
+      const result = await probeProviderConnection({
+        api_protocol: form.api_protocol,
+        api_key: form.api_key.trim() || undefined,
+        base_url: form.base_url.trim() || undefined,
+        model: targetModel || undefined,
+      })
+      setTestResult(result)
+    } catch (e) {
+      setTestResult({ success: false, message: getApiErrorMessage(e, '连接失败') })
+    } finally {
+      setBusy(null)
     }
   }
   return (
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      width={34}
+      width={42}
       title="添加自定义供应商"
-      description="适用于 OpenAI 兼容的中转服务、自建网关，或其他 Anthropic / Gemini 协议的服务。"
+      description="供应商名称和 API 协议相互独立；按服务实际支持的协议选择 Chat Completions、Responses、Messages 或 Gemini。"
       footer={
         <>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             取消
           </Button>
-          <Button variant="primary" loading={busy} onClick={() => void submit()}>
+          <Button variant="primary" loading={busy === 'add'} disabled={busy != null && busy !== 'add'} onClick={() => void submit()}>
             添加
           </Button>
         </>
@@ -441,16 +662,12 @@ function AddProviderDialog({ open, onOpenChange, onCreated }: { open: boolean; o
           <Field label="显示名称" htmlFor="np-name" error={error && !form.display_name.trim() ? error : undefined}>
             <Input id="np-name" autoFocus value={form.display_name} onChange={e => setForm({ ...form, display_name: e.target.value })} placeholder="例如：我的中转" />
           </Field>
-          <Field label="协议">
+          <Field label="API 协议">
             <Select
-              ariaLabel="协议"
-              value={form.provider_type}
-              onValueChange={v => setForm({ ...form, provider_type: v })}
-              options={[
-                { value: 'openai', label: 'OpenAI 兼容' },
-                { value: 'anthropic', label: 'Anthropic' },
-                { value: 'gemini', label: 'Gemini' },
-              ]}
+              ariaLabel="API 协议"
+              value={form.api_protocol}
+              onValueChange={v => setForm({ ...form, api_protocol: v as AIProtocol })}
+              options={PROTOCOL_OPTIONS}
             />
           </Field>
         </div>
@@ -468,9 +685,29 @@ function AddProviderDialog({ open, onOpenChange, onCreated }: { open: boolean; o
             <Input id="np-id" value={form.provider_name} onChange={e => setForm({ ...form, provider_name: e.target.value })} />
           </Field>
         </div>
-        <Field label="可选模型" htmlFor="np-models" optional hint="逗号分隔">
-          <Input id="np-models" value={form.models} onChange={e => setForm({ ...form, models: e.target.value })} />
+        <Field label="可选模型" htmlFor="np-models" optional hint="可手动输入；搜索只展示结果，勾选后才加入，可一键全选/清空">
+          <ModelTools
+            id="np-models"
+            value={form.models}
+            onValueChange={value => setForm(current => ({ ...current, models: value }))}
+            catalog={catalog}
+            selected={selectedCatalog}
+            onSelectedChange={setSelectedCatalog}
+            open={catalogOpen}
+            onOpenChange={setCatalogOpen}
+            onSearch={searchModels}
+            onTest={testModel}
+            preferredTestModel={form.model}
+            searching={busy === 'search'}
+            testing={busy === 'test'}
+          />
         </Field>
+        {testResult && (
+          <Notice tone={testResult.success ? 'success' : 'danger'} title={testResult.success ? '模型连接正常' : '模型连接失败'} role="status">
+            {testResult.message}
+            {testResult.model ? ` · 模型 ${testResult.model}` : ''}
+          </Notice>
+        )}
         {error && form.display_name.trim() && <Notice tone="danger">{error}</Notice>}
       </div>
     </Dialog>

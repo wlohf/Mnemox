@@ -5,6 +5,7 @@ import { Button, Checkbox, Field, Input, Notice, Segmented, Wordmark, toast } fr
 import { useAuthStore } from '../../stores/authStore'
 import { register } from '../../services/authApi'
 import { clearSavedLogin, getSavedLogin, isDesktopAuthAvailable } from '../../services/desktopAuth'
+import { tr, useLocaleStore } from '../../i18n'
 import s from './login.module.css'
 
 type Mode = 'login' | 'register'
@@ -63,6 +64,8 @@ export function LoginPage() {
   const [loading, setLoading] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
+  const locale = useLocaleStore(st => st.locale)
+  const toggleLocale = useLocaleStore(st => st.toggleLocale)
 
   const from = (location.state as { from?: string } | null)?.from
   const destination = from && from.startsWith('/') && !from.startsWith('//') ? from : '/today'
@@ -166,6 +169,15 @@ export function LoginPage() {
 
   return (
     <div className={s.root}>
+      <Button
+        size="sm"
+        variant="ghost"
+        className={s.localeToggle}
+        aria-label={locale === 'zh-CN' ? tr('切换到英文') : 'Switch to Chinese'}
+        onClick={toggleLocale}
+      >
+        中 / EN
+      </Button>
       <section className={s.folio} aria-hidden="true">
         <div className={s.folioBrand}>
           <Wordmark tile={30} />

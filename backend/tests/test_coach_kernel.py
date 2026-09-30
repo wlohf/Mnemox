@@ -641,8 +641,17 @@ class CoachKernelTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessionmaker() as session:
             stored = (await session.execute(select(CoachNudge).where(CoachNudge.id == nudge["id"]))).scalar_one()
             feedback = await list_recent_coach_feedback(session, user_id)
+            raw_memory = (
+                await session.execute(
+                    select(UserMemory).where(
+                        UserMemory.user_id == user_id,
+                        UserMemory.category == "coach_feedback",
+                    )
+                )
+            ).scalar_one_or_none()
 
         self.assertEqual(stored.status, "dismissed")
+        self.assertIsNone(raw_memory)
         self.assertEqual(feedback[0]["outcome"], "too_disruptive")
         self.assertEqual(feedback[0]["skill_id"], "restart_after_interruption")
 

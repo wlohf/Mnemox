@@ -34,6 +34,7 @@ import {
   toast,
 } from '../../ui'
 import {
+  beginWrongQuestionReview,
   createWrongQuestion,
   deleteWrongQuestion,
   listWrongQuestions,
@@ -501,6 +502,8 @@ function Practice({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const st = statusOf(item)
 
+  useEffect(() => beginWrongQuestionReview(item.id), [item.id])
+
   const grade = async (quality: number) => {
     setSaving(true)
     try {
@@ -615,6 +618,7 @@ function Practice({
                 size="sm"
                 icon={<RotateCcw />}
                 onClick={() => {
+                  beginWrongQuestionReview(item.id)
                   setGraded(null)
                   setRevealed(false)
                   setAttempt('')

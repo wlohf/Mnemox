@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, MoreHorizontal, RefreshCw, SlidersHorizontal, Undo2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, MoreHorizontal, RefreshCw, SlidersHorizontal, Undo2, Waypoints } from 'lucide-react'
 import { Badge, Button, Confirm, Dialog, Field, IconButton, Input, Menu, Notice, ProgressBar, Segmented, Skeleton, Slider, Textarea, toast } from '../../ui'
 import {
   addConceptAlias,
@@ -42,6 +43,7 @@ export function ConceptDetail({
   onDeleted: () => void
 }) {
   const qc = useQueryClient()
+  const navigate = useNavigate()
   const [category, setCategory] = useState<'all' | EvidenceCategory>('all')
   const [page, setPage] = useState(0)
   const [overrideOpen, setOverrideOpen] = useState(false)
@@ -113,6 +115,9 @@ export function ConceptDetail({
               </Button>
             </>
           )}
+          <IconButton label="在知识图谱中查看" size="sm" onClick={() => navigate(`/graph?${new URLSearchParams({ concept: String(concept.id) })}`)}>
+            <Waypoints />
+          </IconButton>
           <Menu
             items={[
               { key: 'override', label: '手动修正掌握度', icon: <SlidersHorizontal />, onSelect: () => setOverrideOpen(true), disabled: !st },

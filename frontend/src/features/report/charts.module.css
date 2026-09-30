@@ -368,11 +368,6 @@
   overflow: auto;
 }
 
-.refetching {
-  opacity: 0.55;
-  transition: opacity var(--mx-t-base) var(--mx-ease);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .hbarFill {
     animation: none;

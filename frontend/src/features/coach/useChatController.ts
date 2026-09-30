@@ -21,6 +21,7 @@ import { draftAgentWrite, executeAgentWrite, type AgentWriteDraftResponse } from
 import { detectCoachChatEvent, evaluateCoach } from '../../services/coachApi'
 import { getStoredWebSearchMode, getStoredWebSearchProviderName } from '../../services/aiSettingsApi'
 import { syncEngine } from '../../sync/SyncEngine'
+import { captureApiSession } from '../../services/sessionScope'
 import { qk } from '../../app/queryClient'
 
 /*
@@ -75,12 +76,34 @@ export function useChatController(conversationId: number | null) {
   const [writeSource, setWriteSource] = useState('')
   const [writeBusy, setWriteBusy] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
+  const sendingRef = useRef(false)
+  const mounted = useRef(true)
   const convRef = useRef<number | null>(conversationId)
   const messagesRef = useRef<ChatMessage[]>([])
   messagesRef.current = messages
 
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      const controller = abortRef.current
+      abortRef.current = null
+      controller?.abort()
+    }
+  }, [])
+
   // Load the routed conversation.
   useEffect(() => {
+    if (abortRef.current && convRef.current === conversationId) return
+    const previous = abortRef.current
+    abortRef.current = null
+    previous?.abort()
+    sendingRef.current = false
+    setBusy(false)
+    setStreaming('')
+    setTurn(EMPTY_CTX)
+    setMessages([])
+    setLoadingConversation(false)
     convRef.current = conversationId
     if (conversationId === null) {
       setMessages([])
@@ -91,8 +114,8 @@ export function useChatController(conversationId: number | null) {
     setLoadingConversation(true)
     getConversation(conversationId)
       .then(detail => {
-        if (cancelled) return
-        setMessages(detail.messages.map(m => ({ role: m.role, content: m.content, image_data: m.image_data || undefined })))
+        if (cancelled || (abortRef.current && convRef.current === conversationId)) return
+        setMessages(detail.messages.map(m => ({ role: m.role, content: m.content, image_data: m.image_data || undefined, status: m.status, turn_id: m.turn_id })))
         try {
           localStorage.setItem('chat_activeConversationId', String(conversationId))
         } catch {
@@ -115,9 +138,13 @@ export function useChatController(conversationId: number | null) {
     void qc.invalidateQueries({ queryKey: qk.reviewDue })
   }, [qc])
 
-  const ensureConversation = useCallback(async (projectId?: number | null): Promise<number> => {
+  const ensureConversation = useCallback(async (projectId?: number | null, controller?: AbortController): Promise<number> => {
     if (convRef.current) return convRef.current
+    const scope = captureApiSession()
+    const before = convRef.current
     const conv = await createConversation({ title: '新对话', project_id: projectId ?? undefined })
+    scope.assertActive()
+    if (!mounted.current || convRef.current !== before || (controller && (abortRef.current !== controller || controller.signal.aborted))) throw new DOMException('会话已切换或生成已停止', 'AbortError')
     convRef.current = conv.id
     navigate(getConversationPath(conv.id), { replace: true })
     void qc.invalidateQueries({ queryKey: ['conversations'] })
@@ -128,79 +155,80 @@ export function useChatController(conversationId: number | null) {
     text: string,
     opts: SendOptions & { history?: ChatMessage[]; replace?: ChatMessage[]; conversationId?: number } = {},
   ) => {
-    const convId = opts.conversationId ?? (await ensureConversation(opts.projectId))
-    const user: ChatMessage = { role: 'user', content: text, image_data: opts.images?.length ? opts.images : undefined }
-    const history = opts.history ?? messagesRef.current
-    setMessages(opts.replace ? [...opts.replace, user] : [...messagesRef.current, user])
+    const controller = new AbortController()
+    const scope = captureApiSession()
+    abortRef.current = controller
+    sendingRef.current = true
     setBusy(true)
     setStreaming('')
     setTurn(EMPTY_CTX)
     let acc = ''
-    const controller = new AbortController()
-    abortRef.current = controller
-
-    const coachEvent = !opts.replace ? detectCoachChatEvent(text) : null
-    if (coachEvent) {
-      void evaluateCoach({
-        event: {
-          event_type: coachEvent,
-          source: 'chat',
-          payload: { text, conversation_id: convId },
-          severity: coachEvent === 'chat.frustration_detected' ? 'warning' : 'info',
-          dedupe_key: `${coachEvent}:${convId}:${text.slice(0, 80)}`,
-        },
-        include_memories: true,
-      }).then(() => qc.invalidateQueries({ queryKey: qk.coachNudges }))
+    const history = opts.history ?? messagesRef.current
+    const user: ChatMessage = { role: 'user', content: text, image_data: opts.images?.length ? opts.images : undefined }
+    const outgoing = [...(opts.replace ?? messagesRef.current), user]
+    messagesRef.current = outgoing
+    setMessages(outgoing)
+    const current = () => mounted.current && abortRef.current === controller && !scope.signal.aborted
+    const finish = (status: 'completed' | 'interrupted', error?: string) => {
+      if (!current()) return
+      const next = acc || status === 'interrupted' ? [...outgoing, { role: 'assistant' as const, content: acc, status }] : outgoing
+      messagesRef.current = next
+      setMessages(next)
+      setStreaming('')
+      setBusy(false)
+      sendingRef.current = false
+      abortRef.current = null
+      refreshLists()
+      if (error) {
+        const title = controller.signal.aborted ? '已停止生成' : '回复未完成'
+        const description = acc ? `已保留收到的内容。${error}` : error
+        if (controller.signal.aborted) toast.info(title, { description })
+        else toast.warning(title, { description })
+      }
+    }
+    controller.signal.addEventListener('abort', () => finish('interrupted', '生成已停止'), { once: true })
+    try {
+      const convId = opts.conversationId ?? (await ensureConversation(opts.projectId, controller))
+      if (!current()) return
+      const coachEvent = !opts.replace ? detectCoachChatEvent(text) : null
+      if (coachEvent) {
+        void evaluateCoach({
+          event: { event_type: coachEvent, source: 'chat', payload: { text, conversation_id: convId },
+            severity: coachEvent === 'chat.frustration_detected' ? 'warning' : 'info',
+            dedupe_key: `${coachEvent}:${convId}:${text.slice(0, 80)}` },
+          include_memories: true,
+        }).then(() => { if (current()) void qc.invalidateQueries({ queryKey: qk.coachNudges }) })
+      }
+      await sendMessageStream(
+        text, history,
+        chunk => { if (current()) { acc += chunk; setStreaming(acc) } },
+        () => finish('completed'),
+        error => finish('interrupted', error),
+        opts.materialIds,
+        materials => { if (current()) setTurn(t => ({ ...t, materials })) },
+        controller.signal, convId, opts.images?.length ? opts.images : undefined,
+        studySessionId(), 'normal',
+        memories => { if (current()) setTurn(t => ({ ...t, memories })) },
+        notes => { if (current()) setTurn(t => ({ ...t, notes })) },
+        feedback => { if (current()) toast.evidence(`${feedback.emoji} 进度提醒`, {
+          description: feedback.message, actions: [{ label: '查看', onClick: () => navigate('/progress') }],
+        }) },
+        opts.providerName, opts.model, opts.webSearch ?? true,
+        getStoredWebSearchMode(), getStoredWebSearchProviderName(),
+        web => { if (current()) setTurn(t => ({ ...t, web })) },
+        notice => { if (current()) setTurn(t => ({ ...t, notice })) },
+      )
+    } catch (error) {
+      finish('interrupted', error instanceof Error ? error.message : '连接中断，请重试')
     }
 
-    await sendMessageStream(
-      text,
-      history,
-      chunk => {
-        acc += chunk
-        setStreaming(acc)
-      },
-      () => {
-        if (acc) setMessages(prev => [...prev, { role: 'assistant', content: acc }])
-        setStreaming('')
-        setBusy(false)
-        abortRef.current = null
-        refreshLists()
-      },
-      error => {
-        toast.error('回答没有生成', { description: error })
-        setStreaming('')
-        setBusy(false)
-        abortRef.current = null
-      },
-      opts.materialIds,
-      materials => setTurn(t => ({ ...t, materials })),
-      controller.signal,
-      convId,
-      opts.images?.length ? opts.images : undefined,
-      studySessionId(),
-      'normal',
-      memories => setTurn(t => ({ ...t, memories })),
-      notes => setTurn(t => ({ ...t, notes })),
-      feedback =>
-        toast.evidence(`${feedback.emoji} 进度提醒`, {
-          description: feedback.message,
-          actions: [{ label: '查看', onClick: () => navigate('/progress') }],
-        }),
-      opts.providerName,
-      opts.model,
-      opts.webSearch ?? true,
-      getStoredWebSearchMode(),
-      getStoredWebSearchProviderName(),
-      web => setTurn(t => ({ ...t, web })),
-      notice => setTurn(t => ({ ...t, notice })),
-    )
   }, [ensureConversation, navigate, qc, refreshLists])
 
   /** Entry point for the composer: may route through the agent write draft. */
   const send = useCallback(async (text: string, opts: SendOptions = {}): Promise<boolean> => {
     const clean = text.trim()
-    if (!clean || busy || writeBusy) return false
+    if (!clean || loadingConversation || busy || writeBusy || sendingRef.current) return false
+    sendingRef.current = true
     if (!opts.images?.length && shouldCheckAgentWrite(clean)) {
       setWriteBusy(true)
       try {
@@ -214,11 +242,12 @@ export function useChatController(conversationId: number | null) {
         toast.error(err instanceof Error ? err.message : '草案生成失败，已按普通提问处理')
       } finally {
         setWriteBusy(false)
+        sendingRef.current = false
       }
     }
     void stream(clean, opts)
     return true
-  }, [busy, stream, writeBusy])
+  }, [busy, loadingConversation, stream, writeBusy])
 
   const stop = useCallback(() => abortRef.current?.abort(), [])
 

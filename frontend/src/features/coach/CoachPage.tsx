@@ -71,7 +71,7 @@ export function CoachPage() {
   usePageChrome({
     title: '教练对话',
     bare: true,
-    actions: (
+    titleActions: (
       <IconButton label={listHidden ? '显示对话列表' : '隐藏对话列表'} onClick={() => setListHidden(v => !v)} className="mx-hide-compact">
         <PanelLeft />
       </IconButton>
@@ -165,6 +165,7 @@ export function CoachPage() {
                   <CoachTurn
                     key={i}
                     content={m.content}
+                    status={m.status}
                     last={i === lastAssistant && !chat.busy}
                     context={i === lastAssistant && !chat.busy ? chat.turn : undefined}
                     onRegenerate={chat.busy ? undefined : () => void chat.regenerate(i)}

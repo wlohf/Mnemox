@@ -1,6 +1,6 @@
 # 文档导航
 
-> 更新日期：2026-09-28
+> 更新日期：2026-09-29
 
 本目录只保留当前实现基线、仍有效的架构决策、可复用的验证证据和周期更新。需要判断“现在是什么”和“下一步做什么”时，优先阅读现行基线，不要把历史方案当成待办清单。
 
@@ -22,6 +22,7 @@
 
 | 日期 | 文档 | 状态 |
 | --- | --- | --- |
+| 2026-09-29 | [ChatGPT MCP 学习桥接：需求与技术方案](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md) | **已确认方向，待 PoC**：以 ChatGPT 普通聊天作为可选学习入口，复用 Mnemox Context / Memory / Learner State；外部聊天原生落到 ChatConversation / ChatMessage，采用滚动窗口、序列对齐、幂等去重与漏 turn 补齐；memory candidates 随本轮推理交接，默认不再二次调用记忆 LLM |
 | 2026-09-28 | [动态用户理解与连续辅导](superpowers/specs/2026-09-28-dynamic-user-understanding.md) | **已确认的后续产品方向，待实现**：AI 开放提出候选规律，依据独立证据、情境、反例和时间变化评估；Graphiti 承担连续记忆，Neo4j 支持补弱路径，SQL 保持规范来源；优先轻量统计，不预先堆叠模型 |
 | 2026-09-04 | [Mnemox V2 图架构演进、技术选型与作品集目标决策](superpowers/specs/2026-09-04-mnemox-v2-graph-evolution-and-portfolio-architecture.md) | 当前工程基础：保留 Stage 6 默认 Runtime 双 NO-GO，建设 Optional Neo4j 与 Graphiti Temporal/Episodic Slice；后续产品目标由 2026-09-28 决策扩展 |
 | 2026-09-04 | [Mnemox V2 图基础设施提前建设策略](superpowers/specs/2026-09-04-mnemox-v2-graph-foundation-strategy.md) | 当前有效的基础原则：SQL Canonical、GraphStore 解耦、Projection/Outbox/Shadow/Rebuild 提前准备；已被同日增量 ADR 扩展为“默认 Runtime 不变 + 可选图后端主动建设” |

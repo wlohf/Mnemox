@@ -113,6 +113,21 @@ def _normalized_ip(value: str | None) -> str | None:
         return None
 
 
+_FORWARDING_HEADERS = ("forwarded", "x-forwarded-for", "x-real-ip", "cf-connecting-ip", "true-client-ip")
+
+
+def is_local_request(request: Request) -> bool:
+    """Return whether the caller is on this machine, not relayed by a proxy.
+
+    A tunnel or reverse proxy on the same host also connects from loopback,
+    so any forwarding header disqualifies the request.
+    """
+    direct = _normalized_ip(request.client.host if request.client else None)
+    if direct is None or not ipaddress.ip_address(direct).is_loopback:
+        return False
+    return not any(request.headers.get(name) for name in _FORWARDING_HEADERS)
+
+
 def get_request_client_ip(request: Request) -> str:
     """Return the actual client IP only when the deployment opted into proxies.
 

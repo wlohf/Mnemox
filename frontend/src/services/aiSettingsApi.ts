@@ -6,6 +6,7 @@ const WEB_SEARCH_MODE_KEY = 'chat_web_search_mode'
 const WEB_SEARCH_PROVIDER_KEY = 'chat_web_search_provider'
 
 export type WebSearchMode = 'auto' | 'provider_hosted' | 'app_search' | 'grok_summary' | 'tavily' | 'local_fallback'
+export type AIProtocol = 'chat_completions' | 'responses' | 'messages' | 'gemini_generate_content'
 export const DEFAULT_WEB_SEARCH_MODE: WebSearchMode = 'auto'
 
 export interface AIProvidersUpdatedDetail {
@@ -23,6 +24,7 @@ export function notifyAIProvidersUpdated(detail: AIProvidersUpdatedDetail = {}) 
 export interface AIProvider {
   provider_name: string
   display_name: string
+  api_protocol: AIProtocol
   api_key_masked: string
   requires_key_confirmation?: boolean
   base_url: string
@@ -42,6 +44,7 @@ export interface ModelSearchResult {
 }
 
 export interface ProviderUpdate {
+  api_protocol?: AIProtocol
   api_key?: string
   base_url?: string
   model?: string
@@ -56,7 +59,8 @@ export interface ProviderUpdate {
 export interface ProviderCreate {
   display_name: string
   provider_name?: string
-  provider_type?: string
+  api_protocol?: AIProtocol
+  provider_type?: string // legacy UI compatibility
   api_key?: string
   base_url?: string
   model?: string
@@ -73,6 +77,14 @@ export interface TestResult {
   message: string
   capability?: string
   provider_name?: string
+  model?: string
+}
+
+export interface ProviderProbeRequest {
+  api_protocol?: AIProtocol
+  provider_type?: string // legacy compatibility
+  api_key?: string
+  base_url?: string
   model?: string
 }
 
@@ -195,9 +207,25 @@ export async function setActiveProvider(
 
 export async function testProvider(
   providerName: string,
-  data: { api_key?: string; base_url?: string; model?: string } = {}
+  data: { api_protocol?: AIProtocol; api_key?: string; base_url?: string; model?: string } = {}
 ): Promise<TestResult> {
   return await apiFetch<TestResult>(`${API_BASE}/test/${providerName}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  })
+}
+
+export async function probeProviderModels(data: ProviderProbeRequest): Promise<ModelSearchResult> {
+  return await apiFetch<ModelSearchResult>(`${API_BASE}/probe/models`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  })
+}
+
+export async function probeProviderConnection(data: ProviderProbeRequest): Promise<TestResult> {
+  return await apiFetch<TestResult>(`${API_BASE}/probe/test`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
@@ -222,7 +250,7 @@ export async function updateRoutingSetting(
 
 export async function searchProviderModels(
   providerName: string,
-  data: { api_key?: string; base_url?: string; model_hint?: string }
+  data: { api_protocol?: AIProtocol; api_key?: string; base_url?: string; model_hint?: string }
 ): Promise<ModelSearchResult> {
   return await apiFetch<ModelSearchResult>(`${API_BASE}/${providerName}/models/search`, {
     method: 'POST',

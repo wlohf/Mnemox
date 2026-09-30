@@ -13,12 +13,18 @@ export interface ChecklistItem {
 }
 
 const CHECK = /^(\s*[-*+]\s+\[)([ xX])(\]\s+)(.+)$/
+// Generated lines carry `<!-- task:<id>:v<version> -->` so ticking them completes
+// the linked task on save. Keep it in the content, hide it from readers.
+const COMMENT = /<!--.*?-->/g
+const TASK_MARKER = /<!--\s*task:(\d+):v\d+\s*-->/
+
+const visibleText = (text: string) => text.replace(COMMENT, '').trim()
 
 export function checklistOf(content: string): ChecklistItem[] {
   const out: ChecklistItem[] = []
   content.split('\n').forEach((raw, line) => {
     const m = CHECK.exec(raw)
-    if (m) out.push({ line, title: m[4].trim(), done: m[2].toLowerCase() === 'x' })
+    if (m) out.push({ line, title: visibleText(m[4]), done: m[2].toLowerCase() === 'x' })
   })
   return out
 }
@@ -53,13 +59,50 @@ export function appendTasks(content: string, titles: string[]): string {
   return base ? `${base}\n\n${block}\n` : `${block}\n`
 }
 
+/**
+ * Fold a generated plan into the day's document without losing anything the
+ * learner wrote: an empty day takes the whole draft; otherwise only checklist
+ * items that aren't there yet (same linked task, or same text) are added,
+ * right after the existing checklist.
+ */
+export function mergeGenerated(current: string, generated: string): { content: string; added: number } {
+  if (!current.trim()) return { content: generated, added: checklistOf(generated).length }
+  const key = (text: string) => {
+    const id = TASK_MARKER.exec(text)?.[1]
+    return id ? `task:${id}` : visibleText(text).replace(/\s+/g, ' ').toLowerCase()
+  }
+  const lines = current.split('\n')
+  const seen = new Set<string>()
+  let lastCheck = -1
+  lines.forEach((raw, i) => {
+    const m = CHECK.exec(raw)
+    if (m) {
+      seen.add(key(m[4]))
+      lastCheck = i
+    }
+  })
+  const fresh = generated.split('\n').filter(raw => {
+    const m = CHECK.exec(raw)
+    if (!m || seen.has(key(m[4]))) return false
+    seen.add(key(m[4]))
+    return true
+  })
+  if (fresh.length === 0) return { content: current, added: 0 }
+  if (lastCheck >= 0) lines.splice(lastCheck + 1, 0, ...fresh)
+  else {
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
+    lines.push('', ...fresh)
+  }
+  return { content: lines.join('\n'), added: fresh.length }
+}
+
 /** First meaningful line of a plan, for list previews. */
 export function previewOf(content: string): string {
   for (const raw of content.split('\n')) {
     const line = raw.trim()
     if (!line || line.startsWith('#') || line === '---') continue
     const task = CHECK.exec(raw)
-    return (task ? task[4] : line.replace(/^[-*+>]\s+/, '')).replace(/[*_`]/g, '').trim()
+    return visibleText(task ? task[4] : line.replace(/^[-*+>]\s+/, '')).replace(/[*_`]/g, '').trim()
   }
   return ''
 }

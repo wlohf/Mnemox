@@ -1,7 +1,22 @@
 import { notify } from './notify'
 import { captureApiSession, invalidateApiSession, type ApiSessionScope } from './sessionScope'
+import { localeTag, tr } from '../i18n'
 
 const TOKEN_KEY = 'study_assistant_token'
+const CJK_MESSAGE = /[\u3400-\u9fff]/
+
+function localizeSystemError(message: string, status?: number): string {
+  if (localeTag() !== 'en-US' || !CJK_MESSAGE.test(message)) return message
+  const translated = tr(message)
+  if (!CJK_MESSAGE.test(translated)) return translated
+  if (status === 401) return 'Your session has expired. Please sign in again.'
+  if (status === 403) return 'You do not have permission to perform this action.'
+  if (status === 404) return 'The requested item was not found.'
+  if (status === 409) return 'This item changed or conflicts with another update. Refresh and try again.'
+  if (status === 422) return 'Some fields are invalid. Check your input and try again.'
+  if (status && status >= 500) return 'The server encountered an error. Please try again later.'
+  return 'The request could not be processed. Please try again.'
+}
 
 export class ApiRequestError extends Error {
   status?: number
@@ -10,7 +25,7 @@ export class ApiRequestError extends Error {
   body?: string
 
   constructor(message: string, init: { status?: number; code?: string; detail?: unknown; body?: string } = {}) {
-    super(message)
+    super(localizeSystemError(message, init.status))
     this.name = 'ApiRequestError'
     this.status = init.status
     this.code = init.code
@@ -49,17 +64,17 @@ function parseErrorBody(errorText: string): { message?: string; code?: string; d
 
 export function getApiErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiRequestError) {
-    return error.message || fallback
+    return error.message || localizeSystemError(fallback)
   }
   if (error instanceof Error) {
     const parsed = parseErrorBody(error.message)
-    return parsed.message || error.message || fallback
+    return localizeSystemError(parsed.message || error.message || fallback)
   }
   if (typeof error === 'string') {
     const parsed = parseErrorBody(error)
-    return parsed.message || error || fallback
+    return localizeSystemError(parsed.message || error || fallback)
   }
-  return fallback
+  return localizeSystemError(fallback)
 }
 
 export function getToken(): string | null {
@@ -109,6 +124,8 @@ export async function apiFetch<T = any>(
 ): Promise<T> {
   session.assertActive()
   const headers = new Headers(options.headers || {})
+  headers.set('Accept-Language', localeTag())
+  headers.set('X-Mnemox-Locale', localeTag())
   if (session.userId !== null) headers.set('X-Mnemox-User-Id', String(session.userId))
   const signal = options.signal
     ? AbortSignal.any([session.signal, options.signal])

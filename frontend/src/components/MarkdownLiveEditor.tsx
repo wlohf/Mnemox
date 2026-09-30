@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
 import ToastUIEditor from '@toast-ui/editor'
+import { toEditorMarkdown, fromEditorMarkdown, taskMarkerRule, taskMarkerDOM } from '../lib/editorTaskMarkers'
 import '@toast-ui/editor/dist/toastui-editor.css'
 import './MarkdownLiveEditor.css'
 import 'highlight.js/styles/github-dark.css'
@@ -84,7 +85,8 @@ export const MarkdownLiveEditor = forwardRef<MarkdownLiveEditorHandle, MarkdownL
         el: mountRef.current,
         height,
         minHeight: height,
-        initialValue: value || '',
+        initialValue: toEditorMarkdown(value || ''),
+        widgetRules: [{ rule: taskMarkerRule, toDOM: taskMarkerDOM }],
         initialEditType: 'wysiwyg',
         hideModeSwitch: true,
         previewStyle: 'vertical',
@@ -124,7 +126,7 @@ export const MarkdownLiveEditor = forwardRef<MarkdownLiveEditorHandle, MarkdownL
       editor.on('change', () => {
         if (syncingRef.current) return
         if (tryConvertTaskShortcut()) return
-        onChangeRef.current(editor.getMarkdown())
+        onChangeRef.current(fromEditorMarkdown(editor.getMarkdown()))
       })
       editor.on('keyup', (_editorType: string, ev: KeyboardEvent) => {
         if (![']', ' ', 'Enter'].includes(ev.key)) return
@@ -183,10 +185,10 @@ export const MarkdownLiveEditor = forwardRef<MarkdownLiveEditorHandle, MarkdownL
     useEffect(() => {
       const editor = editorRef.current
       if (!editor) return
-      if (editor.getMarkdown() === value) return
+      if (fromEditorMarkdown(editor.getMarkdown()) === value) return
       syncingRef.current = true
       // Keep the cursor (and the page scroll) where it is when syncing from outside.
-      editor.setMarkdown(value || '', false)
+      editor.setMarkdown(toEditorMarkdown(value || ''), false)
       syncingRef.current = false
     }, [value])
 
@@ -213,10 +215,10 @@ export const MarkdownLiveEditor = forwardRef<MarkdownLiveEditorHandle, MarkdownL
           editorRef.current?.insertText(text)
         },
         setMarkdown: (text: string) => {
-          editorRef.current?.setMarkdown(text || '', false)
+          editorRef.current?.setMarkdown(toEditorMarkdown(text || ''), false)
         },
-        getMarkdown: () => editorRef.current?.getMarkdown() || '',
-        getSelectedText: () => editorRef.current?.getSelectedText() || '',
+        getMarkdown: () => fromEditorMarkdown(editorRef.current?.getMarkdown() || ''),
+        getSelectedText: () => fromEditorMarkdown(editorRef.current?.getSelectedText() || ''),
       }),
       [],
     )

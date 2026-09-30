@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { ArrowLeft, Check, RotateCcw } from 'lucide-react'
 import { Badge, Button, IconButton, Kbd, ProgressBar, toast } from '../../ui'
-import { reviewAnkiCard, type AnkiCardItem } from '../../services/ankiApi'
+import { beginAnkiReview, reviewAnkiCard } from '../../services/ankiApi'
 import { getApiErrorMessage } from '../../services/apiClient'
-import { CARD_GRADES, STATE_META, scheduleLabel, stateOf, tagsOf } from './cardModel'
+import { CARD_GRADES, STATE_META, scheduleLabel, stateOf, tagsOf, type StudyCard } from './cardModel'
 import s from './cards.module.css'
 
 /*
@@ -14,15 +14,18 @@ import s from './cards.module.css'
 
 interface Result {
   quality: number
-  next: AnkiCardItem
 }
 
-export function StudySession({ queue, onExit }: { queue: AnkiCardItem[]; onExit: (reviewed: number) => void }) {
+export function StudySession({ queue, onExit, onReview }: { queue: StudyCard[]; onExit: (reviewed: number) => void; onReview?: (card: StudyCard, quality: number) => Promise<void> }) {
   const [index, setIndex] = useState(0)
   const [flipped, setFlipped] = useState(false)
   const [saving, setSaving] = useState(false)
   const [leaving, setLeaving] = useState(false)
   const [results, setResults] = useState<Result[]>([])
+  const grading = useRef(false)
+  const timer = useRef<number | undefined>(undefined)
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; window.clearTimeout(timer.current) } }, [])
   const cardRef = useRef<HTMLDivElement | null>(null)
   const current = queue[index]
   const finished = index >= queue.length
@@ -31,16 +34,26 @@ export function StudySession({ queue, onExit }: { queue: AnkiCardItem[]; onExit:
     cardRef.current?.focus({ preventScroll: true })
   }, [index])
 
+  // Each time a card comes up is a new review of it.
+  const currentId = current?.id
+  useEffect(() => {
+    if (!onReview && typeof currentId === 'number') beginAnkiReview(currentId)
+  }, [index, currentId, onReview])
+
   const grade = async (quality: number) => {
-    if (!current || saving) return
+    if (!current || grading.current) return
+    grading.current = true
     setSaving(true)
     try {
-      const next = await reviewAnkiCard(current.id, quality)
-      if (!next) throw new Error('这次复习没有保存成功')
-      setResults(r => [...r, { quality, next }])
+      if (onReview) await onReview(current, quality)
+      else if (typeof current.id !== 'number' || !await reviewAnkiCard(current.id, quality)) throw new Error('这次复习没有保存成功')
+      if (!mounted.current) return
+      setResults(r => [...r, { quality }])
       setLeaving(true)
-      window.setTimeout(
+      timer.current = window.setTimeout(
         () => {
+          grading.current = false
+          setSaving(false)
           setLeaving(false)
           setFlipped(false)
           setIndex(i => i + 1)
@@ -48,9 +61,11 @@ export function StudySession({ queue, onExit }: { queue: AnkiCardItem[]; onExit:
         window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 280,
       )
     } catch (error) {
-      toast.error(getApiErrorMessage(error, '保存失败，请重试'))
-    } finally {
-      setSaving(false)
+      grading.current = false
+      if (mounted.current) {
+        setSaving(false)
+        toast.error(getApiErrorMessage(error, '保存失败，请重试'))
+      }
     }
   }
 
@@ -90,6 +105,7 @@ export function StudySession({ queue, onExit }: { queue: AnkiCardItem[]; onExit:
               ? `有 ${again} 张忘了，它们会比别的卡更早回来。这不是退步，是间隔复习在帮你把薄弱的地方补牢。`
               : '每一张都想起来了。间隔会按你的表现拉长，下次见面会更晚一些。'}
           </p>
+          {onReview && <p className={s.doneBody}>复习结果已保存在本机。联网同步后会更新下次复习时间，等待同步的卡不会重复出题。</p>}
           <ul className={s.tally}>
             <li>
               <b>{results.length}</b>
@@ -117,7 +133,7 @@ export function StudySession({ queue, onExit }: { queue: AnkiCardItem[]; onExit:
   return (
     <div className={s.session}>
       <div className={s.progressRow}>
-        <IconButton label="结束本轮" onClick={() => onExit(results.length)}>
+        <IconButton label="结束本轮" disabled={saving} onClick={() => onExit(results.length)}>
           <ArrowLeft />
         </IconButton>
         <ProgressBar className={s.progressBar} value={index / queue.length} label="本轮进度" />

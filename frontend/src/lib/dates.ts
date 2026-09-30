@@ -1,3 +1,5 @@
+import { getLocale, tr, trf } from '../i18n'
+
 const PLAIN_DAY = /^(\d{4})-(\d{2})-(\d{2})$/
 const TIMEZONE_SUFFIX = /(Z|[+-]\d{2}:?\d{2})$/i
 const DAY_MS = 86_400_000
@@ -26,7 +28,11 @@ function dayNumber(value: string): number | null {
 }
 
 function displayDay(value: string): string {
-  const [, month, day] = value.split('-').map(Number)
+  const [year, month, day] = value.split('-').map(Number)
+  if (getLocale() === 'en-US') {
+    return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+      .format(new Date(Date.UTC(year, month - 1, day)))
+  }
   return `${month}月${day}日`
 }
 
@@ -72,6 +78,9 @@ export function shortDate(value: string | null | undefined): string {
 export function formatStamp(value: Date | string | null | undefined): string {
   const date = value instanceof Date ? value : parseServerTime(value)
   if (!date || Number.isNaN(date.getTime())) return '—'
+  if (getLocale() === 'en-US') {
+    return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date)
+  }
   const hour = String(date.getHours()).padStart(2, '0')
   const minute = String(date.getMinutes()).padStart(2, '0')
   return `${date.getMonth() + 1}月${date.getDate()}日 ${hour}:${minute}`
@@ -92,17 +101,17 @@ export function dueLabel(
   const diff = dayDiff(value, today)
   if (!day || diff == null) return null
   if (completed) return { text: displayDay(day) }
-  if (diff < 0) return { text: `逾期 ${Math.abs(diff)} 天`, tone: 'overdue' }
-  if (diff === 0) return { text: '今天', tone: 'today' }
-  if (diff === 1) return { text: '明天', tone: 'soon' }
-  if (diff <= 3) return { text: `${diff} 天后`, tone: 'soon' }
+  if (diff < 0) return { text: trf('逾期 {0} 天', [Math.abs(diff)]), tone: 'overdue' }
+  if (diff === 0) return { text: tr('今天'), tone: 'today' }
+  if (diff === 1) return { text: tr('明天'), tone: 'soon' }
+  if (diff <= 3) return { text: trf('{0} 天后', [diff]), tone: 'soon' }
   return { text: displayDay(day) }
 }
 
 export function deadlineLabel(value: string | null | undefined, today: string = localDay()): DueLabel | null {
   const diff = dayDiff(value, today)
   if (diff == null) return null
-  if (diff < 0) return { text: `已过期 ${Math.abs(diff)} 天`, tone: 'overdue' }
-  if (diff === 0) return { text: '今天截止', tone: 'today' }
-  return { text: `还剩 ${diff} 天`, tone: diff <= 3 ? 'soon' : undefined }
+  if (diff < 0) return { text: trf('已过期 {0} 天', [Math.abs(diff)]), tone: 'overdue' }
+  if (diff === 0) return { text: tr('今天截止'), tone: 'today' }
+  return { text: trf('还剩 {0} 天', [diff]), tone: diff <= 3 ? 'soon' : undefined }
 }

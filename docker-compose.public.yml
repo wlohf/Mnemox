@@ -1,5 +1,6 @@
-# Public deployment for mnemox.wlohf.com. The Caddy reverse proxy and this
-# compose project share the pre-existing external `web` Docker network.
+# Public deployment for mnemox.wlohf.com. Caddy runs on the host, so the
+# frontend is published only on loopback and remains unreachable directly
+# from the public internet.
 services:
   backend:
     environment:
@@ -11,12 +12,5 @@ services:
       TRUSTED_PROXY_HOPS: "2"
 
   frontend:
-    networks:
-      default:
-      web:
-        aliases:
-          - mnemox-frontend
-
-networks:
-  web:
-    external: true
+    ports:
+      - "127.0.0.1:18181:80"

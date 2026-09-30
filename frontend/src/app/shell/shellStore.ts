@@ -93,6 +93,9 @@ export const useShell = create<ShellState>(set => ({
 
 export interface PageChrome {
   title?: ReactNode
+  /** Actions visually owned by the page title/secondary navigation. */
+  titleActions?: ReactNode
+  /** Global page actions rendered at the far right of the shell top bar. */
   actions?: ReactNode
   aside?: ReactNode
   asideLabel?: string

@@ -168,87 +168,16 @@ async def build_memory_prompt_fragment(
     *,
     user_id: int,
 ) -> str:
-    """构建可注入 system prompt 的长期记忆片段。"""
-    await expire_memory_facts(db, user_id=user_id)
-    # 顺带触发记忆衰减（低频，不阻塞）
-    try:
-        await decay_old_memories(db, user_id=user_id)
-    except Exception:
-        pass
-    query = select(UserMemory).where(
-        UserMemory.status == "active",
-        UserMemory.user_id == user_id,
-        UserMemory.review_status == CONFIRMED_REVIEW_STATUS,
-        UserMemory.memory_key != "agent_learning_profile",
-        or_(UserMemory.expires_at.is_(None), UserMemory.expires_at > datetime.now()),
-    ).order_by(UserMemory.last_seen_at.desc(), UserMemory.updated_at.desc()).limit(50)
-    result = await db.execute(query)
-    rows = result.scalars().all()
-    if not rows:
-        return ""
+    """Render the shared confirmed-memory selection with source metadata."""
+    from app.services.context_builder import ContextBuilder
+    from app.services.context_policy import ContextRequest
+    from app.services.memory_context_service import select_memory_context
 
-    # Score memories by relevance
-    hint_lower = (topic_hint or "").lower()
-
-    def _score(mem: UserMemory) -> float:
-        score = 0.0
-        val = (mem.memory_value or "").lower()
-        key = (mem.memory_key or "").lower()
-        # Topic keyword match
-        if hint_lower:
-            for word in hint_lower.split():
-                if len(word) >= 2 and (word in val or word in key):
-                    score += 10.0
-        # Material-scoped scoring
-        mem_material_id = getattr(mem, "material_id", None)
-        if material_ids and mem_material_id:
-            if mem_material_id in material_ids:
-                score += 15.0  # Boost matching material
-            else:
-                score -= 5.0  # Penalize cross-subject
-        # Episodic recency boost
-        mem_type = getattr(mem, "memory_type", "semantic") or "semantic"
-        if mem_type == "episodic":
-            last_seen = getattr(mem, "last_seen_at", None)
-            if last_seen and (datetime.now() - last_seen).days <= 3:
-                score += 3.0
-        # Category boost for weakness
-        cat = (mem.category or "").lower()
-        if cat == "weakness":
-            score += 5.0
-        elif cat == "goal":
-            score += 3.0
-        elif cat == "style":
-            score += 2.0
-        # Confidence boost
-        score += float(mem.confidence or 0.5) * 2.0
-        return score
-
-    scored = sorted(rows, key=_score, reverse=True)
-    top = scored[:limit]
-
-    # Group by category with Chinese labels
-    category_labels = {
-        "preference": "偏好",
-        "goal": "学习目标",
-        "weakness": "薄弱点",
-        "style": "学习风格",
-        "misconception": "错误理解",
-        "confusion": "困惑点",
-    }
-    groups: dict = {}
-    for r in top:
-        cat = r.category or "preference"
-        label = category_labels.get(cat, cat)
-        groups.setdefault(label, []).append(r.memory_value)
-
-    lines = []
-    for label, values in groups.items():
-        lines.append(f"【{label}】")
-        for v in values:
-            lines.append(f"  - {v}")
-
-    return wrap_untrusted_context("用户长期记忆（个性化参考）", "\n".join(lines), source="user_memory")
+    request = ContextRequest.from_query(topic_hint, material_ids=material_ids or ())
+    builder = ContextBuilder(token_budget=3000)
+    for memory in await select_memory_context(db, user_id, request, limit=limit):
+        builder.add(memory["source"], "memory", memory, version=memory["version"])
+    return builder.build().render()
 
 
 async def decay_old_memories(db: AsyncSession, user_id: int) -> None:
@@ -280,51 +209,11 @@ async def get_relevant_memories(
     *,
     user_id: int,
 ) -> List[dict]:
-    """Return topic-scored memories for frontend display / SSE indicators."""
-    await expire_memory_facts(db, user_id=user_id)
-    result = await db.execute(
-        select(UserMemory)
-        .where(
-            UserMemory.status == "active",
-            UserMemory.user_id == user_id,
-            UserMemory.review_status == CONFIRMED_REVIEW_STATUS,
-            or_(UserMemory.expires_at.is_(None), UserMemory.expires_at > datetime.now()),
-        )
-        .order_by(UserMemory.last_seen_at.desc(), UserMemory.updated_at.desc())
-        .limit(50)
-    )
-    rows = result.scalars().all()
-    if not rows:
-        return []
+    """Use the same selection for model context and frontend source indicators."""
+    from app.services.context_policy import ContextRequest
+    from app.services.memory_context_service import select_memory_context
 
-    hint_lower = (topic or "").lower()
-
-    def _score(mem: UserMemory) -> float:
-        score = 0.0
-        val = (mem.memory_value or "").lower()
-        key = (mem.memory_key or "").lower()
-        if hint_lower:
-            for word in hint_lower.split():
-                if len(word) >= 2 and (word in val or word in key):
-                    score += 10.0
-        cat = (mem.category or "").lower()
-        if cat == "weakness":
-            score += 5.0
-        elif cat == "goal":
-            score += 3.0
-        score += float(mem.confidence or 0.5) * 2.0
-        return score
-
-    scored = sorted(rows, key=_score, reverse=True)
-    return [
-        {
-            "id": m.id,
-            "category": m.category or "preference",
-            "value": m.memory_value,
-            "memory_type": getattr(m, "memory_type", "semantic") or "semantic",
-        }
-        for m in scored[:limit]
-    ]
+    return await select_memory_context(db, user_id, ContextRequest.from_query(topic), limit=limit)
 
 
 async def get_conversation_summary_text(conversation_id: int, db: AsyncSession, user_id: int) -> str:

@@ -4,11 +4,24 @@
    ========================================================================== */
 
 .root {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   min-height: 100vh;
   min-height: 100dvh;
   background: var(--mx-canvas);
+}
+
+.localeToggle {
+  position: absolute;
+  z-index: 3;
+  top: 1rem;
+  right: 1rem;
+  min-width: 3.7rem;
+  padding-inline: 0.5rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
 /* ---------- Left: the notebook page ---------- */

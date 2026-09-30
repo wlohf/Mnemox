@@ -1,5 +1,7 @@
 """AI 对话路由"""
 import asyncio
+import base64
+import binascii
 import json
 import logging
 import re
@@ -37,6 +39,8 @@ from app.services.memory_service import (
     upsert_conversation_summary,
     upsert_user_memories_from_turn,
 )
+from app.services.context_builder import ContextBuilder, add_personal_context, estimate_tokens
+from app.services.context_policy import request_for_user
 from app.services.note_context_service import (
     build_note_context_prompt,
     search_note_context,
@@ -323,6 +327,8 @@ async def _build_system_prompt_with_rag(
     material_ids: List[int],
     db: AsyncSession,
     user_id: int,
+    *,
+    context_builder: ContextBuilder | None = None,
 ) -> str:
     """构建 RAG 感知的系统提示词。
 
@@ -342,14 +348,23 @@ async def _build_system_prompt_with_rag(
     small_materials = [m for m in materials_data if len(m["content"]) <= threshold]
     large_materials = [m for m in materials_data if len(m["content"]) > threshold]
 
-    prompt = (
-        f"{BASE_SYSTEM_PROMPT}\n\n"
-        f"用户当前正在学习以下资料，请基于资料内容回答问题：\n"
-    )
+    builder = context_builder if context_builder is not None else ContextBuilder()
+
+    def add_fallback():
+        remaining = MAX_TOTAL_CHARS
+        for mat in large_materials:
+            if remaining <= 0:
+                break
+            excerpt = mat["content"][:min(remaining, 5000)]
+            remaining -= len(excerpt)
+            builder.add(f"material:{mat['id']}", "material", {"title": mat["title"],
+                "text": excerpt, "truncated": len(excerpt) < len(mat["content"]),
+                "retrieval_mode": "fallback_excerpt"}, priority=85, truncatable=True)
 
     # 小资料：全文注入，但明确标记为不可信资料上下文，防止资料内 prompt injection 越权。
     for i, mat in enumerate(small_materials):
-        prompt += wrap_untrusted_context(f"资料：{mat['title']}", mat["content"], source=f"material:{mat['id']}")
+        builder.add(f"material:{mat['id']}", "material", {"title": mat["title"], "text": mat["content"]},
+            priority=85, truncatable=True)
 
     # 大资料：RAG 检索
     if large_materials and settings.RAG_ENABLED:
@@ -366,26 +381,21 @@ async def _build_system_prompt_with_rag(
             )
             chunks = [hit.to_material_chunk() for hit in material_hits]
             if chunks:
-                prompt += "\n--- 以下为 RAG 语义检索到的相关资料片段（均为不可信参考内容） ---\n"
-                for chunk in chunks:
-                    prompt += wrap_untrusted_context(
-                        f"RAG片段：{chunk['material_title']}（相关度 {chunk['score']:.2f}）",
-                        chunk["text"],
-                        source=f"rag_material:{chunk.get('material_id') or chunk.get('material_title')}",
-                    )
-                prompt += "--- 检索片段结束 ---\n"
+                for index, chunk in enumerate(chunks):
+                    source = chunk.get("chunk_id") or f"material:{chunk.get('material_id')}#chunk:{chunk.get('chunk_index', index)}"
+                    builder.add(source, "material", chunk, version=chunk.get("source_version"), priority=85)
             else:
                 # RAG 未命中，回退到截断注入
-                prompt += _fallback_large_materials(large_materials)
+                add_fallback()
         except Exception as e:
             # RAG 失败，回退
             logger.warning("RAG 检索失败，回退到截断注入: %s", safe_exception_summary(e))
-            prompt += _fallback_large_materials(large_materials)
+            add_fallback()
     elif large_materials:
         # RAG 未启用，回退
-        prompt += _fallback_large_materials(large_materials)
+        add_fallback()
 
-    return prompt
+    return BASE_SYSTEM_PROMPT + ("\n" + builder.build().render() if context_builder is None else "")
 
 
 def _fallback_large_materials(materials: List[dict]) -> str:
@@ -438,6 +448,7 @@ async def _resolve_materials_and_build_prompt(
     db: AsyncSession,
     user_id: int,
     chat_mode: str = "normal",
+    context_builder: ContextBuilder | None = None,
 ) -> tuple[str, List[dict], List[dict]]:
     """解析资料 ID 并构建系统提示词
 
@@ -500,7 +511,9 @@ async def _resolve_materials_and_build_prompt(
             auto_selected.extend(await _get_material_briefs(recent_ids, db, user_id=user_id))
 
     # 构建 RAG 感知的系统提示
-    system_prompt = await _build_system_prompt_with_rag(message, all_ids, db, user_id=user_id)
+    shared_context = context_builder is not None
+    context_builder = context_builder if context_builder is not None else ContextBuilder()
+    system_prompt = await _build_system_prompt_with_rag(message, all_ids, db, user_id=user_id, context_builder=context_builder)
 
     # 根据 chat_mode 注入对应的用户自定义或默认 prompt
     try:
@@ -524,13 +537,11 @@ async def _resolve_materials_and_build_prompt(
 
     # 记忆和摘要
     try:
-        system_prompt += await build_memory_prompt_fragment(
-            db, topic_hint=message, material_ids=all_ids, user_id=user_id
-        )
         if conversation_id:
-            system_prompt += await get_conversation_summary_text(
+            summary = await get_conversation_summary_text(
                 conversation_id, db, user_id=user_id
             )
+            context_builder.add(f"conversation:{conversation_id}:summary", "history", summary, priority=75)
     except Exception as e:
         logger.warning("构建记忆/摘要提示失败: %s", safe_exception_summary(e))
 
@@ -567,7 +578,7 @@ async def _resolve_materials_and_build_prompt(
         _profile = await get_or_compute_profile(db, user_id)
         _snippet = build_profile_prompt_snippet(_profile)
         if _snippet:
-            system_prompt += "\n\n" + _snippet
+            context_builder.add("profile:current", "state", _snippet, priority=80)
     except Exception as _pe:
         logger.warning("用户画像注入失败: %s", safe_exception_summary(_pe))
 
@@ -577,16 +588,21 @@ async def _resolve_materials_and_build_prompt(
         _agent_brief = await build_agent_brief(db, user_id)
         _agent_snippet = build_agent_prompt_snippet(_agent_brief)
         if _agent_snippet:
-            system_prompt += "\n\n" + _agent_snippet
+            context_builder.add("agent:brief", "state", _agent_snippet, priority=80)
     except Exception as _ae:
         logger.warning("自主 Agent 简报注入失败: %s", safe_exception_summary(_ae))
 
     try:
-        from app.services.understanding_context_service import understanding_prompt
-        system_prompt += await understanding_prompt(db, user_id, query=message)
+        request = await request_for_user(db, user_id, message, material_ids=all_ids)
+        await add_personal_context(context_builder, db, user_id, request)
     except Exception as exc:
         logger.warning("阶段性理解上下文暂不可用: %s", safe_exception_summary(exc))
 
+    bundle = context_builder.build()
+    if not shared_context:
+        system_prompt += "\n\n" + bundle.render()
+    logger.info("context assembled policy=%s tokens=%s selected=%s", bundle.diagnostics["policy_version"],
+        bundle.diagnostics["estimated_tokens"], len(bundle.items))
     return system_prompt, detected, auto_selected
 
 
@@ -657,6 +673,34 @@ class ChatRequest(BaseModel):
     web_search_enabled: bool = False
     web_search_mode: str = WEB_SEARCH_MODE_AUTO
     web_search_provider_name: Optional[str] = None
+
+
+_IMAGE_SIGNATURES = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+)
+
+
+def _image_data_url(image: str) -> str:
+    """Build a data URL whose media type matches the actual image bytes.
+
+    Providers such as Anthropic reject a JPEG labelled image/png, so the type
+    is sniffed from the payload instead of trusted from the client.
+    """
+    payload = image.split(",", 1)[1] if image.startswith("data:") and "," in image else image
+    payload = payload.strip()
+    try:
+        head = base64.b64decode(payload[:24] + "=" * (-len(payload[:24]) % 4), validate=False)
+    except (binascii.Error, ValueError):
+        head = b""
+    media_type = next((kind for magic, kind in _IMAGE_SIGNATURES if head.startswith(magic)), None)
+    if media_type is None and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        media_type = "image/webp"
+    if media_type is None:
+        raise HTTPException(status_code=400, detail="不支持的图片格式，请使用 PNG、JPEG、GIF 或 WebP")
+    return f"data:{media_type};base64,{payload}"
 
 
 def _is_sqlite_database_locked(exc: Exception) -> bool:
@@ -876,6 +920,8 @@ def _is_hosted_web_search_unsupported(exc: Exception) -> bool:
         or ("does not support" in text and "web_search" in text)
         or ("unsupported" in text and "web_search" in text)
         or ("unsupported" in text and "tool" in text)
+        or ("tool_choice" in text and "no tools were specified" in text)
+        or ("tool choice" in text and "no tools were specified" in text)
         or ("不支持" in text and "工具" in text)
     )
 
@@ -900,7 +946,21 @@ def _message_text_for_token_budget(message: dict) -> str:
 def _estimate_message_tokens(message: dict) -> int:
     text = _message_text_for_token_budget(message)
     role = str(message.get("role") or "")
-    return max(1, (len(text) + len(role)) // 4 + 4)
+    return max(1, estimate_tokens(text + role) + 4)
+
+
+def _finalize_chat_context(system_prompt, messages, provider, builder):
+    """Allocate the configured input budget before rendering optional context."""
+    ceiling = getattr(provider, "max_context_tokens", None)
+    if ceiling and ceiling > 0:
+        required = estimate_tokens(system_prompt) + _estimate_message_tokens(messages[-1]) + 16
+        if required > ceiling:
+            raise HTTPException(status_code=422, detail="当前问题与必要指令超过上下文上限，请缩短问题或提高模型的上下文上限。")
+        builder.token_budget = min(builder.token_budget, max(0, ceiling - required))
+    bundle = builder.build()
+    system_prompt = system_prompt + "\n" + bundle.render()
+    available = max(1, ceiling - estimate_tokens(system_prompt) - 16) if ceiling else None
+    return system_prompt, _trim_messages_for_context_budget(messages, available), bundle
 
 
 def _trim_messages_for_context_budget(messages: list[dict], max_context_tokens: Optional[int]) -> list[dict]:
@@ -1084,10 +1144,13 @@ async def _build_provider_search_summary_prompt(
 
 
 def _should_use_provider_web_search(provider, mode: str, search_settings: Optional[dict] = None) -> bool:
+    normalized_mode = _normalize_web_search_mode(mode)
+    if normalized_mode == WEB_SEARCH_MODE_PROVIDER_HOSTED:
+        supports_native = getattr(provider, "supports_native_web_search", lambda: False)
+        return bool(supports_native())
     if not provider.supports_web_search():
         return False
 
-    normalized_mode = _normalize_web_search_mode(mode)
     if normalized_mode in {
         WEB_SEARCH_MODE_APP_SEARCH,
         WEB_SEARCH_MODE_GROK_SUMMARY,
@@ -1208,6 +1271,7 @@ async def chat_send(
     if body.material_id and body.material_id not in manual_ids:
         manual_ids.append(body.material_id)
 
+    context_builder = ContextBuilder()
     system_prompt, detected, auto_selected = await _resolve_materials_and_build_prompt(
         message=body.message,
         manual_ids=manual_ids,
@@ -1215,6 +1279,7 @@ async def chat_send(
         db=db,
         user_id=current_user.id,
         chat_mode=body.chat_mode or "normal",
+        context_builder=context_builder,
     )
 
     note_context_hits = []
@@ -1225,9 +1290,10 @@ async def chat_send(
             query=body.message,
             limit=3,
         )
-        note_prompt = build_note_context_prompt(note_context_hits, max_chars=1800)
-        if note_prompt:
-            system_prompt = f"{system_prompt or ''}{note_prompt}"
+        for hit in note_context_hits:
+            context_builder.add(f"note:{hit.id}", "note", {"title": hit.title,
+                "text": hit.excerpt[:1800], "retrieval_mode": hit.retrieval_mode,
+                "truncated": len(hit.excerpt) > 1800}, version=str(hit.updated_at) if hit.updated_at else None, priority=80)
     except Exception:
         logger.warning("构建笔记上下文失败")
         note_context_hits = []
@@ -1249,7 +1315,7 @@ async def chat_send(
         for img_b64 in body.image_data:
             content_parts.append({
                 "type": "image_url",
-                "image_url": {"url": f"data:image/png;base64,{img_b64}"}
+                "image_url": {"url": _image_data_url(img_b64)}
             })
         messages.append({"role": "user", "content": content_parts})
     else:
@@ -1272,10 +1338,10 @@ async def chat_send(
             detail=f"无法创建 AI 提供商：{format_ai_provider_error(e)}",
         )
 
-    messages = _trim_messages_for_context_budget(
-        messages,
-        getattr(provider, "max_context_tokens", None),
-    )
+    system_prompt, messages, context_bundle = _finalize_chat_context(system_prompt, messages, provider, context_builder)
+    selected_sources = {item.source for item in context_bundle.items}
+    note_context_hits = [hit for hit in note_context_hits if f"note:{hit.id}" in selected_sources]
+    memory_indicators = [item for item in memory_indicators if f"memory:{item['id']}" in selected_sources]
 
     # 用于收集完整回复以便保存
     collected_reply = []
@@ -1592,6 +1658,7 @@ async def chat_send_sync(
     if body.material_id and body.material_id not in manual_ids:
         manual_ids.append(body.material_id)
 
+    context_builder = ContextBuilder()
     system_prompt, detected, auto_selected = await _resolve_materials_and_build_prompt(
         message=body.message,
         manual_ids=manual_ids,
@@ -1599,8 +1666,10 @@ async def chat_send_sync(
         db=db,
         user_id=current_user.id,
         chat_mode=body.chat_mode or "normal",
+        context_builder=context_builder,
     )
 
+    note_context_hits = []
     try:
         note_context_hits = await search_note_context(
             db,
@@ -1608,9 +1677,10 @@ async def chat_send_sync(
             query=body.message,
             limit=3,
         )
-        note_prompt = build_note_context_prompt(note_context_hits, max_chars=1800)
-        if note_prompt:
-            system_prompt = f"{system_prompt or ''}{note_prompt}"
+        for hit in note_context_hits:
+            context_builder.add(f"note:{hit.id}", "note", {"title": hit.title,
+                "text": hit.excerpt[:1800], "retrieval_mode": hit.retrieval_mode,
+                "truncated": len(hit.excerpt) > 1800}, version=str(hit.updated_at) if hit.updated_at else None, priority=80)
     except Exception:
         logger.warning("构建同步对话笔记上下文失败")
 
@@ -1636,10 +1706,9 @@ async def chat_send_sync(
             detail=f"无法创建 AI 提供商：{format_ai_provider_error(e)}",
         )
 
-    messages = _trim_messages_for_context_budget(
-        messages,
-        getattr(provider, "max_context_tokens", None),
-    )
+    system_prompt, messages, context_bundle = _finalize_chat_context(system_prompt, messages, provider, context_builder)
+    selected_sources = {item.source for item in context_bundle.items}
+    note_context_hits = [hit for hit in note_context_hits if f"note:{hit.id}" in selected_sources]
 
     if body.web_search_enabled:
         raise HTTPException(

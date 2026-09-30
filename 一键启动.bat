@@ -90,7 +90,7 @@ if not exist "%BACKEND_DIR%\.env" (
         echo DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
         echo DEBUG=True
         echo ENVIRONMENT=development
-        echo HOST=0.0.0.0
+        echo HOST=127.0.0.1
         echo PORT=%BACKEND_PORT%
         echo CORS_ORIGINS=["http://localhost:%FRONTEND_PORT%", "http://localhost:3000"]
         echo RAG_ENABLED=False
@@ -139,10 +139,10 @@ call :kill_port %BACKEND_PORT%
 call :kill_port %FRONTEND_PORT%
 
 echo [INFO] 正在启动后端窗口...
-start "%APP_NAME%-Backend" cmd /k "cd /d ""%BACKEND_DIR%"" && call venv\Scripts\activate && python -m uvicorn app.main:app --reload --host 0.0.0.0 --port %BACKEND_PORT%"
+start "%APP_NAME%-Backend" cmd /k "cd /d ""%BACKEND_DIR%"" && call venv\Scripts\activate && python -m uvicorn app.main:app --reload --host 127.0.0.1 --port %BACKEND_PORT%"
 
 echo [INFO] 正在启动前端窗口...
-start "%APP_NAME%-Frontend" cmd /k "cd /d ""%FRONTEND_DIR%"" && npm run dev -- --host 0.0.0.0 --port %FRONTEND_PORT%"
+start "%APP_NAME%-Frontend" cmd /k "cd /d ""%FRONTEND_DIR%"" && npm run dev -- --host 127.0.0.1 --port %FRONTEND_PORT%"
 
 echo [INFO] 等待前端显示入口...
 timeout /t 6 /nobreak >nul

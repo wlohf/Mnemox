@@ -11,6 +11,8 @@ import s from './coach.module.css'
 const MODEL_KEY = 'chat_model_override'
 const WEB_KEY = 'mx_chat_web_search'
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+// Formats every supported model provider accepts; the server checks the bytes too.
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 
 export interface ComposerSubmit {
   text: string
@@ -93,6 +95,10 @@ export const Composer = forwardRef<
   const addFiles = (files: FileList | File[]) => {
     for (const file of Array.from(files)) {
       if (!file.type.startsWith('image/')) continue
+      if (!IMAGE_TYPES.includes(file.type)) {
+        toast.warning('仅支持 PNG、JPEG、GIF 或 WebP 图片', { description: file.name })
+        continue
+      }
       if (file.size > MAX_IMAGE_BYTES) {
         toast.warning('图片不能超过 5MB', { description: file.name })
         continue
@@ -182,7 +188,7 @@ export const Composer = forwardRef<
           <input
             ref={fileRef}
             type="file"
-            accept="image/*"
+            accept={IMAGE_TYPES.join(',')}
             multiple
             hidden
             onChange={e => {

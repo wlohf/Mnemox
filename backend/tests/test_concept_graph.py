@@ -15,6 +15,7 @@ from app.services.concept_service import (
     add_edge,
     backfill_wrong_question_concepts,
     extract_chapter_concepts_llm,
+    get_concept_graph,
     get_concept_neighborhood,
     ingest_structure_concepts,
     list_concepts,
@@ -265,6 +266,147 @@ class NeighborhoodTests(_ConceptTestBase):
             concepts = await list_concepts(session, user_id)
         self.assertEqual(concepts[0]["name"], "热门概念")
         self.assertEqual(concepts[0]["link_count"], 1)
+
+
+class GlobalGraphTests(_ConceptTestBase):
+    async def test_graph_returns_nodes_edges_and_material_membership(self):
+        user_id = await self._create_user("graph_user")
+        material_id, chapter_id = await self._create_material_with_chapter(user_id, "第七章")
+        async with self.sessionmaker() as session:
+            from app.services.concept_service import link_concept
+
+            conditional = await upsert_concept(session, user_id, "条件概率")
+            bayes = await upsert_concept(session, user_id, "贝叶斯定理")
+            await upsert_concept(session, user_id, "孤立概念")
+            await add_edge(session, user_id, conditional.id, bayes.id, "prerequisite_of", review_status="pending")
+            await link_concept(session, user_id, bayes.id, "chapter", chapter_id, link_type="covers")
+            await link_concept(session, user_id, bayes.id, "note", 42, link_type="explains")
+            await session.commit()
+            conditional_id, bayes_id = conditional.id, bayes.id
+
+        async with self.sessionmaker() as session:
+            graph = await get_concept_graph(session, user_id)
+
+        nodes = {n["id"]: n for n in graph["nodes"]}
+        self.assertEqual(len(nodes), 3)
+        self.assertEqual(graph["total_concepts"], 3)
+        self.assertFalse(graph["truncated"])
+        self.assertEqual(nodes[bayes_id]["link_counts"], {"chapter": 1, "note": 1})
+        self.assertEqual(nodes[bayes_id]["degree"], 1)
+        self.assertEqual(nodes[bayes_id]["material_ids"], [material_id])
+        self.assertEqual(nodes[conditional_id]["material_ids"], [])
+        self.assertEqual(graph["materials"], [{"id": material_id, "title": "概率论", "concept_count": 1}])
+        (edge,) = graph["edges"]
+        self.assertEqual((edge["from"], edge["to"], edge["type"]), (conditional_id, bayes_id, "prerequisite_of"))
+        self.assertEqual(edge["review_status"], "pending")
+        self.assertIsInstance(edge["id"], int)
+
+    async def test_graph_hides_rejected_and_keeps_most_connected_when_truncated(self):
+        user_id = await self._create_user("graph_trunc_user")
+        async with self.sessionmaker() as session:
+            hub = await upsert_concept(session, user_id, "中心概念")
+            leaf = await upsert_concept(session, user_id, "叶子概念")
+            await upsert_concept(session, user_id, "边缘概念")
+            await upsert_concept(session, user_id, "被否决概念", review_status="rejected")
+            await add_edge(session, user_id, hub.id, leaf.id, "related_to")
+            await session.commit()
+            hub_id, leaf_id = hub.id, leaf.id
+
+        async with self.sessionmaker() as session:
+            full = await get_concept_graph(session, user_id)
+            with_rejected = await get_concept_graph(session, user_id, include_rejected=True)
+            top = await get_concept_graph(session, user_id, limit=2)
+
+        self.assertNotIn("被否决概念", {n["name"] for n in full["nodes"]})
+        self.assertIn("被否决概念", {n["name"] for n in with_rejected["nodes"]})
+        self.assertEqual({n["id"] for n in top["nodes"]}, {hub_id, leaf_id})
+        self.assertTrue(top["truncated"])
+        self.assertEqual(len(top["edges"]), 1)
+
+    async def test_local_graph_expands_both_directions_by_depth_and_always_keeps_focus(self):
+        # 集合论 -> 条件概率 -> 贝叶斯定理 -> 朴素贝叶斯，另有一个不相连的“线性代数”
+        user_id = await self._create_user("graph_local_user")
+        async with self.sessionmaker() as session:
+            names = ["集合论", "条件概率", "贝叶斯定理", "朴素贝叶斯", "线性代数"]
+            concepts = [await upsert_concept(session, user_id, name) for name in names]
+            ids = {name: int(c.id) for name, c in zip(names, concepts)}
+            for first, second in [("集合论", "条件概率"), ("条件概率", "贝叶斯定理"), ("贝叶斯定理", "朴素贝叶斯")]:
+                await add_edge(session, user_id, ids[first], ids[second], "prerequisite_of")
+            await session.commit()
+
+        async with self.sessionmaker() as session:
+            one = await get_concept_graph(session, user_id, focus_id=ids["贝叶斯定理"], depth=1)
+            two = await get_concept_graph(session, user_id, focus_id=ids["贝叶斯定理"], depth=2)
+            tiny = await get_concept_graph(session, user_id, focus_id=ids["朴素贝叶斯"], depth=3, limit=1)
+            with self.assertRaises(LookupError):
+                await get_concept_graph(session, user_id, focus_id=999_999)
+
+        hops_one = {n["name"]: n["hops"] for n in one["nodes"]}
+        self.assertEqual(hops_one, {"贝叶斯定理": 0, "条件概率": 1, "朴素贝叶斯": 1})
+        self.assertEqual(len(one["edges"]), 2)
+        self.assertEqual((one["focus_id"], one["depth"]), (ids["贝叶斯定理"], 1))
+        self.assertEqual({n["name"] for n in two["nodes"]}, {"集合论", "条件概率", "贝叶斯定理", "朴素贝叶斯"})
+        # degree 反映整张图的连接数，不随局部视图变化
+        self.assertEqual({n["name"]: n["degree"] for n in one["nodes"]}["条件概率"], 2)
+        self.assertEqual([n["id"] for n in tiny["nodes"]], [ids["朴素贝叶斯"]])
+        self.assertTrue(tiny["truncated"])
+        self.assertEqual(tiny["total_concepts"], 4)
+
+    async def test_material_filter_scopes_nodes_and_rejects_foreign_material(self):
+        user_id = await self._create_user("graph_material_user")
+        other_id = await self._create_user("graph_material_other")
+        material_id, chapter_id = await self._create_material_with_chapter(user_id, "第八章")
+        foreign_material_id, _ = await self._create_material_with_chapter(other_id, "别人的章节")
+        async with self.sessionmaker() as session:
+            from app.services.concept_service import link_concept
+
+            inside = await upsert_concept(session, user_id, "资料内概念")
+            direct = await upsert_concept(session, user_id, "直接挂资料的概念")
+            outside = await upsert_concept(session, user_id, "资料外概念")
+            await link_concept(session, user_id, inside.id, "chapter", chapter_id, link_type="covers")
+            await link_concept(session, user_id, direct.id, "material", material_id)
+            await add_edge(session, user_id, inside.id, outside.id, "related_to")
+            await session.commit()
+            inside_id, outside_id = int(inside.id), int(outside.id)
+
+        async with self.sessionmaker() as session:
+            scoped = await get_concept_graph(session, user_id, material_id=material_id)
+            with self.assertRaises(LookupError):
+                await get_concept_graph(session, user_id, material_id=foreign_material_id)
+            with self.assertRaises(LookupError):
+                await get_concept_graph(session, user_id, material_id=material_id, focus_id=outside_id)
+
+        self.assertEqual({n["name"] for n in scoped["nodes"]}, {"资料内概念", "直接挂资料的概念"})
+        self.assertEqual(scoped["edges"], [])
+        self.assertEqual(scoped["material_id"], material_id)
+        self.assertEqual({n["id"]: n["degree"] for n in scoped["nodes"]}[inside_id], 1)
+
+    async def test_long_descriptions_are_clipped(self):
+        user_id = await self._create_user("graph_clip_user")
+        async with self.sessionmaker() as session:
+            await upsert_concept(session, user_id, "长描述概念", description="很长的解释" * 100)
+            await upsert_concept(session, user_id, "短描述概念", description="一句话")
+            await session.commit()
+
+        async with self.sessionmaker() as session:
+            graph = await get_concept_graph(session, user_id)
+
+        descriptions = {n["name"]: n["description"] for n in graph["nodes"]}
+        self.assertEqual(len(descriptions["长描述概念"]), 160)
+        self.assertTrue(descriptions["长描述概念"].endswith("…"))
+        self.assertEqual(descriptions["短描述概念"], "一句话")
+
+    async def test_graph_is_user_scoped(self):
+        owner = await self._create_user("graph_owner")
+        other = await self._create_user("graph_other")
+        async with self.sessionmaker() as session:
+            await upsert_concept(session, owner, "私有概念")
+            await session.commit()
+
+        async with self.sessionmaker() as session:
+            graph = await get_concept_graph(session, other)
+        self.assertEqual(graph["nodes"], [])
+        self.assertEqual(graph["edges"], [])
 
 
 if __name__ == "__main__":

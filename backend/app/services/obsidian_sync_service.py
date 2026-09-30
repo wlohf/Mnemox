@@ -47,8 +47,13 @@ class VaultFileError(ValueError):
     """单个 vault 文件不适合安全同步。"""
 
 
-def validate_vault_path(vault_path: str) -> Path:
-    """校验并解析 vault 路径（生产环境强制白名单根目录）。"""
+def validate_vault_path(vault_path: str, *, local_request: bool = True) -> Path:
+    """校验并解析 vault 路径（生产环境强制白名单根目录）。
+
+    Without OBSIDIAN_VAULT_ROOT any readable directory on the server could be
+    imported, so that mode is limited to requests made from the server itself
+    (desktop app, local development). Remote callers need the whitelist.
+    """
     raw = str(vault_path or "").strip()
     if not raw:
         raise VaultPathError("vault 路径不能为空")
@@ -67,6 +72,8 @@ def validate_vault_path(vault_path: str) -> Path:
             raise VaultPathError("vault 路径不在允许的根目录内") from exc
     elif settings.ENVIRONMENT.lower() in {"prod", "production"}:
         raise VaultPathError("生产环境需先配置 OBSIDIAN_VAULT_ROOT 才能使用 vault 同步")
+    elif not local_request:
+        raise VaultPathError("未配置 OBSIDIAN_VAULT_ROOT 时，只能在运行 Mnemox 的这台电脑上同步 vault")
 
     if not path.is_dir():
         raise VaultPathError("vault 路径不存在或不是目录")
@@ -168,9 +175,11 @@ async def sync_vault(
     db: AsyncSession,
     user_id: int,
     vault_path: str,
+    *,
+    local_request: bool = True,
 ) -> dict[str, Any]:
     """Pull one vault snapshot without deleting or overwriting user changes."""
-    vault = validate_vault_path(vault_path)
+    vault = validate_vault_path(vault_path, local_request=local_request)
     vault_id = _filesystem_identity(vault)
 
     existing_result = await db.execute(

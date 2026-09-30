@@ -412,12 +412,6 @@
 }
 
 /* Stop reasons */
-.reasons {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-}
-
 /* Swatch picker */
 .swatches {
   display: flex;

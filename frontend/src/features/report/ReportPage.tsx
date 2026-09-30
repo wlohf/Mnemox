@@ -11,8 +11,9 @@ import { usePageChrome } from '../../app/shell/shellStore'
 import { qk } from '../../app/queryClient'
 import { safeInternalRoute } from '../../app/coachRoutes'
 import { DataTable, HeatScale, HeatmapChart, LengthChart, OutcomeChart, TrendChart, type DayPoint } from './Charts'
+import { UnderstandingSection } from './UnderstandingSection'
 import { ProfileSection } from './ProfileSection'
-import { RISK_META, formatMinutes, heatGrid, outcomesOf, reportTarget, shortMD, timeCaption, trendCaption, windowHours, type Period } from './reportModel'
+import { RISK_META, formatMinutes, heatGrid, outcomesOf, reportTarget, shortMD, timeCaption, trendCaption, type Period } from './reportModel'
 import s from './report.module.css'
 
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -59,15 +60,14 @@ export function ReportPage() {
     () =>
       (report?.charts?.daily_trend?.length ? report.charts.daily_trend : report?.daily_points ?? []).map(d => ({
         date: d.date,
-        minutes: d.study_minutes ?? 0,
-        mean: d.rolling7_minutes ?? 0,
+        minutes: d.study_minutes,
+        mean: d.rolling7_minutes ?? null,
         sessions: d.pomodoro_count,
       })),
     [report],
   )
   const grid = useMemo(() => (report ? heatGrid(report) : null), [report])
-  const best = report?.summary.best_study_window ?? report?.profile?.best_study_window
-  const bestHours = useMemo(() => windowHours(best), [best])
+  const bestHours = useMemo(() => new Set<number>(), [])
   const outcomes = useMemo(() => (report ? outcomesOf(report.summary) : []), [report])
   const lengths = (report?.charts?.duration_bucket_distribution ?? []).map(b => ({
     label: b.bucket.replace('<20m', '20 分钟内').replace('20-29m', '20–29 分钟').replace('30-44m', '30–44 分钟').replace('45m+', '45 分钟以上'),
@@ -140,19 +140,19 @@ export function ReportPage() {
           确认本地学习服务已经启动。
         </Notice>
       ) : (
-        <div className={eda.isFetching && !eda.isLoading ? s.refetching : undefined}>
+        <div className={s.results} data-refetching={(eda.isFetching && !eda.isLoading) || undefined} aria-busy={(eda.isFetching && !eda.isLoading) || undefined}>
           <StatRow report={report} />
 
           <Figure
             title="每天学了多久"
             caption={trendCaption(report)}
-            empty={days.every(d => d.minutes === 0) ? '这段时间还没有专注记录。开一个番茄钟，报告就会开始记录。' : null}
+            empty={days.every(d => d.minutes == null) ? '这段时间还没有可用的实际时长记录。缺失时长不会记为零。' : null}
           >
             {tables ? (
               <DataTable
                 caption="每日学习分钟"
                 head={['日期', '学习分钟', '7 日平均', '番茄钟']}
-                rows={days.map(d => [d.date, Math.round(d.minutes), Math.round(d.mean), d.sessions])}
+                rows={days.map(d => [d.date, d.minutes == null ? '未知' : Math.round(d.minutes), d.mean == null ? '未知' : Math.round(d.mean), d.sessions])}
               />
             ) : (
               <TrendChart points={days} label={`近 ${period} 天每日学习分钟与 7 日平均`} />
@@ -163,18 +163,18 @@ export function ReportPage() {
             {grid && (
               <Figure
                 title="什么时候学"
-                caption={timeCaption(grid, best)}
+                caption={timeCaption(grid)}
                 empty={grid.max === 0 ? '还没有足够的记录。' : null}
                 foot={!tables && grid.max > 0 ? <HeatScale showWindow={bestHours.size > 0} /> : null}
               >
                 {tables ? (
                   <DataTable
                     caption="各时段学习分钟"
-                    head={['星期', '学习最多的时段', '当天合计']}
+                    head={['星期', '记录时长最多的时段', '当天合计']}
                     rows={grid.weekdays.map((wd, d) => {
                       const row = grid.cells[d]
-                      const peak = row.indexOf(Math.max(...row))
-                      return [wd, grid.dayTotals[d] > 0 ? `${peak}:00` : '—', formatMinutes(grid.dayTotals[d])]
+                      const peak = row.indexOf(Math.max(...row.map(v => v ?? 0)))
+                      return [wd, grid.dayTotals[d] > 0 ? `${peak}:00` : '—', row.some(v => v != null) ? formatMinutes(grid.dayTotals[d]) : '未知']
                     })}
                   />
                 ) : (
@@ -237,7 +237,8 @@ export function ReportPage() {
         </div>
       )}
 
-      <ProfileSection report={report ?? undefined} profile={profile.data} loading={profile.isLoading} flash={flash === 'report-profile'} />
+      <ProfileSection profile={profile.data} loading={profile.isLoading} flash={flash === 'report-profile'} />
+      <UnderstandingSection />
 
       {weekly.data && (weekly.data.next_steps ?? []).length > 0 && (
         <Figure title="下周先做什么" caption="从你本周的记录里挑出的最多三件事，不会自动改动计划。" style={{ marginTop: '1.5rem' }}>
@@ -373,7 +374,7 @@ function StatRow({ report }: { report: EDAReport }) {
   return (
     <div className={s.stats} role="group" aria-label="概览">
       <div className={s.stat}>
-        <span className={s.statLabel}>累计学习</span>
+        <span className={s.statLabel}>已记录实际时长</span>
         <span className={s.statValue}>{formatMinutes(sm.total_minutes)}</span>
         <span className={s.statFoot}>
           {sm.active_days} 天有记录 · 日均 {formatMinutes(sm.avg_daily_minutes)}
@@ -385,7 +386,7 @@ function StatRow({ report }: { report: EDAReport }) {
           {sm.pomodoro_count}
           <small>次</small>
         </span>
-        <span className={s.statFoot}>完整完成 {Math.round(sm.completion_rate ?? 0)}%</span>
+        <span className={s.statFoot}>完成比例 {sm.completion_rate == null ? '未知' : `${Math.round(sm.completion_rate)}%`}</span>
       </div>
       <div className={s.stat}>
         <span className={s.statLabel}>任务</span>
@@ -396,11 +397,11 @@ function StatRow({ report }: { report: EDAReport }) {
         <span className={s.statFoot}>{taskRate != null ? `完成 ${taskRate}%` : '这段时间没有任务'}</span>
       </div>
       <div className={s.stat}>
-        <span className={s.statLabel}>高效时段</span>
-        <span className={s.statValue} style={{ fontSize: sm.best_study_window ? undefined : 'var(--mx-type-body)' }}>
-          {sm.best_study_window || '还看不出来'}
+        <span className={s.statLabel}>结束记录最多的时段</span>
+        <span className={s.statValue} style={{ fontSize: 'var(--mx-type-body)' }}>
+          {sm.peak_hour != null ? `${sm.peak_hour}:00–${(sm.peak_hour + 1) % 24}:00` : '暂无记录'}
         </span>
-        <span className={s.statFoot}>{sm.peak_hour != null ? `完成率在 ${sm.peak_hour}:00 最高` : '需要更多专注记录'}</span>
+        <span className={s.statFoot}>记录最多不代表效率最高</span>
       </div>
     </div>
   )

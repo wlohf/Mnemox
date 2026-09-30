@@ -111,6 +111,10 @@
   color: inherit;
   font-size: var(--mx-type-ui);
 }
+/* The wrapping .control draws the focus ring (:focus-within). */
+.input:focus-visible {
+  outline: none;
+}
 .control[data-size='sm'] .input {
   font-size: var(--mx-type-meta);
 }

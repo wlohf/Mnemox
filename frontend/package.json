@@ -9,7 +9,8 @@
     "test": "vitest run",
     "test:e2e": "node scripts/selftest-ui.mjs",
     "test:e2e:home": "node scripts/selftest-home.mjs",
-    "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0"
+    "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+    "i18n:audit": "node scripts/i18n-audit.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "^5.2.6",
@@ -35,6 +36,7 @@
     "@uiw/react-md-editor": "^4.0.1",
     "antd": "^5.12.0",
     "axios": "^1.20.0",
+    "d3-force": "^3.0.0",
     "dayjs": "^1.11.10",
     "dexie": "^4.3.0",
     "dexie-react-hooks": "^4.2.0",
@@ -56,6 +58,7 @@
     "zustand": "^4.4.7"
   },
   "devDependencies": {
+    "@types/d3-force": "^3.0.10",
     "@types/react": "^18.2.43",
     "@types/react-dom": "^18.2.17",
     "@typescript-eslint/eslint-plugin": "^8.59.1",

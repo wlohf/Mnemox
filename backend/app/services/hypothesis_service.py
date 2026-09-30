@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.models.understanding import BehavioralHypothesis, HypothesisRevision
 from app.schemas.understanding import CandidateBatch, ProspectiveTest
 from app.services.experience_service import fingerprint, public_experience
+from app.services.context_policy import calendar_scope
 from app.utils.utc import utc_now_db, to_utc_iso
 
 PROMPT_VERSION = 'understanding-candidates-v1'
@@ -62,7 +63,7 @@ def grounded(candidate, evidence):
 
 
 def matches(condition, payload):
-    value = payload.get(condition.field)
+    value = calendar_scope(payload).get(condition.field)
     if value is None:
         return None
     if condition.op == 'eq':

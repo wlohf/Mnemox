@@ -69,6 +69,8 @@ async def evaluate_coach_event(
         include_memories=include_memories,
         now=utc_now_db(),
         time_zone=str(active_preferences.get("time_zone") or "UTC"),
+        context_query=str((event.get("payload") or {}).get("text") or
+            (event.get("payload") or {}).get("task_name") or "当前学习任务与近期变化"),
     )
     recent_feedback = await list_recent_coach_feedback(db, user_id, limit=30)
     skill_stats = await get_policy_skill_stats(db, user_id)

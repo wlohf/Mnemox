@@ -25,6 +25,8 @@ from app.services.concept_service import (
     MAX_NAME_LENGTH,
     REVIEW_STATUSES,
     add_edge,
+    creates_prerequisite_cycle,
+    edge_pair_clause,
     get_concept_neighborhood,
     link_concept,
     normalize_concept_name,
@@ -597,26 +599,55 @@ async def create_concept_relation(
 ) -> dict[str, Any]:
     await _owned_concept(db, user_id, from_concept_id)
     await _owned_concept(db, user_id, to_concept_id)
-    created = await add_edge(
-        db, user_id, from_concept_id, to_concept_id, edge_type,
-        confidence=confidence, source="manual", review_status="confirmed",
-    )
-    if not created:
-        raise ValueError("关系已存在、类型无效，或者会造成先修循环")
     canonical_type = "prerequisite_of" if edge_type == "prerequisite" else edge_type
-    edge = await db.scalar(
-        select(ConceptEdge).where(
-            ConceptEdge.user_id == int(user_id), ConceptEdge.from_concept_id == int(from_concept_id),
-            ConceptEdge.to_concept_id == int(to_concept_id), ConceptEdge.edge_type == canonical_type,
+
+    def same_edge():
+        return select(ConceptEdge).where(
+            ConceptEdge.user_id == int(user_id), ConceptEdge.edge_type == canonical_type,
+            edge_pair_clause(int(from_concept_id), int(to_concept_id), canonical_type),
+        ).order_by(ConceptEdge.id.asc()).limit(1)
+
+    # A relation the user once rejected is restored in place (keeping its
+    # provenance) rather than reported as a duplicate.
+    restored = False
+    edge = await db.scalar(same_edge().where(ConceptEdge.review_status == "rejected"))
+    if edge is not None:
+        if canonical_type == "prerequisite_of" and await creates_prerequisite_cycle(
+            db, user_id, int(from_concept_id), int(to_concept_id)
+        ):
+            raise ValueError("关系已存在、类型无效，或者会造成先修循环")
+        edge.review_status = "confirmed"
+        edge.source = "manual"
+        edge.confidence = max(0.0, min(1.0, float(confidence)))
+        for row in (
+            await db.execute(select(ConceptSourceEvidence).where(ConceptSourceEvidence.edge_id == int(edge.id)))
+        ).scalars().all():
+            row.review_status = "confirmed"
+        await db.flush()
+        if settings.KNOWLEDGE_V2_ENABLED:
+            from app.services.knowledge_projection_service import enqueue_neo4j_user_rebuild
+
+            await enqueue_neo4j_user_rebuild(db, user_id=int(user_id), force=True)
+        restored = True
+    else:
+        created = await add_edge(
+            db, user_id, from_concept_id, to_concept_id, edge_type,
+            confidence=confidence, source="manual", review_status="confirmed",
         )
-    )
+        if not created:
+            raise ValueError("关系已存在、类型无效，或者会造成先修循环")
+        edge = await db.scalar(same_edge())
     await _audit(
         db, user_id, int(to_concept_id), "relation_added",
-        payload={"edge_id": int(edge.id), "from_concept_id": int(from_concept_id), "edge_type": canonical_type},
+        payload={
+            "edge_id": int(edge.id), "from_concept_id": int(from_concept_id), "edge_type": canonical_type,
+            "restored": restored,
+        },
     )
     return {
-        "id": int(edge.id), "from_concept_id": int(from_concept_id), "to_concept_id": int(to_concept_id),
+        "id": int(edge.id), "from_concept_id": int(edge.from_concept_id), "to_concept_id": int(edge.to_concept_id),
         "edge_type": canonical_type, "confidence": float(edge.confidence), "review_status": edge.review_status,
+        "restored": restored,
     }
 
 

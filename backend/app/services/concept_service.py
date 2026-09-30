@@ -11,7 +11,7 @@ import logging
 import re
 from typing import Any
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -25,6 +25,8 @@ from app.utils.prompt_safety import wrap_untrusted_context
 logger = logging.getLogger(__name__)
 
 EDGE_TYPES = {"prerequisite_of", "part_of", "related_to", "example_of", "contradicts"}
+# Undirected relations: A–B and B–A are the same edge.
+SYMMETRIC_EDGE_TYPES = {"related_to", "contradicts"}
 LINK_TYPES = {"covers", "explains", "tests", "drills"}
 REVIEW_STATUSES = {"pending", "confirmed", "rejected"}
 MAX_CONCEPTS_PER_CHAPTER = 15
@@ -117,6 +119,48 @@ async def upsert_concept(
     return concept
 
 
+def edge_pair_clause(from_concept_id: int, to_concept_id: int, edge_type: str):
+    """Match an edge between two concepts; undirected types match either direction."""
+    clause = and_(ConceptEdge.from_concept_id == from_concept_id, ConceptEdge.to_concept_id == to_concept_id)
+    if edge_type in SYMMETRIC_EDGE_TYPES:
+        clause = or_(
+            clause,
+            and_(ConceptEdge.from_concept_id == to_concept_id, ConceptEdge.to_concept_id == from_concept_id),
+        )
+    return clause
+
+
+async def creates_prerequisite_cycle(
+    db: AsyncSession,
+    user_id: int,
+    from_concept_id: int,
+    to_concept_id: int,
+) -> bool:
+    """Would a non-rejected prerequisite edge from → to close a cycle?
+
+    The graph is intentionally SQL-native, bounded by each user's concepts,
+    and never crosses tenants.
+    """
+    frontier = {int(to_concept_id)}
+    visited: set[int] = set()
+    while frontier:
+        if int(from_concept_id) in frontier:
+            return True
+        visited.update(frontier)
+        descendants = (
+            await db.execute(
+                select(ConceptEdge.to_concept_id).where(
+                    ConceptEdge.user_id == user_id,
+                    ConceptEdge.edge_type == "prerequisite_of",
+                    ConceptEdge.review_status != "rejected",
+                    ConceptEdge.from_concept_id.in_(frontier),
+                )
+            )
+        ).scalars().all()
+        frontier = {int(value) for value in descendants if int(value) not in visited}
+    return False
+
+
 async def add_edge(
     db: AsyncSession,
     user_id: int,
@@ -143,35 +187,18 @@ async def add_edge(
     if owned_ids != {int(from_concept_id), int(to_concept_id)}:
         return False
 
-    if clean_type == "prerequisite_of":
-        # Reject cycles before materializing the edge. The graph is intentionally
-        # SQL-native, bounded by each user's concepts, and never crosses tenants.
-        frontier = {int(to_concept_id)}
-        visited: set[int] = set()
-        while frontier:
-            if int(from_concept_id) in frontier:
-                return False
-            visited.update(frontier)
-            descendants = (
-                await db.execute(
-                    select(ConceptEdge.to_concept_id).where(
-                        ConceptEdge.user_id == user_id,
-                        ConceptEdge.edge_type == "prerequisite_of",
-                        ConceptEdge.review_status != "rejected",
-                        ConceptEdge.from_concept_id.in_(frontier),
-                    )
-                )
-            ).scalars().all()
-            frontier = {int(value) for value in descendants if int(value) not in visited}
+    if clean_type == "prerequisite_of" and await creates_prerequisite_cycle(
+        db, user_id, int(from_concept_id), int(to_concept_id)
+    ):
+        return False
     result = await db.execute(
         select(ConceptEdge.id).where(
             ConceptEdge.user_id == user_id,
-            ConceptEdge.from_concept_id == from_concept_id,
-            ConceptEdge.to_concept_id == to_concept_id,
             ConceptEdge.edge_type == clean_type,
-        )
+            edge_pair_clause(int(from_concept_id), int(to_concept_id), clean_type),
+        ).limit(1)
     )
-    if result.scalar_one_or_none() is not None:
+    if result.first() is not None:
         return False
     db.add(
         ConceptEdge(
@@ -441,6 +468,210 @@ async def list_concepts(db: AsyncSession, user_id: int, *, limit: int = 100) -> 
             "link_count": int(count or 0),
         })
     return concepts
+
+
+GRAPH_MAX_NODES = 1000
+GRAPH_MAX_DEPTH = 3
+GRAPH_DESCRIPTION_CHARS = 160
+
+
+def _clip(text: str | None, limit: int) -> str | None:
+    if not text:
+        return text
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+async def get_concept_graph(
+    db: AsyncSession,
+    user_id: int,
+    *,
+    limit: int = 600,
+    include_rejected: bool = False,
+    focus_id: int | None = None,
+    depth: int = 1,
+    material_id: int | None = None,
+) -> dict[str, Any]:
+    """概念图：节点（掌握度、挂接统计、所属资料）与节点间的关系边。
+
+    - 默认返回全局图；给出 focus_id 时返回以它为中心、depth 跳内的局部图（沿边双向扩展）。
+    - material_id 把范围限定在某份资料下的概念（先过滤资料，再做局部扩展）。
+    - 超过 limit 时截断：全局图保留“连接度 + 挂接数”最高的节点；局部图先按离中心的跳数、
+      再按同样的权重保留，中心节点始终保留。
+    - degree 始终是节点在整张图里的连接数，与当前视图无关，便于全局/局部视图尺寸一致。
+
+    找不到（或不属于该用户的）focus_id / material_id 时抛 LookupError。
+    """
+    limit = max(1, min(GRAPH_MAX_NODES, int(limit or 600)))
+    depth = max(1, min(GRAPH_MAX_DEPTH, int(depth or 1)))
+    concept_filter = [Concept.user_id == user_id]
+    edge_filter = [ConceptEdge.user_id == user_id]
+    if not include_rejected:
+        concept_filter.append(Concept.review_status != "rejected")
+        edge_filter.append(ConceptEdge.review_status != "rejected")
+
+    if material_id is not None:
+        owned_material = await db.scalar(
+            select(Material.id).where(Material.id == int(material_id), Material.user_id == user_id)
+        )
+        if owned_material is None:
+            raise LookupError("资料不存在")
+
+    concept_rows = (
+        await db.execute(
+            select(Concept, UserConceptState)
+            .outerjoin(
+                UserConceptState,
+                and_(
+                    UserConceptState.user_id == user_id,
+                    UserConceptState.concept_id == Concept.id,
+                ),
+            )
+            .where(*concept_filter)
+        )
+    ).all()
+    edges = (await db.execute(select(ConceptEdge).where(*edge_filter))).scalars().all()
+
+    link_counts: dict[int, dict[str, int]] = {}
+    for concept_id, target_type, count in (
+        await db.execute(
+            select(ConceptLink.concept_id, ConceptLink.target_type, func.count(ConceptLink.id))
+            .where(ConceptLink.user_id == user_id)
+            .group_by(ConceptLink.concept_id, ConceptLink.target_type)
+        )
+    ).all():
+        link_counts.setdefault(int(concept_id), {})[str(target_type)] = int(count or 0)
+
+    # 概念所属资料：直接挂到资料，或挂到资料下的章节。
+    material_of: dict[int, set[int]] = {}
+    for concept_id, linked_material_id in (
+        await db.execute(
+            select(ConceptLink.concept_id, ConceptLink.target_id).where(
+                ConceptLink.user_id == user_id, ConceptLink.target_type == "material",
+            )
+        )
+    ).all():
+        material_of.setdefault(int(concept_id), set()).add(int(linked_material_id))
+    for concept_id, linked_material_id in (
+        await db.execute(
+            select(ConceptLink.concept_id, Chapter.material_id)
+            .join(Chapter, Chapter.id == ConceptLink.target_id)
+            .where(ConceptLink.user_id == user_id, ConceptLink.target_type == "chapter")
+        )
+    ).all():
+        material_of.setdefault(int(concept_id), set()).add(int(linked_material_id))
+
+    by_id = {int(concept.id): (concept, state) for concept, state in concept_rows}
+    degree: dict[int, int] = {}
+    adjacency: dict[int, set[int]] = {}
+    for edge in edges:
+        a, b = int(edge.from_concept_id), int(edge.to_concept_id)
+        if a in by_id and b in by_id:
+            degree[a] = degree.get(a, 0) + 1
+            degree[b] = degree.get(b, 0) + 1
+            adjacency.setdefault(a, set()).add(b)
+            adjacency.setdefault(b, set()).add(a)
+
+    candidates = set(by_id)
+    if material_id is not None:
+        candidates = {cid for cid in candidates if int(material_id) in material_of.get(cid, ())}
+
+    hops: dict[int, int] = {}
+    if focus_id is not None:
+        if int(focus_id) not in candidates:
+            raise LookupError("概念不存在")
+        hops[int(focus_id)] = 0
+        frontier = {int(focus_id)}
+        for hop in range(1, depth + 1):
+            frontier = {
+                neighbor
+                for node in frontier
+                for neighbor in adjacency.get(node, ())
+                if neighbor in candidates and neighbor not in hops
+            }
+            for node in frontier:
+                hops[node] = hop
+        candidates = set(hops)
+
+    def weight(concept_id: int) -> tuple[int, int, int, int]:
+        return (
+            -hops.get(concept_id, 0),
+            degree.get(concept_id, 0) + sum(link_counts.get(concept_id, {}).values()),
+            degree.get(concept_id, 0),
+            -concept_id,
+        )
+
+    kept_ids = sorted(candidates, key=weight, reverse=True)[:limit]
+    kept = set(kept_ids)
+
+    material_titles: dict[int, str] = {}
+    all_material_ids = {mid for cid in kept for mid in material_of.get(cid, ())}
+    if all_material_ids:
+        for owned_id, title in (
+            await db.execute(
+                select(Material.id, Material.title).where(
+                    Material.user_id == user_id, Material.id.in_(all_material_ids),
+                )
+            )
+        ).all():
+            material_titles[int(owned_id)] = str(title or "")
+
+    nodes: list[dict[str, Any]] = []
+    material_counts: dict[int, int] = {}
+    for concept_id in kept_ids:
+        concept, state = by_id[concept_id]
+        mastery, mastery_source, _ = _mastery_snapshot(concept, state)
+        material_ids = sorted(mid for mid in material_of.get(concept_id, ()) if mid in material_titles)
+        for mid in material_ids:
+            material_counts[mid] = material_counts.get(mid, 0) + 1
+        nodes.append({
+            "id": concept_id,
+            "name": concept.name,
+            "description": _clip(concept.description, GRAPH_DESCRIPTION_CHARS),
+            "mastery": mastery,
+            "mastery_source": mastery_source,
+            "has_evidence": state is not None and (
+                int(state.attempt_count or 0) > 0 or state.last_evidence_at is not None
+            ),
+            "confidence": float(state.confidence) if state is not None else 0.0,
+            "forgetting_risk": float(state.forgetting_risk) if state is not None else None,
+            "review_status": concept.review_status,
+            "source": concept.source,
+            "link_counts": link_counts.get(concept_id, {}),
+            "degree": degree.get(concept_id, 0),
+            "material_ids": material_ids,
+            "hops": hops.get(concept_id) if focus_id is not None else None,
+        })
+
+    edge_payload = [
+        {
+            "id": int(edge.id),
+            "from": int(edge.from_concept_id),
+            "to": int(edge.to_concept_id),
+            "type": edge.edge_type,
+            "confidence": float(edge.confidence or 0.0),
+            "review_status": edge.review_status,
+            "source": edge.source,
+        }
+        for edge in edges
+        if int(edge.from_concept_id) in kept and int(edge.to_concept_id) in kept
+    ]
+    materials = sorted(
+        (
+            {"id": mid, "title": material_titles[mid], "concept_count": count}
+            for mid, count in material_counts.items()
+        ),
+        key=lambda item: (-item["concept_count"], item["id"]),
+    )
+    return {
+        "nodes": nodes,
+        "edges": edge_payload,
+        "materials": materials,
+        "focus_id": int(focus_id) if focus_id is not None else None,
+        "depth": depth if focus_id is not None else None,
+        "material_id": int(material_id) if material_id is not None else None,
+        "total_concepts": len(candidates),
+        "truncated": len(candidates) > len(kept_ids),
+    }
 
 
 async def get_concept_neighborhood(

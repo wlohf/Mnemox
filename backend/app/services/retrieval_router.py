@@ -361,59 +361,15 @@ class RetrievalRouter:
         return [_context_item_to_hit(item) for item in items if item.source_type == source_type]
 
     async def _search_memories(self, query: str, user_id: int, limit: int) -> list[RetrievalHit]:
-        now = datetime.now()
-        await expire_memory_facts(self.db, user_id=user_id, observed_at=now)
-        terms = _query_terms(query)
-        stmt = select(UserMemory).where(
-            UserMemory.user_id == user_id,
-            UserMemory.status == "active",
-            UserMemory.review_status == CONFIRMED_REVIEW_STATUS,
-            or_(UserMemory.expires_at.is_(None), UserMemory.expires_at > now),
-        )
-        if terms:
-            clauses = []
-            for term in terms[:12]:
-                like = f"%{term}%"
-                clauses.extend(
-                    [
-                        UserMemory.memory_key.ilike(like),
-                        UserMemory.memory_value.ilike(like),
-                        UserMemory.category.ilike(like),
-                    ]
-                )
-            stmt = stmt.where(or_(*clauses))
-        result = await self.db.execute(
-            stmt.order_by(UserMemory.last_seen_at.desc(), UserMemory.id.desc()).limit(max(limit * 6, 40))
-        )
-        hits: list[RetrievalHit] = []
-        for memory in result.scalars().all():
-            score = _text_score(
-                query,
-                str(memory.memory_key or ""),
-                str(memory.memory_value or ""),
-                str(memory.category or ""),
-            ) + float(memory.confidence or 0.0) * 0.25
-            if terms and score <= 0:
-                continue
-            hits.append(
-                RetrievalHit(
-                    source_type="memory",
-                    source_id=int(memory.id),
-                    title=str(memory.memory_key or ""),
-                    excerpt=str(memory.memory_value or "")[:400],
-                    score=score,
-                    metadata={
-                        "source": f"memory:{memory.id}",
-                        "category": memory.category,
-                        "confidence": memory.confidence,
-                        "locked": bool(memory.is_locked),
-                        "review_status": memory.review_status,
-                        "retrieval_backend": "confirmed_memory_sql",
-                    },
-                )
-            )
-        hits.sort(key=lambda item: (-item.score, -int(item.source_id)))
-        return hits[:limit]
+        from app.services.context_policy import ContextRequest
+        from app.services.memory_context_service import select_memory_context
+
+        rows = await select_memory_context(self.db, user_id, ContextRequest.from_query(query), limit=limit)
+        return [RetrievalHit(source_type="memory", source_id=row["id"], title=row["key"],
+            excerpt=row["value"][:400], score=row["score"], metadata={
+                **{key: value for key, value in row.items() if key not in {"value", "evidence"}},
+                "retrieval_backend": "confirmed_memory_sql",
+            }) for row in rows]
 
     async def _search_concepts(self, query: str, user_id: int, limit: int) -> list[RetrievalHit]:
         terms = _query_terms(query)
@@ -639,17 +595,11 @@ class RetrievalRouter:
             )
         if hit.source_type == "memory":
             await expire_memory_facts(self.db, user_id=user_id)
-            result = await self.db.execute(
-                select(UserMemory).where(
-                    UserMemory.id == int(hit.source_id),
-                    UserMemory.user_id == user_id,
-                    UserMemory.status == "active",
-                    UserMemory.review_status == CONFIRMED_REVIEW_STATUS,
-                    or_(UserMemory.expires_at.is_(None), UserMemory.expires_at > datetime.now()),
-                )
-            )
-            memory = result.scalar_one_or_none()
-            return str(memory.memory_value or "") if memory else ""
+            from app.services.context_policy import ContextRequest
+            from app.services.memory_context_service import select_memory_context
+            rows = await select_memory_context(self.db, user_id, ContextRequest.from_query(""),
+                limit=1, memory_ids=[int(hit.source_id)])
+            return rows[0]["value"] if rows else ""
         if hit.source_type == "concept":
             result = await self.db.execute(
                 select(Concept).where(

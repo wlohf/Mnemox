@@ -1,6 +1,6 @@
 import { apiFetch } from './apiClient'
 import { fetchAllPages } from './pagedCollection'
-import { submitReviewAttempt } from './reviewAttempt'
+import { beginReviewAttempt, submitReviewAttempt } from './reviewAttempt'
 
 export interface WrongQuestionItem {
   id: number
@@ -72,6 +72,11 @@ export async function updateWrongQuestion(
   } catch {
     return null
   }
+}
+
+/** Call when the learner starts practising a question; an unconfirmed earlier attempt is kept for retry. */
+export function beginWrongQuestionReview(id: number) {
+  beginReviewAttempt(`/api/wrong-questions/${id}/review`)
 }
 
 export async function reviewWrongQuestion(

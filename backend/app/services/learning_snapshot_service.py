@@ -376,6 +376,7 @@ async def build_learning_snapshot(
     include_recent_notes: bool = True,
     include_memories: bool = True,
     time_zone: str | None = None,
+    context_query: str = "当前学习任务、目标与近期变化",
 ) -> dict[str, Any]:
     """Aggregate the current user's learning state into one reusable object."""
 
@@ -413,6 +414,8 @@ async def build_learning_snapshot(
         ),
     }
     from app.services.understanding_context_service import understanding_context
-    snapshot["understanding"] = await understanding_context(db, user_id)
+    from app.services.context_policy import ContextRequest
+    snapshot["understanding"] = await understanding_context(db, user_id, context_query,
+        request=ContextRequest.from_query(context_query, now=current, time_zone=clean_time_zone))
     snapshot["risk_flags"] = _compute_risk_flags(snapshot)
     return snapshot

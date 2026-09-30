@@ -1,8 +1,9 @@
 import { Suspense, lazy, useEffect, type ReactNode } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { ChevronRight, CloudOff, Maximize2, Menu, Minimize2, Moon, PanelLeft, PanelRight, Sun } from 'lucide-react'
-import { IconButton, Skeleton } from '../../ui'
+import { Button, IconButton, Skeleton } from '../../ui'
 import { useThemeStore } from '../../stores/themeStore'
+import { tr, useLocaleStore } from '../../i18n'
 import { useSyncStatus } from '../../sync/useSyncStatus'
 import { findActiveEntry, groupOf } from '../nav'
 import { useBackendReady } from '../useBackendReady'
@@ -84,6 +85,8 @@ function ChromeTopbar() {
   const { sidebarCollapsed, setSidebarCollapsed, setMobileNav, asideOpen, toggleAside, immersive, setImmersive } = useShell()
   const dark = useThemeStore(st => st.resolvedTheme === 'dark')
   const toggleTheme = useThemeStore(st => st.toggle)
+  const locale = useLocaleStore(st => st.locale)
+  const toggleLocale = useLocaleStore(st => st.toggleLocale)
   return (
     <div className={s.topbar}>
       <span className={s.mobileOnly}>
@@ -99,9 +102,19 @@ function ChromeTopbar() {
         </span>
       )}
       <Breadcrumbs title={chrome.title} />
+      {chrome.titleActions && <div className={s.titleActions}>{chrome.titleActions}</div>}
       <div className={s.topbarEnd}>
         <OfflinePill />
         {chrome.actions && <div className={s.topbarSlot}>{chrome.actions}</div>}
+        <Button
+          size="sm"
+          variant="ghost"
+          className={s.localeToggle}
+          aria-label={locale === 'zh-CN' ? tr('切换到英文') : 'Switch to Chinese'}
+          onClick={toggleLocale}
+        >
+          中 / EN
+        </Button>
         <IconButton
           label={immersive ? '退出沉浸模式' : '进入沉浸模式'}
           aria-pressed={immersive}

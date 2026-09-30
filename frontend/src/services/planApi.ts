@@ -6,7 +6,10 @@ export interface PlanDraft { content: string; version: number }
 const versions = new Map<string, number>()
 const key = (date: string) => `mnemox.plan-draft.${captureApiSession().userId}.${date}`
 export function readPlanDraft(date: string): PlanDraft | null {
-  try { return JSON.parse(localStorage.getItem(key(date)) || 'null') } catch { return null }
+  try {
+    const value = JSON.parse(localStorage.getItem(key(date)) || 'null')
+    return value && typeof value.content === 'string' && Number.isInteger(value.version) && value.version >= 0 ? value : null
+  } catch { return null }
 }
 export function writePlanDraft(date: string, draft: PlanDraft | null) {
   if (draft) localStorage.setItem(key(date), JSON.stringify(draft))

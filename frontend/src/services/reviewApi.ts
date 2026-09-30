@@ -1,5 +1,5 @@
 import { apiFetch } from './apiClient'
-import { submitReviewAttempt, pendingReviewAttempt } from './reviewAttempt'
+import { beginReviewAttempt, submitReviewAttempt, pendingReviewAttempt } from './reviewAttempt'
 
 export interface ReviewTaskItem {
   task_id: number
@@ -25,6 +25,12 @@ export async function listReviewTasks(
   itemType: 'all' | 'question' | 'chapter' = 'all'
 ): Promise<ReviewTaskItem[]> {
   return await apiFetch<ReviewTaskItem[]>(`/api/review/tasks?scope=${scope}&item_type=${itemType}`)
+}
+
+/** Call when the learner opens a review task; an unconfirmed earlier attempt is kept for retry. */
+export function beginReviewTask(taskId: number) {
+  beginReviewAttempt(`/api/review/tasks/${taskId}/complete`)
+  beginReviewAttempt(`/api/review/${taskId}/submit`)
 }
 
 export async function completeReviewTask(

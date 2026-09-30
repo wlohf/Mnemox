@@ -6,6 +6,7 @@ function provider(overrides: Partial<AIProvider>): AIProvider {
   return {
     provider_name: 'openai',
     display_name: 'OpenAI',
+    api_protocol: 'chat_completions',
     api_key_masked: 'sk-****test',
     base_url: 'https://api.openai.com/v1',
     model: 'gpt-4',

@@ -580,7 +580,8 @@ export const usePomodoroStore = create<PomodoroState>()(
               if (remaining > 0) scheduleDesktopReminder(active.task_name || '专注学习', remaining / 60, 'focus')
             }
           }
-          set(state => ({ records: mergeRecords(endedRecords, state.records), backendOnline: true, ...activeState }))
+          set(state => ({ records: mergeRecords(endedRecords, state.records), backendOnline: true,
+            lastSyncError: state.records.some(r => r.synced !== true) ? state.lastSyncError : null, ...activeState }))
         } catch (error) {
           if (scope.current()) set({ backendOnline: false, lastSyncError: getApiErrorMessage(error, '刷新失败') })
         }

@@ -2,12 +2,16 @@
 
 > 状态：维护中
 >
-> 更新日期：2026-09-28
+> 更新日期：2026-09-29
 >
 > 当前发布版本：v1.3.0
 > 当前阶段：正式发布候选验收准备 + Phase 2 受控纵向切片 + **Mnemox V2 Stage 7 工程收口完成**。Stage 6 的 Neo4j / Graphiti 默认 Runtime NO-GO 继续成立；Stage 7 在不改变 PostgreSQL / SQLite Canonical 的前提下完成 Optional Neo4j selector/readiness/fallback/rollout、Knowledge/Learning Path V1、Explainable Multi-hop Association V1 和 Graphiti Temporal/Episodic Slice。最终 Stage 0～7 Knowledge/Temporal 宽回归为 `149 passed, 1 warning`，真实 Neo4j/Graphiti 专项另有 `6 passed` 且显式真机运行，前端 `27 files / 93 tests`、production build 和 lint 全过；默认 Compose 不启动 Neo4j，`--profile graph` 才启用可选图服务。Graphiti 60/300 temporal declarations correctness 均 `1.0` 但显著慢于 SQL，继续 Experimental/default-off。后续按 2026-09-28 动态用户理解方向推进（见下方更新与路线图）；WebUI dogfooding 继续承担真实技术笔记的中文/双语产品人评。
 
 需求范围见 [需求基线](requirements.md)，工程实现见 [技术基线](technical.md)，执行顺序以 [路线图](roadmap.md) 为唯一权威来源。
+
+## 2026-09-29：上下文、派生记忆与评测入口
+
+工作区新增统一上下文预算与来源清单、按问题情境检索假设、共享已确认记忆筛选、读取时重算的派生推断视图、工具 schema 验证和续跑来源重读。真实资料/回答评测使用临时 SQL/向量索引，工程演练与真实质量结论分开记录。具体实现及验证见[本轮记录](updates/2026/2026-09-29_context-memory-quality.md)；用户后续验收见[操作指南](evaluation/context-rag-acceptance.md)。未部署，DI-2 真实模型质量与费用验收仍待完成。
 
 ## 2026-09-28：DI-2 连续记忆功能补齐
 

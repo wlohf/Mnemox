@@ -12,6 +12,7 @@ class AIProviderSetting(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, comment="所属用户")
     provider_name = Column(String(50), nullable=False, comment="提供商标识 (deepseek, openai, claude, gemini, qwen)")
     display_name = Column(String(100), nullable=False, comment="显示名称")
+    api_protocol = Column(String(40), nullable=False, default="chat_completions", server_default="chat_completions", comment="API 协议")
     api_key = Column(String(2000), default="", comment="Encrypted API Key")
     credential_source = Column(String(20), nullable=False, default="legacy", server_default="legacy")
     base_url = Column(String(500), default="", comment="API Base URL")

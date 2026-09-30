@@ -27,6 +27,7 @@ describe('state and visibility', () => {
   it('hides system rows and the aggregate profile', () => {
     expect(isUserFacing({ category: 'system', memory_type: 'semantic', memory_key: 'x' })).toBe(false)
     expect(isUserFacing({ category: 'system', memory_type: 'profile', memory_key: 'agent_learning_profile' })).toBe(false)
+    expect(isUserFacing({ category: 'coach_feedback', memory_type: 'episodic', memory_key: 'coach_feedback_1' })).toBe(false)
     expect(isUserFacing({ category: 'goal', memory_type: 'semantic', memory_key: 'demo_goal' })).toBe(true)
   })
 })

@@ -19,8 +19,11 @@ from app.services.association_service import find_associations
 from app.utils.ai_errors import format_ai_provider_error
 from app.utils.error_safety import redact_sensitive_text, safe_exception_summary
 from app.services.concept_service import (
+    GRAPH_MAX_DEPTH,
+    GRAPH_MAX_NODES,
     backfill_wrong_question_concepts,
     extract_chapter_concepts_llm,
+    get_concept_graph,
     get_concept_neighborhood,
     list_concepts,
     upsert_concept,
@@ -55,6 +58,26 @@ async def get_concepts(
 ):
     """概念总览（按挂接数量排序）。"""
     return {"concepts": await list_concepts(db, int(current_user.id), limit=limit)}
+
+
+@router.get("/graph")
+async def get_graph(
+    limit: int = Query(600, ge=1, le=GRAPH_MAX_NODES),
+    include_rejected: bool = Query(False),
+    focus_id: int | None = Query(None, gt=0),
+    depth: int = Query(1, ge=1, le=GRAPH_MAX_DEPTH),
+    material_id: int | None = Query(None, gt=0),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """知识图谱：全局图，或以 focus_id 为中心的局部图；可按资料限定范围。"""
+    try:
+        return await get_concept_graph(
+            db, int(current_user.id), limit=limit, include_rejected=include_rejected,
+            focus_id=focus_id, depth=depth, material_id=material_id,
+        )
+    except LookupError as exc:
+        raise _graph_error(exc) from exc
 
 
 @router.get("/{concept_id}/neighborhood")

@@ -651,12 +651,6 @@ button.srcChip:hover {
 }
 
 /* ---------------- Draft confirm dialog ---------------- */
-.draftSummary {
-  margin: 0 0 1rem;
-  color: var(--mx-text-2);
-  font-size: var(--mx-type-meta);
-  line-height: 1.65;
-}
 .draftWarnings {
   display: flex;
   flex-wrap: wrap;
@@ -749,4 +743,9 @@ button.srcChip:hover {
   .item {
     grid-template-columns: minmax(0, 1fr) auto;
   }
+}
+.incomplete {
+  margin-top: 0.75rem;
+  color: var(--mx-warning);
+  font-size: var(--mx-type-meta);
 }

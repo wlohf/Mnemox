@@ -519,7 +519,7 @@ IMAGE_UPLOAD_MAX_MB=50
 ```bash
 cd backend
 pip install -r requirements.txt
-python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 API 文档地址：
@@ -533,7 +533,7 @@ http://localhost:8000/docs
 ```bash
 cd frontend
 npm install
-npm run dev -- --host 0.0.0.0 --port 5173
+npm run dev -- --port 5173
 ```
 
 访问：
@@ -541,6 +541,8 @@ npm run dev -- --host 0.0.0.0 --port 5173
 ```text
 http://localhost:5173
 ```
+
+> 本地开发模式默认只监听本机（`127.0.0.1`）。开发模式放宽了多项安全检查（如允许访问本机 AI 服务），不要用 `--host 0.0.0.0` 暴露给局域网或公网；需要多人访问时请使用 Docker Compose 部署。
 
 > 不要把自己的 `.env`、数据库文件、上传目录或真实 API Key 提交到 GitHub。
 

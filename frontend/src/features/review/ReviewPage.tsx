@@ -18,6 +18,7 @@ import {
   toast,
 } from '../../ui'
 import {
+  beginReviewTask,
   completeReviewTask,
   deleteReviewTask,
   getReviewContent,
@@ -332,6 +333,8 @@ function QuestionReview({
   const [saving, setSaving] = useState(false)
   const m = MASTERY[task.mastery_status] ?? MASTERY.partial
 
+  useEffect(() => beginReviewTask(task.task_id), [task.task_id])
+
   const grade = async (quality: number) => {
     setSaving(true)
     try {
@@ -428,10 +431,14 @@ function ChapterReview({
 
   useEffect(() => {
     let cancelled = false
+    // Starting fresh clears a confirmed attempt; an unconfirmed one comes back
+    // from getReviewContent with its original answers so it can be resent.
+    beginReviewTask(task.task_id)
     getReviewContent(task.task_id)
       .then(c => {
         if (cancelled) return
         setContent(c)
+        setAnswers(c.pending_answers ?? {})
         setStep('summary')
       })
       .catch(e => !cancelled && setError(e instanceof Error ? e.message : '复习内容生成失败'))

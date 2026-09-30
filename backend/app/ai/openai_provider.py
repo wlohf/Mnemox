@@ -377,6 +377,8 @@ class OpenAIProvider(AIProvider):
         if (
             "instructions are required" in text
             or "missing required parameter: instructions" in text
+            or ("tool_choice" in text and "no tools were specified" in text)
+            or ("tool choice" in text and "no tools were specified" in text)
         ):
             return True
         tool_markers = ("tool", "tools", "function", "tool_calls", "function_call")
