@@ -949,6 +949,27 @@ def _estimate_message_tokens(message: dict) -> int:
     return max(1, estimate_tokens(text + role) + 4)
 
 
+def _starting_with_user(messages: list[dict]) -> list[dict]:
+    """Providers such as Anthropic require the conversation to open with a user turn."""
+    start = next((index for index, message in enumerate(messages) if message.get("role") == "user"), len(messages))
+    return messages[start:]
+
+
+def _history_messages(history: Optional[List[ChatMessage]]) -> list[dict]:
+    """Prior turns that are safe to resend to any provider.
+
+    A failed turn is stored as an empty interrupted reply. Resending it makes
+    Anthropic reject every later turn of the conversation, so only non-empty
+    user/assistant messages are kept.
+    """
+    messages = [
+        {"role": msg.role, "content": msg.content}
+        for msg in history or []
+        if msg.role in {"user", "assistant"} and (msg.content or "").strip()
+    ]
+    return _starting_with_user(messages)
+
+
 def _finalize_chat_context(system_prompt, messages, provider, builder):
     """Allocate the configured input budget before rendering optional context."""
     ceiling = getattr(provider, "max_context_tokens", None)
@@ -969,19 +990,19 @@ def _trim_messages_for_context_budget(messages: list[dict], max_context_tokens: 
     if not messages:
         return messages
 
+    # Keep the most recent contiguous turns. Skipping an oversized message and
+    # continuing would hand the model answers without their questions.
     remaining = max_context_tokens
     selected_reversed: list[dict] = []
     for message in reversed(messages):
         cost = _estimate_message_tokens(message)
         if selected_reversed and cost > remaining:
-            continue
+            break
         selected_reversed.append(message)
         remaining -= cost
-        if remaining <= 0:
-            break
 
     selected_reversed.reverse()
-    return selected_reversed or [messages[-1]]
+    return _starting_with_user(selected_reversed) or [messages[-1]]
 
 
 def _normalize_web_search_mode(raw: Optional[str]) -> str:
@@ -1304,10 +1325,7 @@ async def chat_send(
         memory_indicators = await get_relevant_memories(db, topic=body.message, limit=5, user_id=current_user.id)
     except Exception:
         memory_indicators = []
-    messages = []
-    if body.history:
-        for msg in body.history:
-            messages.append({"role": msg.role, "content": msg.content})
+    messages = _history_messages(body.history)
 
     # 构建用户消息（支持图片）
     if body.image_data and len(body.image_data) > 0:
@@ -1684,10 +1702,7 @@ async def chat_send_sync(
     except Exception:
         logger.warning("构建同步对话笔记上下文失败")
 
-    messages = []
-    if body.history:
-        for msg in body.history:
-            messages.append({"role": msg.role, "content": msg.content})
+    messages = _history_messages(body.history)
     messages.append({"role": "user", "content": body.message})
 
     try:

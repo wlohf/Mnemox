@@ -54,12 +54,18 @@ class ClaudeProvider(AIProvider):
         return "claude" in model_name or "vision" in model_name
 
     def _convert_messages(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Convert OpenAI-format image_url blocks to Claude's image format."""
+        """Convert OpenAI-format image_url blocks to Claude's image format.
+
+        Anthropic rejects empty text content and a conversation that does not
+        open with a user turn, so failed (empty) replies and leading non-user
+        turns are dropped instead of failing every later request.
+        """
         converted = []
         for msg in messages:
             content = msg.get("content")
             if not isinstance(content, list):
-                converted.append(msg)
+                if str(content or "").strip():
+                    converted.append(msg)
                 continue
             if not self._supports_image_input():
                 text_parts = [
@@ -96,7 +102,8 @@ class ClaudeProvider(AIProvider):
                 else:
                     new_parts.append(part)
             converted.append({**msg, "content": new_parts})
-        return converted
+        start = next((index for index, msg in enumerate(converted) if msg.get("role") == "user"), len(converted))
+        return converted[start:]
 
     async def chat(
         self,

@@ -75,6 +75,32 @@ class ProviderProtocolAdapterTests(unittest.IsolatedAsyncioTestCase):
         provider.client.responses.create.assert_awaited_once()
         self.assertEqual(provider.client.responses.create.await_args.kwargs["model"], "gpt-test")
 
+    def test_messages_adapter_drops_failed_replies_and_leading_assistant_turns(self):
+        provider = AIProviderFactory.create_provider_from_settings(
+            provider_name="claude",
+            api_key="test",
+            model="claude-test",
+            base_url="https://api.anthropic.com",
+            api_protocol=MESSAGES,
+        )
+
+        converted = provider._convert_messages([
+            {"role": "assistant", "content": "orphaned answer"},
+            {"role": "user", "content": "first question"},
+            {"role": "assistant", "content": ""},
+            {"role": "user", "content": "retry"},
+            {"role": "assistant", "content": "   "},
+            {"role": "user", "content": [
+                {"type": "text", "text": "look"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+            ]},
+        ])
+
+        # Anthropic rejects empty content and a conversation opening with assistant.
+        self.assertEqual([message["role"] for message in converted], ["user", "user", "user"])
+        self.assertEqual(converted[0]["content"], "first question")
+        self.assertEqual(converted[2]["content"][1]["type"], "image")
+
     def test_capabilities_are_adapter_specific(self):
         chat = AIProviderFactory.create_provider_from_settings(
             provider_name="relay",

@@ -46,6 +46,11 @@ const WRITE_TRIGGERS = [
 ]
 export const shouldCheckAgentWrite = (text: string) => WRITE_TRIGGERS.some(t => text.includes(t))
 
+/** Prior turns sent as model context: the latest ones, never a failed (empty) reply. */
+export const HISTORY_LIMIT = 100
+export const chatHistory = (messages: ChatMessage[], limit = HISTORY_LIMIT): ChatMessage[] =>
+  messages.filter(m => m.content.trim()).slice(-limit)
+
 function studySessionId(): number | undefined {
   try {
     const raw = localStorage.getItem('study_active_session_id')
@@ -163,7 +168,7 @@ export function useChatController(conversationId: number | null) {
     setStreaming('')
     setTurn(EMPTY_CTX)
     let acc = ''
-    const history = opts.history ?? messagesRef.current
+    const history = chatHistory(opts.history ?? messagesRef.current)
     const user: ChatMessage = { role: 'user', content: text, image_data: opts.images?.length ? opts.images : undefined }
     const outgoing = [...(opts.replace ?? messagesRef.current), user]
     messagesRef.current = outgoing

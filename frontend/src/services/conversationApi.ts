@@ -28,6 +28,7 @@ export interface ConversationMessage {
 
 export interface ConversationDetail extends Conversation {
   messages: ConversationMessage[]
+  total_messages?: number
 }
 
 export interface ConversationMessageCreate {
@@ -75,8 +76,22 @@ export async function createConversation(data: {
   })
 }
 
+// The API's maximum page size; it returns the oldest messages first.
+const MESSAGE_PAGE_SIZE = 500
+
+/** Load every message, so long conversations keep their newest turns. */
 export async function getConversation(id: number): Promise<ConversationDetail> {
-  return await apiFetch<ConversationDetail>(`${CONV_BASE}/${id}`)
+  const page = (offset: number) =>
+    apiFetch<ConversationDetail>(`${CONV_BASE}/${id}?limit=${MESSAGE_PAGE_SIZE}&offset=${offset}`)
+  const first = await page(0)
+  const messages = [...first.messages]
+  const total = first.total_messages ?? messages.length
+  while (messages.length < total) {
+    const next = await page(messages.length)
+    if (!next.messages.length) break
+    messages.push(...next.messages)
+  }
+  return { ...first, messages }
 }
 
 export async function appendConversationMessages(

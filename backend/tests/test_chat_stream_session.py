@@ -166,6 +166,80 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("older user context", sent_text)
         self.assertNotIn("older assistant context", sent_text)
 
+    async def _send_with_history(self, history, *, max_context_tokens=None):
+        provider = _FakeProvider()
+        provider.max_context_tokens = max_context_tokens
+        current_user = User(id=1, username="u", email="u@example.com", hashed_password="x")
+        body = ChatRequest(message="current question", conversation_id=1, history=history, web_search_enabled=False)
+
+        with (
+            patch("app.routers.chat._resolve_materials_and_build_prompt", AsyncMock(return_value=("", [], []))),
+            patch("app.routers.chat.get_relevant_memories", AsyncMock(return_value=[])),
+            patch("app.routers.chat._persist_streamed_chat_turn", AsyncMock()),
+            patch("app.routers.chat.detect_progress_feedback", AsyncMock(return_value=None)),
+            patch("app.routers.chat.AIProviderFactory.create_provider", AsyncMock(return_value=provider)),
+        ):
+            response = await chat_send(body, db=_FakeDb(), current_user=current_user)
+            chunks = [chunk async for chunk in response.body_iterator]
+
+        self.assertTrue(any("ok" in chunk for chunk in chunks))
+        return provider.messages
+
+    async def test_chat_send_skips_failed_replies_and_leading_assistant_in_history(self):
+        sent = await self._send_with_history([
+            {"role": "assistant", "content": "orphaned answer"},
+            {"role": "user", "content": "first question"},
+            {"role": "assistant", "content": ""},  # failed turn persisted as an empty reply
+            {"role": "user", "content": "first question again"},
+            {"role": "assistant", "content": "the answer"},
+            {"role": "system", "content": "client supplied system text"},
+        ])
+
+        self.assertEqual(
+            [(message["role"], message["content"]) for message in sent],
+            [
+                ("user", "first question"),
+                ("user", "first question again"),
+                ("assistant", "the answer"),
+                ("user", "current question"),
+            ],
+        )
+
+    async def test_chat_send_trimming_keeps_a_contiguous_tail_that_starts_with_user(self):
+        gap = await self._send_with_history([
+            {"role": "user", "content": "small older question"},
+            {"role": "assistant", "content": "large older answer " + ("y " * 1200)},
+            {"role": "user", "content": "recent question"},
+            {"role": "assistant", "content": "recent answer"},
+        ], max_context_tokens=100)
+        leading_reply = await self._send_with_history([
+            {"role": "user", "content": "large older question " + ("x " * 1200)},
+            {"role": "assistant", "content": "short older answer"},
+        ], max_context_tokens=100)
+
+        # The older question must not survive without its answer.
+        self.assertEqual([message["content"] for message in gap], ["recent question", "recent answer", "current question"])
+        # A trimmed history must still open with a user turn.
+        self.assertEqual([message["content"] for message in leading_reply], ["current question"])
+
+    async def test_chat_send_sync_skips_failed_replies_in_history(self):
+        provider = _FakeProvider()
+        current_user = User(id=1, username="u", email="u@example.com", hashed_password="x")
+        body = ChatRequest(message="current question", conversation_id=1, history=[
+            {"role": "user", "content": "first question"},
+            {"role": "assistant", "content": "  "},
+        ])
+
+        with (
+            patch("app.routers.chat._resolve_materials_and_build_prompt", AsyncMock(return_value=("", [], []))),
+            patch("app.routers.chat.search_note_context", AsyncMock(return_value=[])),
+            patch("app.routers.chat.AIProviderFactory.create_provider", AsyncMock(return_value=provider)),
+        ):
+            response = await chat_send_sync(body, db=_FakeDb(), current_user=current_user)
+
+        self.assertEqual(response.reply, "sync ok")
+        self.assertEqual([message["content"] for message in provider.messages], ["first question", "current question"])
+
     async def test_chat_send_uses_web_search_stream_when_enabled_and_supported(self):
         db = _FakeDb()
         provider = _FakeWebSearchProvider()
