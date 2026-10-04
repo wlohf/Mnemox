@@ -321,7 +321,13 @@ async def lifespan(app: FastAPI):
                 "knowledge projection worker started worker_id=%s",
                 knowledge_projection_worker.worker_id,
             )
-        yield
+        if settings.MCP_ENABLED:
+            from app.mcp.server import mcp_lifespan
+
+            async with mcp_lifespan(app, settings, async_session_maker):
+                yield
+        else:
+            yield
     finally:
         # Request-detached work (chat enrichment, material vectorization) uses
         # the database; let it finish briefly before workers and the engine stop.
@@ -571,6 +577,8 @@ app.include_router(learner_model.router, prefix="/api/learner-model", tags=["学
 app.include_router(outbox_operations.router, prefix="/internal/outbox")
 from app.routers import understanding
 app.include_router(understanding.router, prefix="/api/understanding", tags=["阶段性理解"])
+from app.routers import external_chat
+app.include_router(external_chat.router, prefix="/api/external-chat", tags=["ChatGPT 同步"])
 
 
 ensure_data_dirs()
@@ -691,6 +699,12 @@ def _resolve_frontend_dist_dir():
         return (get_project_root() / configured_path).resolve()
     return (get_project_root() / "frontend" / "dist").resolve()
 
+
+if settings.MCP_ENABLED:
+    from app.database import async_session_maker
+    from app.mcp.server import mount_mcp
+
+    mount_mcp(app, settings, async_session_maker)
 
 if settings.SERVE_FRONTEND:
     register_frontend_static(app, _resolve_frontend_dist_dir())

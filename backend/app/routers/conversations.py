@@ -409,6 +409,10 @@ async def delete_conversation(
     current_user: User = Depends(get_current_user),
 ):
     """删除对话及其消息"""
+    from app.utils.mutation_lock import lock_user_mutation
+    from app.models.external_chat import ExternalChatSession
+
+    await lock_user_mutation(db, current_user.id)
     result = await db.execute(
         select(ChatConversation).where(
             ChatConversation.id == conversation_id,
@@ -419,5 +423,11 @@ async def delete_conversation(
     if not conv:
         raise HTTPException(status_code=404, detail="对话不存在")
 
+    mapping = await db.scalar(select(ExternalChatSession).where(
+        ExternalChatSession.conversation_id == conversation_id,
+        ExternalChatSession.user_id == current_user.id,
+    ).with_for_update())
+    if mapping:
+        mapping.status = "deleted"
     await db.delete(conv)
     return {"ok": True}

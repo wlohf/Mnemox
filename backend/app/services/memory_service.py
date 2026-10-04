@@ -1,8 +1,10 @@
 """AI 记忆服务：摘要与长期记忆提炼"""
+import hashlib
 import json
 import logging
 import random
 import re
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import List, Optional
 
@@ -23,6 +25,21 @@ RESERVED_MEMORY_KEYS = {
 }
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ReflectionSource:
+    """Provenance and write policy for structured reflection output."""
+
+    source_type: str = "conversation_reflection"
+    model_version: str = "reflection-memory-candidate-v1"
+    # Keep each candidate's verbatim `evidence` quote in UserMemory.evidence (never in declarations).
+    keep_quotes: bool = False
+    # Do not re-stage a key the user explicitly rejected on the Memory page.
+    respect_user_rejections: bool = False
+
+
+NATIVE_REFLECTION = ReflectionSource()
 
 
 def _safe_json_loads(text: str, fallback):
@@ -583,6 +600,35 @@ async def run_conversation_reflection(conversation_id: int, db: AsyncSession, us
     if not data:
         return
 
+    await apply_reflection(
+        db,
+        conversation_id=conversation_id,
+        user_id=user_id,
+        data=data,
+        total_msg_count=total_msg_count,
+        last_message_at=messages[-1].created_at if messages else None,
+    )
+
+
+async def apply_reflection(
+    db: AsyncSession,
+    *,
+    conversation_id: int,
+    user_id: int,
+    data: dict,
+    total_msg_count: int,
+    last_message_at: Optional[datetime] = None,
+    source: ReflectionSource = NATIVE_REFLECTION,
+) -> dict:
+    """Persist structured reflection output: summary fields, staged memories, review items.
+
+    Flush-only (the caller owns the transaction). Returns counts of what was written.
+    """
+    sum_result = await db.execute(
+        select(ConversationSummary).where(ConversationSummary.conversation_id == conversation_id)
+    )
+    existing_summary = sum_result.scalar_one_or_none()
+
     # Upsert ConversationSummary with structured fields
     summary_text = str(data.get("summary", ""))[:500]
     questions_asked = data.get("questions_asked", [])
@@ -612,7 +658,7 @@ async def run_conversation_reflection(conversation_id: int, db: AsyncSession, us
             review_prompts=json.dumps(review_prompts, ensure_ascii=False),
             reflection_turn_count=total_msg_count,
             message_count=total_msg_count,
-            last_message_at=messages[-1].created_at if messages else datetime.now(),
+            last_message_at=last_message_at or datetime.now(),
         )
         db.add(new_summary)
 
@@ -639,12 +685,20 @@ async def run_conversation_reflection(conversation_id: int, db: AsyncSession, us
         )
 
     # Store memory candidates
+    staged = 0
+    skipped: List[dict] = []
     if memory_candidates and isinstance(memory_candidates, list):
-        await _upsert_reflection_memories(memory_candidates, conversation_id, conv_material_ids, db, user_id=user_id)
+        staged, skipped = await _upsert_reflection_memories(
+            memory_candidates, conversation_id, conv_material_ids, db, user_id=user_id, source=source
+        )
 
     # Create review schedules from misconceptions
+    scheduled = 0
     if misconceptions or review_prompts:
-        await _create_review_schedules_from_reflection(misconceptions, review_prompts, db, user_id=user_id)
+        scheduled = await _create_review_schedules_from_reflection(
+            misconceptions, review_prompts, db, user_id=user_id, source=source
+        )
+    return {"memories_staged": staged, "memories_skipped": skipped, "reviews_scheduled": scheduled}
 
 
 async def _upsert_reflection_memories(
@@ -653,10 +707,17 @@ async def _upsert_reflection_memories(
     material_ids: List[int],
     db: AsyncSession,
     user_id: int,
-) -> None:
-    """Store memory candidates from reflection, deduplicating by memory_key."""
+    source: ReflectionSource = NATIVE_REFLECTION,
+) -> tuple[int, List[dict]]:
+    """Store memory candidates from reflection, deduplicating by memory_key.
+
+    Returns (staged count, skipped [{memory_key, reason}]); skipped rows are ones the user
+    locked or rejected, which are never overwritten.
+    """
     await expire_memory_facts(db, user_id=user_id)
     first_material_id = material_ids[0] if material_ids else None
+    staged = 0
+    skipped: List[dict] = []
 
     for item in memories:
         if not isinstance(item, dict):
@@ -694,7 +755,23 @@ async def _upsert_reflection_memories(
         locked_memory = locked_result.scalar_one_or_none()
         if locked_memory:
             locked_memory.last_seen_at = now
+            skipped.append({"memory_key": key, "reason": "locked_by_user"})
             continue
+
+        if source.respect_user_rejections:
+            rejected = await db.scalar(
+                select(UserMemory.id)
+                .where(
+                    UserMemory.memory_key == key,
+                    UserMemory.user_id == user_id,
+                    UserMemory.status == "ignored",
+                    UserMemory.review_status == "ignored",
+                )
+                .limit(1)
+            )
+            if rejected is not None:
+                skipped.append({"memory_key": key, "reason": "rejected_by_user"})
+                continue
 
         existing_result = await db.execute(
             select(UserMemory).where(
@@ -705,26 +782,26 @@ async def _upsert_reflection_memories(
             )
         )
         row = existing_result.scalar_one_or_none()
-        evidence = json.dumps(
-            [
-                {
-                    "kind": "conversation_reflection",
-                    "conversation_id": conversation_id,
-                    "material_id": first_material_id,
-                }
-            ],
-            ensure_ascii=False,
-        )
+        evidence_entry = {
+            "kind": source.source_type,
+            "conversation_id": conversation_id,
+            "material_id": first_material_id,
+        }
+        quote = str(item.get("evidence") or "").strip()[:300] if source.keep_quotes else ""
+        if quote:
+            evidence_entry["quote"] = quote
+        evidence = json.dumps([evidence_entry], ensure_ascii=False)
 
         if row:
             if int(getattr(row, "is_locked", 0) or 0) == 1:
                 row.last_seen_at = now
+                skipped.append({"memory_key": key, "reason": "locked_by_user"})
                 continue
             row.memory_value = val
             row.category = cat
             row.confidence = max(float(row.confidence or 0.0), conf)
             row.source_conversation_id = conversation_id
-            row.source_type = "conversation_reflection"
+            row.source_type = source.source_type
             row.source_id = f"conversation:{conversation_id}:{key}"[:100]
             row.evidence = evidence
             row.status = "staged"
@@ -745,7 +822,7 @@ async def _upsert_reflection_memories(
                 review_status=STAGED_REVIEW_STATUS,
                 is_locked=0,
                 source_conversation_id=conversation_id,
-                source_type="conversation_reflection",
+                source_type=source.source_type,
                 source_id=f"conversation:{conversation_id}:{key}"[:100],
                 evidence=evidence,
                 material_id=first_material_id,
@@ -759,9 +836,17 @@ async def _upsert_reflection_memories(
             memory=row,
             user_id=user_id,
             created_by="model",
-            model_version="reflection-memory-candidate-v1",
+            model_version=source.model_version,
             observed_at=now,
         )
+        staged += 1
+    return staged, skipped
+
+
+def misconception_memory_key(text: str) -> str:
+    """Process-independent identity of a misconception text (builtin hash() is randomized per run)."""
+    folded = " ".join(text.split()).casefold()
+    return "misconception_" + hashlib.sha256(folded.encode("utf-8")).hexdigest()[:16]
 
 
 async def _create_review_schedules_from_reflection(
@@ -769,13 +854,16 @@ async def _create_review_schedules_from_reflection(
     review_prompts: List[str],
     db: AsyncSession,
     user_id: int,
-) -> None:
+    source: ReflectionSource = NATIVE_REFLECTION,
+) -> int:
     """Create ReviewSchedule entries for misconceptions detected by reflection.
 
     Each misconception is stored as a UserMemory (category="misconception", type="episodic"),
     and the ReviewSchedule.item_id points to that memory's id for label retrieval.
+    Returns how many new review items were created.
     """
     from app.models.question import ReviewSchedule
+    from app.services.review_schedule_identity import ensure_review_schedule
 
     now = datetime.now()
     due_date = now + timedelta(days=1)
@@ -790,19 +878,22 @@ async def _create_review_schedules_from_reflection(
     )
     existing_count = len(existing.scalars().all())
     if existing_count >= 10:
-        return  # Limit total pending reflection reviews
+        return 0  # Limit total pending reflection reviews
 
+    created_count = 0
     for text in (misconceptions or []):
         if not isinstance(text, str) or not text.strip():
             continue
         text = text.strip()[:200]
 
         # Create or find a memory entry for this misconception
-        mem_key = f"misconception_{hash(text) % 100000}"
+        mem_key = misconception_memory_key(text)
         existing_mem = await db.execute(
             select(UserMemory).where(UserMemory.memory_key == mem_key, UserMemory.user_id == user_id)
         )
         mem_row = existing_mem.scalar_one_or_none()
+        if mem_row is not None and mem_row.status == "ignored":
+            continue  # the user already dismissed this one
         if not mem_row:
             mem_row = UserMemory(
                 user_id=user_id,
@@ -813,17 +904,16 @@ async def _create_review_schedules_from_reflection(
                 status="staged",
                 review_status=STAGED_REVIEW_STATUS,
                 is_locked=0,
-                source_type="conversation_reflection",
+                source_type=source.source_type,
                 source_id=f"misconception:{mem_key}",
-                evidence=json.dumps([{"kind": "conversation_reflection_misconception"}], ensure_ascii=False),
+                evidence=json.dumps([{"kind": f"{source.source_type}_misconception"}], ensure_ascii=False),
                 memory_type="episodic",
                 last_seen_at=now,
             )
             db.add(mem_row)
             await db.flush()  # Get mem_row.id
 
-        from app.services.review_schedule_identity import ensure_review_schedule
-        await ensure_review_schedule(db,
+        _, created = await ensure_review_schedule(db,
             user_id=user_id,
             item_type="reflection",
             item_id=mem_row.id,
@@ -833,6 +923,8 @@ async def _create_review_schedules_from_reflection(
             repetitions=0,
             status="pending",
         )
+        created_count += int(created)
+    return created_count
 
 
 _UNDERSTANDING_TEMPLATES = [

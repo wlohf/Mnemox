@@ -2,7 +2,7 @@
 
 > 日期：2026-09-29
 >
-> 状态：**方向已确认，待 PoC 验证后实施**
+> 状态：**服务端 PoC 已实现；2026-10-02 起同步策略由“逐轮 `commit_turn`”改为“接触时补齐”（3 个工具），待真机 @ / 非 @ 实验确认模型会补发**
 >
 > 目标入口：**ChatGPT 普通聊天模式 + Mnemox MCP / Plugin**
 >
@@ -41,13 +41,14 @@ Mnemox Domain Services
 1. **只同步明确使用 Mnemox 的学习对话，不同步用户全部 ChatGPT 历史。**
 2. **Mnemox 保持数据所有权。** ChatGPT 负责推理和生成，Mnemox 负责规范存储、检索、记忆、学习状态与可追溯证据。
 3. **外部聊天复用原生 `ChatConversation / ChatMessage`。** 同步后必须能直接通过现有 Mnemox 会话页面正常打开和渲染，不建立另一套“外部聊天日志 UI”。
-4. **允许重复上报，禁止重复落库。** 同步协议必须幂等；网络重试、模型重复调用、滚动窗口重叠都不得产生重复消息。
-5. **允许短暂漏同步，并支持后续补洞。** 不要求 ChatGPT 每轮一定调用 MCP；后续 MCP 调用可以携带最近若干完整 turn，由服务端做序列对齐并补齐中间缺失 turn。
-6. **读取与同步解耦。** `search_context` 按需调用；`sync_chat_state` 负责会话同步，不能把“是否检索”当成“是否保存”的唯一触发条件。
-7. **记忆候选尽量在 ChatGPT 本轮推理中一并产生。** MCP 路径默认不为同一轮聊天再次调用 LLM 做记忆抽取，从而减少额外 API 开销。
-8. **模型输出仍是候选，不是事实。** memory candidates、learning signals、mistake candidates 必须经过 Mnemox 现有校验、来源、staged/review/confirmed 等边界，不能直接变成已确认长期事实或掌握度。
-9. **知识图谱继续以 Mnemox Web 为完整体验。** ChatGPT 内可后置增加轻量 MCP Apps 图谱预览，但不替代 Mnemox 的完整图谱、Claim、Evidence、审核和编辑能力。
-10. **不以绕过平台限制为目标。** 当前 ChatGPT App/MCP 是否能在普通聊天中连续无确认写入，必须先通过真实 PoC；若平台权限或确认流程导致每轮都需要人工操作，则自动同步目标视为未通过。
+4. **同步发生在“接触”时，不是每一轮。** ChatGPT 只在用户 @Mnemox 的那条消息上调用 MCP（见 §4），Mnemox 无法收到每一轮。因此每一次接触（包括只读的 `search_context` / `get_learning_state`）都返回“这个对话已存到哪里”的 `conversation_sync` 与锚点，让模型在同一次回答里把上次接触之后新增的已完成轮次一次补发。
+5. **允许重复上报，禁止重复落库。** `sync_conversation` 必须幂等；网络重试、重复窗口、重叠窗口都不得制造重复消息；已存文本不可被后来的重打字覆盖。
+6. **合并是容错的有序并集，不是严格校验。** 模型会重打字、截断，或只发新轮次；服务端按归一化后的文本对齐，对不上也照样写入并标记 `continuity: unverified`，而不是拒绝（一次被拒绝的写入会让用户多点一次确认）。完整快照只是窗口的特例。Mnemox 不能被动读取未发生 tool call 的 ChatGPT 历史，因此不能凭空补齐不可见内容。
+7. **读取与同步共用一个接触面。** 所有工具结果都带同一个 `conversation_sync` 块；`sync_conversation` 是唯一的会话写入工具。
+8. **记忆候选尽量在 ChatGPT 本轮推理中一并产生。** MCP 路径默认不为同一轮聊天再次调用 LLM 做记忆抽取，从而减少额外 API 开销。
+9. **模型输出仍是候选，不是事实。** memory candidates、learning signals、mistake candidates 必须经过 Mnemox 现有校验、来源、staged/review/confirmed 等边界，不能直接变成已确认长期事实或掌握度。
+10. **知识图谱继续以 Mnemox Web 为完整体验。** ChatGPT 内可后置增加轻量 MCP Apps 图谱预览，但不替代 Mnemox 的完整图谱、Claim、Evidence、审核和编辑能力。
+11. **不以绕过平台限制为目标。** 当前 ChatGPT App/MCP 是否能在普通聊天中连续无确认写入，必须先通过真实 PoC；若平台权限或确认流程导致每轮都需要人工操作，则自动同步目标视为未通过。
 
 ## 2. 用户问题与产品目标
 
@@ -94,6 +95,8 @@ Mnemox 中始终只有一条对应 Conversation
 
 用户不应该需要每轮手动点击“保存到 Mnemox”。
 
+落库时机以 §4 的平台事实为准：没有 @Mnemox 的轮次不会实时入库，而是在下一次接触（任何 Mnemox 工具调用）时一并补齐；对话收尾时再发一句 “@Mnemox 同步” 即可补上最后几轮。
+
 ## 3. 明确范围
 
 ### 3.1 第一阶段必须支持
@@ -104,7 +107,7 @@ Mnemox 中始终只有一条对应 Conversation
 - 获取当前学习状态的精简快照。
 - 将外部 ChatGPT 会话映射为一个 Mnemox `ChatConversation`。
 - 将 user / assistant turn 写入现有 `ChatMessage`。
-- 最近 N 个 turn 的滚动同步、重叠识别、漏 turn 补齐。
+- 接触时补齐：每个工具结果返回同步状态与锚点，模型补发锚点之后的已完成轮次；重叠识别、漏 turn 补齐。
 - 重试和重复上报不重复写入。
 - 对话列表和详情页能像原生聊天一样显示外部会话。
 - 可标识来源为 ChatGPT / external MCP，但来源标识不能改变原生聊天读取协议。
@@ -142,10 +145,11 @@ Mnemox 中始终只有一条对应 Conversation
 4. 普通 ChatGPT 中，App selection 当前作用于**使用它的那一条消息**，不是自动永久作用于整条 Conversation；后续需要新数据或动作时可能需要再次调用 / @mention。
 5. 写入 / 修改动作的可用范围与确认行为受 ChatGPT 套餐、组织权限和工具上下文影响；平台可能要求用户确认。
 6. MCP Apps 可以返回 iframe Widget，因此未来可以在 ChatGPT 内展示轻量图谱或学习状态卡片。
+7. **真机观察（2026-09-30，PoC 日志）：** 3 个真实 ChatGPT 测试对话里，ChatGPT 只在明确 @Mnemox 的消息上发出 MCP 请求，不带 @ 的追问为 0 次请求；当天共 17 次请求，只有 3 次成功写入（一次只带了 7 轮中的第 5–7 轮，两次都是第 1 轮）。因此服务端无法让 ChatGPT 每轮都调用，改工具描述或提示词也不行；官方文档也没有逐轮回调或对话转录接口。
 
 由此得出一个重要约束：
 
-> V1 不能依赖“每轮一定调用 MCP”来保证完整性，必须通过“滚动窗口重放 + 服务端幂等合并”实现最终补齐。
+> 不能依赖“每轮一定调用 MCP”来保证完整性（V2 的逐轮 `commit_turn` 主路径据此废弃并删除）。采用“接触时补齐”：每次接触都返回锚点，让模型把锚点之后已完成的轮次补发；服务端容错合并、幂等。新窗口与已存历史对不上时仍然写入，但标记 `continuity: unverified` 并返回 `previous_anchor`，不伪造或猜测中间历史。最后几轮只能在下一次接触时入库，对话收尾时需要用户 @Mnemox 一次。
 
 ## 5. 总体架构
 
@@ -157,10 +161,11 @@ Mnemox 中始终只有一条对应 Conversation
 ┌────────────────────────────────────────────────────────────┐
 │                    Mnemox MCP Adapter                      │
 │                                                            │
-│  Read tools                      Sync / write tools         │
+│  Read tools                      Sync / write tool          │
 │  ──────────                      ─────────────────          │
-│  search_context                  sync_chat_state            │
-│  get_learning_state             (later: explicit actions)  │
+│  search_context                  sync_conversation          │
+│  get_learning_state                                         │
+│  (every result carries conversation_sync)                   │
 │  get_related_concepts(optional)                            │
 │                                                            │
 │  Auth / User Scope / Rate Limit / Audit / Schema Validate  │
@@ -207,6 +212,8 @@ Mnemox 中始终只有一条对应 Conversation
 
 返回必须保留稳定来源标识、标题、摘录、相关度和必要 metadata，不直接返回无法追溯的模型总结。
 
+返回体的第一个键是 `conversation_sync`（见 6.3），随后是 `hits`（摘录截断到 4000 字符）与 `diagnostics`；同步状态放在最前，避免很长的命中列表把它挤出模型的注意范围。
+
 ### 6.2 `get_learning_state`
 
 目的：给 ChatGPT 一个低成本、结构化的当前学习快照，避免每轮都做宽检索。
@@ -224,68 +231,77 @@ Mnemox 中始终只有一条对应 Conversation
 }
 ```
 
-这是一份派生快照，不替代 SQL 中的规范事件与状态。
+这是一份派生快照，不替代 SQL 中的规范事件与状态。返回体的第一个键同样是 `conversation_sync`。
 
-### 6.3 `sync_chat_state`
+### 6.3 `conversation_sync`（每个工具结果都带）
 
-目的：将当前 ChatGPT 会话的最近完整 turn 滚动同步到 Mnemox，并一并提交记忆/学习候选。
-
-关键规则：
-
-- Tool handler 从 MCP request `_meta` 读取 `openai/session`，不让模型自己伪造 external session id。
-- 每次调用携带“最近若干个完整 turn”，而不是只提交当前一句。
-- 服务端做重叠匹配、去重和缺口补齐。
-- 模型可以重复提交同一窗口，服务端必须返回成功而不是重复写。
-- 当前轮 assistant text 作为待展示回复传入；工具说明要求模型在工具成功后复用同一回复文本。
-- 如果未来平台能提供稳定 message / turn id，优先升级为官方 id 对齐；V1 不假设存在该字段。
-
-建议输入：
+目的：ChatGPT 只在用户 @Mnemox 的消息上调用 MCP，所以每一次接触都必须告诉模型“这个对话在 Mnemox 里存到哪里了”，让它在同一次回答里补齐缺口。
 
 ```json
 {
-  "recent_turns": [
-    {
-      "user": "Recall 和 Precision 有什么区别？",
-      "assistant": "Recall 看应该找出的内容找出了多少……"
-    },
-    {
-      "user": "那 MRR 呢？",
-      "assistant": "MRR 更关注第一个相关结果出现的位置……"
-    }
-  ],
-  "memory_candidates": [
-    {
-      "category": "learning_progress",
-      "key": "rag_metric_progress",
-      "value": "用户已经能区分 Recall 与 Precision，正在学习 MRR。",
-      "confidence": 0.84
-    }
-  ],
-  "learning_signals": [
-    {
-      "concept": "MRR",
-      "signal": "learning",
-      "confidence": 0.8
-    }
+  "conversation_sync": {
+    "stored_turns": 3,
+    "anchor": {"user": "最后一个已存用户消息（前 100 字…）", "assistant": "最后一个已存回答（前 100 字…）"},
+    "instruction": "Mnemox has this chat up to `anchor`. If the chat has complete exchanges after the anchor ..."
+  }
+}
+```
+
+- Tool handler 从 MCP request `_meta` 读取 `openai/session`，不让模型自行提供外部会话身份。没有 `openai/session`（例如非 ChatGPT 客户端）时 `conversation_sync` 为 `null`，只读工具不会因此报错。
+- 对话尚未保存时 `stored_turns=0`、`anchor=null`，指示模型把已完成的轮次（不含正在回答的消息）从第一轮起一次同步。
+- `anchor` 只是最后一个已存轮次的预览（各 100 字），用来告诉模型“从哪一轮开始补发”；它不是授权凭据，也不是对话内容的权威副本。
+- 对话已被用户在 Mnemox 中删除时返回 `status: "deleted"` 并指示不要再同步（§8.5）。
+- 同步放在每个结果的第一个键；读取与同步使用同一个块，模型只需要记住一条规则。
+
+### 6.4 `sync_conversation`
+
+目的：把 ChatGPT 对话里**已经完成**的 user/assistant 轮次补进 Mnemox 原生 Conversation。输入按从旧到新排列，从 `anchor` 对应的那一轮开始（尚未保存时从第一轮开始）。
+
+关键规则：
+
+- 模型只发送逐字复制的、已经完成的轮次；不发送正在回答的那条消息，不发送概括或编造的文本。
+- 不设置业务上的 turn 数量上限；请求安全边界是 MCP HTTP 请求体大小（默认 2 MiB），另有单次 1000 轮、单条 100000 字符的 schema 上限，只用于限制合并计算量。
+- 容错的有序并集（§8.3）：对得上的轮次视为已存，新轮次追加到末尾；窗口落在已存历史之前或之间时，原地重建受影响的尾段，保持原生 `ChatMessage` 顺序。
+- 已存文本不可变：后来的重打字、截断或改写不会覆盖已存内容，只用于对齐。
+- 对不上也写入：窗口与已存历史没有任何重叠时仍然追加，返回 `continuity: "unverified"` 和 `previous_anchor`；模型若确实知道中间有轮次，应再补发一次。
+- 单次比较规模超过上限（约 10 万个格子）时返回可读错误，要求只发送从 `anchor` 起的最新轮次，已存对话保持不变。
+- 缺少 `openai/session` 时返回可读错误（需要在 ChatGPT 对话中使用），不创建任何数据。
+- conversation_id 与 external session 映射保持不变；仅重建该外部 conversation 自己拥有的消息序列，Mnemox 原生追加的消息不会被删除。
+
+输入：
+
+```json
+{
+  "turns": [
+    {"user": "第一问", "assistant": "第一答"},
+    {"user": "第二问", "assistant": "第二答"}
   ]
 }
 ```
 
-建议返回：
+返回：
 
 ```json
 {
+  "status": "ok",
   "conversation_id": 891,
-  "received_turns": 2,
-  "inserted_turns": 1,
-  "duplicate_turns": 1,
-  "gap_recovered": true,
-  "sync_cursor": "opaque-server-cursor",
-  "memory_candidates_staged": 1
+  "received_turns": 4,
+  "matched_turns": 1,
+  "appended_turns": 3,
+  "confirmed_turns": 0,
+  "rebuilt": false,
+  "continuity": "verified",
+  "conversation_sync": {"stored_turns": 6, "anchor": {"user": "...", "assistant": "..."}, "instruction": "Saved up to `anchor`. ..."}
 }
 ```
 
-`sync_cursor` 是可选优化；即使调用方丢失 cursor，也必须能依靠滚动窗口做降级对齐。
+### 6.5 服务端指令与工具描述
+
+模型只会在工具列表与说明里看到规则，因此：
+
+- MCP server instructions 在前 512 个字符内给出核心规则（`conversation_sync`、`anchor`、`sync_conversation`、oldest first、verbatim、Never invent），避免客户端截断较长的 instructions 后丢失关键规则。
+- 每个工具描述都提到结果带 `conversation_sync`；`sync_conversation` 的描述写明：逐字、最旧在前、从 `anchor` 起、只发已完成轮次、不含正在回答的消息、可安全重复、已存文本不会被覆盖。
+- 单测会断言以上措辞仍然存在；它们是协议的一部分，不是文案。
 
 ## 7. 会话映射
 
@@ -360,41 +376,44 @@ hash("Recall 是什么？")
 
 会把用户后面真实重复提出的同一句问题误判为重复，因此内容 fingerprint 只能作为对齐信号，不能单独作为全局唯一身份。
 
-### 8.3 V1：滚动窗口 + 序列对齐
+### 8.3 接触时补齐：容错的有序并集
 
-每次 `sync_chat_state` 提交最近 N 个完整 user/assistant turn。
-
-服务端为每个 turn 计算规范化 fingerprint：
+典型对话：用户只在第 1、4、7 条消息 @Mnemox，第 10 条发 “@Mnemox 同步” 收尾。
 
 ```text
-turn_fingerprint =
-  H(normalize(user_text) + separator + normalize(assistant_text))
+第 1 条 (@)   接触：stored_turns=0，没有已完成的轮次 → 无需同步
+第 2、3 条    没有任何 MCP 请求
+第 4 条 (@)   接触：stored_turns=0 → 模型补发第 1–3 轮（不含正在回答的第 4 条）
+第 5、6 条    没有任何 MCP 请求
+第 7 条 (@)   接触：anchor=第 3 轮 → 模型补发第 3–6 轮（从锚点起）
+第 8、9 条    没有任何 MCP 请求
+第 10 条 (@)  接触：anchor=第 6 轮 → 模型补发第 6–9 轮 → 全部入库
 ```
 
-但去重不是“数据库里出现过这个 fingerprint 就跳过”，而是：
+模型实际发送的内容并不可控：可能从锚点起、只发新轮次、发全部历史、把锚点重新打字、或带着更早的锚点。服务端必须把它们都收敛为同一份对话。
 
-1. 读取该 external session 最近一段已保存 turn。
-2. 对“已保存序列后缀”和“本次上报序列前缀”求最大可靠重叠。
-3. 重叠部分视为已同步。
-4. 重叠之后的 turn 才追加。
-5. 如果完全找不到可靠 overlap，但服务器知道此前已有会话，则标记 `alignment_ambiguous`，不要静默把整窗再次追加。
-6. 对重复文本 turn，利用其前后序列位置区分；例如已有 `[A]`、收到 `[A,A]` 时，重叠第一个 A，只追加第二个 A。
+对齐规则（`external_chat_service.align_turns`）：
 
-示例：
+1. **文本归一化**：NFKC、大小写折叠、去掉标点与空白，并先剥掉 ChatGPT 的 App 标签（`[$mnemox](app://…)`）。
+2. **同一轮的判定**：用户文本相关（相等，或较短者是较长者的前缀且至少 24 个归一化字符）；若用户文本很短（少于 20 个归一化字符，如“继续”，会真实重复），还要求助手文本相似（前 1500 字符的 4-gram 包含度 ≥ 60%）。
+3. **对齐**：先裁掉公共头部，再对剩余部分求最长公共子序列；重复的短消息因此按出现次序对齐，不会串到别的位置。剩余部分的比较规模超过上限时拒绝并要求模型只发最新轮次。
+4. **已存文本不可变**（先写者胜）：重打字只用于对齐，不覆盖已存内容。历史遗留的 `provisional` 轮次在匹配到时升级为 `confirmed`。
+5. **追加或原地重建**：新轮次都在末尾时直接追加；新轮次落在已存轮次之前或之间（补前缀、补洞）时，删除并按正确顺序重建受影响的尾段，保留已存轮次的文本、状态和 `created_at`。新轮次排在与它同处一个缺口的已存轮次之后。原生（非外部）消息永远不会被删除。
+6. **对不上也写入**：没有任何重叠且已有历史时，仍然追加，返回 `continuity: "unverified"` 与 `previous_anchor`，由指示让模型必要时再补一次；不拒绝（一次被拒绝的写入会让用户多点一次确认）。
+
+补前缀/补洞示例：
 
 ```text
-服务端已有：
-A B C
+Mnemox 已有：E F G
 
-本次收到：
-    B C D E
+后来获得 A B C D E F
 
-最大重叠：
-    B C
-
-最终：
-A B C D E
+E F 对齐 → A B C D 排在 E 之前 → 重建尾段
+        ↓
+最终：A B C D E F G
 ```
+
+该重建是必要的，因为原生 `ChatMessage` 详情按 message id 排序；若仅把 A-D 追加到尾部，网页顺序会错误。
 
 ### 8.4 服务端分配内部 turn id
 
@@ -417,7 +436,9 @@ conversation_id
 sequence_no
 internal_turn_id
 turn_fingerprint
+sync_status              # confirmed；历史遗留的 provisional 在匹配时升级
 created_at
+updated_at
 ```
 
 约束：
@@ -427,18 +448,15 @@ UNIQUE(external_session_row_id, sequence_no)
 UNIQUE(conversation_id, internal_turn_id)
 ```
 
-`sequence_no` 由服务端在对齐后分配，不信任模型自行提供的绝对序号。
+`sequence_no` 由服务端在对齐后分配，不信任模型自行提供的绝对序号。`turn_fingerprint`（用户与助手文本的哈希）只用于审计和排查，不再用于对齐：模型重打字会让精确哈希失配。
 
-### 8.5 可选 Cursor
+并发同步必须在服务端事务内串行化当前用户/session 的“读取尾部 -> 对齐 -> 分配序号 -> 写入消息/账本”过程；数据库唯一约束只负责最后一道防线，不能替代事务级并发控制。当前实现复用用户级 mutation lock，并在映射查询上请求行锁；并行同步同一对话只会存一次。
 
-服务端每次返回 opaque `sync_cursor`，调用方后续可以带回以快速确认起点。
+### 8.5 删除与墓碑；不实现 Cursor
 
-Cursor 是优化，不是正确性的唯一来源：
+用户在 Mnemox 中删除外部会话后，映射保留为墓碑：后续同步返回 `session_deleted`，`conversation_sync` 带 `status: "deleted"`，不会用旧窗口把对话复活。
 
-- cursor 正确：快速增量追加；
-- cursor 缺失：滚动窗口对齐；
-- cursor 过期/冲突：回退序列对齐；
-- 无法可靠对齐：返回显式冲突，不重复写入。
+不实现 opaque `sync_cursor`：`anchor`（最后一轮的预览）已经承担“告诉模型从哪里开始”的作用，且不要求模型保存或原样回传不透明状态。
 
 ### 8.6 最终原则
 
@@ -461,7 +479,7 @@ ChatGPT 一次推理
       └── optional mistake candidates
               │
               ▼
-       sync_chat_state
+       sync_conversation（`mcp` 记忆来源下附带 checkpoint，见 9.4）
               │
               ▼
        Mnemox 校验与入库
@@ -476,21 +494,57 @@ ChatGPT 一次推理
 - 被用户忽略、纠正、删除或锁定的记忆不能被下一次同步静默恢复。
 - 普通知识内容不能错误写入“关于用户的长期记忆”。
 
-### 9.3 MCP 路径的模型调用策略
+### 9.3 两种记忆来源（每个用户选一种，默认 `internal`）
 
-默认：
+同步进来的 ChatGPT 对话还要经过“二次记忆”：提炼长期记忆、反思、记学习事件。原生聊天里这一步由 Mnemox 里配置的 AI 完成。用户通过 `GET/PUT /api/external-chat/settings` 选择 `memory_source`，没有设置记录即 `internal`。前端开关另行设计，目前只能调 API。
 
-- Conversation summary：继续使用现有确定性/启发式逻辑。
-- Memory extraction：优先使用 `memory_candidates`，不再调用第二次 LLM。
-- Learning signal：按来源类型进入事件/候选链，不直接改 mastery。
-- Reflection / mistake detection：第一版不要求全部迁到 ChatGPT；只有经过清晰契约后才逐项替代现有二次模型调用。
+| | `internal`（默认） | `mcp`（可选） |
+| --- | --- | --- |
+| 谁来提炼 | Mnemox 里用户自己配置的 AI，与原生聊天一致 | ChatGPT：`sync_conversation` 附带结构化 `checkpoint`（见 9.4） |
+| Mnemox 侧模型调用 | 同步提交之后在后台做一遍：最多 1 次记忆抽取（只看最后一问一答）+ 最多 1 次经门控的反思（看最近 20 条消息，每条截 300 字）。同一对话连续同步会合并，只留一遍在跑、一遍排队。每次同步有界，**没有每日上限**；未配置 AI 提供商时两步都回退到启发式，不花钱 | 0 次模型调用、0 次向量化 |
+| 没有提炼内容时 | 不适用 | 不补跑、不回退：没有 `checkpoint` 就没有新记忆，也没有学习事件 |
+| 学习事件 | 每个对话状态一条 `ai.question.asked`（`source=chatgpt_sync`） | 每个生效的 checkpoint 一条（`source=chatgpt_checkpoint`） |
+| 花的是谁的额度 | 用户配置的 AI 提供商 | ChatGPT 订阅 |
 
-如果候选为空，第一版可以选择：
+两种模式共同的规则：
 
-1. 不生成新长期记忆；或
-2. 只运行现有无模型 heuristic fallback。
+- 同步本身（对齐、去重、落库）不调用模型。
+- 记忆一律先进入 staged/review 生命周期，不经确认不生效；锁定的记忆不被覆盖。`mcp` 路径还会尊重用户已忽略的键（报告为 `already_decided_by_user`）；`internal` 路径沿用原生抽取，已知行为是用户忽略某条后，同一个键再次被抽到会重新生成一条待审核记忆，与原生聊天一致，本阶段未改。
+- 自动错题检测不对 ChatGPT 同步的对话运行（原生聊天里它是额外一次 LLM 调用）。`mcp` 路径里的“误解”只生成一条待审核记忆加一条次日到期的复习项，不自动建错题。
+- Graphiti 不参与：它读取经历（Experience）而不是聊天，默认关闭，本阶段不改。
+- 设置按用户隔离；用户是 `internal` 时收到的 `checkpoint` 会被丢弃，并告知 ChatGPT 不要再发。
 
-不因为“候选为空”自动重新调用付费 LLM。
+### 9.4 `checkpoint` 契约（`mcp` 记忆来源）
+
+`sync_conversation` 增加可选参数 `checkpoint`，每一层都拒绝多余字段：
+
+| 字段 | 说明 | 服务端上限 |
+| --- | --- | --- |
+| `summary`（必填） | 到目前为止学了什么，由 ChatGPT 写 | 500 字 |
+| `questions_asked` | 用户问过的问题 | 5 条，每条 200 字 |
+| `confusions` | 用户表现出的困惑 | 3 条 |
+| `misconceptions` | 用户的错误理解 | 3 条 |
+| `review_prompts` | 值得复习的问题 | 3 条 |
+| `memory_candidates` | 长期记忆候选：`memory_key`、`memory_value`（300 字）、`evidence`（用户原话的逐字引文，300 字），可选 `category`（`weakness`/`goal`/`style`/`preference`）、`memory_type`（`semantic`/`episodic`）、`confidence`（0～1） | 5 条 |
+
+工具 schema 里的上限比服务端宽松，方便模型一次发全；超出服务端上限的条目被忽略并在返回里告知，不会让整个调用失败。
+
+何时请求：`mcp` 记忆来源下，已保存但还没被 checkpoint 覆盖的轮数 ≥5（`checkpoint_due`），或用户说“总结/保存这次学习”。`conversation_sync` 因此多出 `checkpointed_turns`、`unsummarized_turns`、`checkpoint_due`；本次调用已带 `checkpoint` 时不再请求，避免反复追问。`internal` 来源下只带 `memory_source`，不带这三个字段。
+
+服务端流程（0 次模型调用、0 次向量化）：
+
+1. 先同步 `turns`；`checkpoint` 的任何失败都不影响聊天已保存。
+2. 清洗：去掉控制/零宽字符、折叠空白、按上限截断；记忆键规范成 `[a-z0-9_]`，拒绝保留键（`agent_`、`demo_`、`misconception_` 前缀和系统保留键）。
+3. 逐条验证证据：`evidence` 必须逐字出现在**已保存**的聊天里（忽略大小写、空白、标点差异，去掉标点空白后至少 8 个字符）；`goal`/`style`/`preference` 必须出自用户消息，`weakness` 可出自任一方。不合格的候选被丢弃，返回里告诉 ChatGPT 原因：`evidence_not_found`、`evidence_not_from_user`、`evidence_too_short`、`reserved_key`、`duplicate_key`、`empty_value`、`already_decided_by_user`。
+4. 经原生反思的同一个落库函数写入：候选成为 staged 记忆（`source_type=chatgpt_checkpoint`，引文存入 evidence，当前界面不展示）；每条误解成为一条 staged 的“误解”记忆加一条次日到期的复习项（待处理的反思复习已达 10 条时不再新增，与原生一致）；记一条聚合的 `ai.question.asked` 学习事件。
+5. 幂等：账本 `external_chat_checkpoints` 以（会话，内容指纹）唯一；同一个 checkpoint 重发是空操作，内容不同的新 checkpoint 增量生效，`checkpointed_turns` 推进到当前已保存的轮数。
+6. 失败隔离：保存 checkpoint 出错时聊天轮次仍已保存，返回 `error`，日志里只记异常类名；下一次接触会再次请求 checkpoint。
+
+附带修复：原生“误解”记忆的键原先用 Python `hash()`，每个进程结果不同，重启后同一条误解会被当成新的。现改为 sha256；旧键不会与新键合并，升级后可能出现一次性重复，可在记忆审核里忽略。已被用户忽略的误解不再重新安排复习。
+
+本阶段不做：自动建错题、Graphiti、前端改动、`mcp` 来源下服务端补调模型。
+
+只有真机能回答、服务端无法判断：ChatGPT 是否按指示在合适时机发 `checkpoint`；引文是否逐字；长对话是否被它截断后只发一部分；它如何处理 `checkpoint` 这种 `anyOf [对象, null]` 的可选参数 schema；每次写入是否都要用户点确认。
 
 ## 10. 知识图谱与 ChatGPT UI
 
@@ -580,14 +634,16 @@ ChatGPT 可以继续回答
 ### 12.2 同步失败
 
 ```text
-sync_chat_state 失败
+sync_conversation 失败
     ↓
 不阻断聊天主流程
     ↓
-下一次 MCP 调用继续提交最近窗口
+下一次接触返回的 conversation_sync 仍指向旧锚点
     ↓
-服务端补齐
+模型再次补发，服务端补齐
 ```
+
+被拒绝的合并（例如单次比较规模过大）与缺少 `openai/session` 都返回模型可读的错误文本；未预期的服务端异常只返回通用错误，细节留在服务端日志。
 
 ### 12.3 平台每轮要求确认
 
@@ -598,6 +654,10 @@ sync_chat_state 失败
 - 保留 read-only MCP 能力；
 - 再评估用户可接受的低频批量同步或平台后续能力。
 
+### 12.4 没有 @ 的轮次
+
+两次接触之间没有 @Mnemox 的轮次，在下一次接触之前不在 Mnemox 里；对话最后几轮需要用户在收尾时 @Mnemox 一次（例如 “@Mnemox 同步”）。这是平台限制，不通过浏览器脚本或其他绕过手段处理；ChatGPT 官方数据导出可以作为一次性补录来源（后续可选，不在本方案范围内）。
+
 ## 13. PoC 验证门禁
 
 正式修改主聊天链路前，先做一个最小 MCP PoC。
@@ -606,7 +666,8 @@ sync_chat_state 失败
 
 ```text
 search_context
-sync_chat_state
+get_learning_state
+sync_conversation
 ```
 
 用 ChatGPT **普通聊天模式**连续真实测试不少于一个完整学习会话，重点记录以下事实：
@@ -617,12 +678,13 @@ sync_chat_state
 | Session 稳定性 | 同一 ChatGPT 会话的多次 tool call 可通过 `openai/session` 关联 |
 | 写入可用性 | 当前账号/套餐实际允许目标写动作 |
 | 确认体验 | 不出现“每一轮都必须手工批准”导致无法自动同步 |
-| 滚动窗口 | 后续调用能携带最近多轮上下文 |
-| 补洞 | 人为漏掉 1～2 次调用后，下一次可补齐 |
+| 接触时补齐 | 隔了几条未 @ 的消息后再 @，模型会在回答前补发 `anchor` 之后的已完成轮次 |
+| 补洞 | 中间多条未 @ 的消息会在下一次 @ 时补齐；收尾 “@Mnemox 同步” 补上最后几轮 |
 | 去重 | 同一窗口连续提交多次，最终数据库没有重复 turn |
 | 原生渲染 | 同步后的 Conversation 可直接在现有聊天页正常打开 |
 | 失败恢复 | 模拟超时/重试后数据仍然只保存一次 |
-| 成本 | 同步本身不触发额外 LLM；memory candidate 路径默认无二次模型调用 |
+| 成本 | 同步本身不触发 LLM；`mcp` 记忆来源下 Mnemox 侧 0 次模型调用；`internal`（默认）按用户配置的 AI 做有界的后台二次记忆，未配置时走启发式（见 9.3） |
+| checkpoint 遵从 | `mcp` 来源下，ChatGPT 在 `checkpoint_due` 或用户说“总结/保存这次学习”时确实发出合格的 `checkpoint`，引文逐字、不过度记忆 |
 
 任何涉及平台能力的假设都必须以这次真实 PoC 为准，而不是只根据文档或模型推断。
 
@@ -652,23 +714,24 @@ sync_chat_state
 
 - `external_chat_sessions`
 - `external_chat_turns`
-- `sync_chat_state`
-- 窗口对齐、补洞、幂等
+- `sync_conversation` + 每个工具结果的 `conversation_sync`
+- 容错有序并集：窗口对齐、补洞、补前缀、幂等
+- 每次工具调用一行审计日志（不含内容）
 - 原生 `ChatConversation / ChatMessage`
 - 前端来源标记
 
-**退出条件**：重复提交、断点重试、漏 1～2 轮、页面加载全部通过。
+**退出条件**：重复提交、断点重试、漏 1～2 轮、页面加载全部通过；真机上隔了未 @ 的消息后再 @，模型确实补发。
 
-### MCP-3：结构化记忆交接
+**状态（2026-10-02）**：服务端、测试与审计日志已完成；待真机 @ / 非 @ 实验确认模型会按 `conversation_sync` 补发。
 
-- memory candidates
-- learning signals
-- evidence / source
-- staged lifecycle
-- MCP 路径默认关闭二次记忆 LLM
-- 现有锁定、忽略、纠正、删除语义复用
+### MCP-3：结构化记忆交接（分阶段 M1～M4）
+
+- M1（后端）：每用户 `memory_source`（`internal` 默认 / `mcp` 可选）；`sync_conversation` 的可选 `checkpoint`（memory candidates、误解、复习提示、证据引文校验）；staged lifecycle；现有锁定、忽略、纠正、删除语义复用；`internal` 来源在同步之后后台用 Mnemox 配置的 AI 做有界二次记忆
+- M1 之后（各自需要单独的设计确认）：前端 `memory_source` 开关与 `chatgpt_checkpoint` 来源标签；M2 带用户隔离的 OAuth（需要稳定域名）；M3 意图级写工具（创建任务、目标等，复用 Agent 写草稿与 scope）；M4 插件/技能打包
 
 **退出条件**：候选不会绕过审核，且真实测试证明没有明显记忆污染或重复抽取。
+
+**状态（2026-10-03）**：M1 后端与自动化测试已完成，未提交、未部署到正式环境。真机行为（ChatGPT 是否发 `checkpoint`、引文是否逐字、长对话是否被截断）尚未验证，需要在“收尾 @ 一次”实验之外再单独验证。
 
 ### MCP-4：可选 UI
 
@@ -690,12 +753,22 @@ sync_chat_state
 4. 服务端成功但客户端模拟超时后重试，不重复。
 5. 已有 `A B C`、收到 `B C D E`，最终为 `A B C D E`。
 6. 已有 `A`、收到 `A A`，第二个真实重复 A 能被追加。
-7. 无可靠 overlap 时返回冲突，不整窗重复追加。
+7. 无可靠 overlap 时仍写入并标记 `continuity: unverified`，不整窗重复追加、不拒绝。
 8. 多用户相同 external session 字符串不能串数据。
 9. memory candidate 重放不重复生成同一未审核声明。
 10. 用户已忽略/锁定/纠正记忆后，不被同步静默覆盖。
 11. 同步后的 Conversation 通过现有 API 和前端正常加载。
 12. 删除 external Conversation 时，映射与候选来源遵循现有删除语义。
+13. 模型重打字（大小写、空白、标点、截断）后仍能对齐，已存文本不被覆盖。
+14. 重复的短消息（如连续两次“继续”）按出现次序对齐，不串位。
+15. 只在第 1、4、7 条消息接触的对话回放：从锚点起 / 只发新轮次 / 发全部历史 / 重打字锚点 / 过期锚点，最终得到同一份对话且不重建。
+16. 同一对话并行同步只存一次；缺少 `openai/session`、校验失败与未预期异常都有一行不含内容的日志。
+17. `checkpoint` 严格校验：未知字段、超长、类型错误在落库之前整体拒绝；工具 schema 里每一层嵌套对象都 `additionalProperties: false`。
+18. `mcp` 来源：整条路径 0 次模型调用（`create_provider` 被记录、网络连接被禁用）；重发幂等，新的 checkpoint 增量生效；证据不在已存聊天里、来自错误角色、过短的候选被丢弃并说明原因；保留键被拒绝；保存失败时聊天仍已保存。
+19. `internal` 来源：忽略 `checkpoint`；每次有变化的同步只排一遍后台记忆，原样重发不再排；删除的会话和 `mcp` 来源都不排；后台一遍确实只跑一次。
+20. 设置接口：需要登录；新用户默认 `internal` 且可来回切换；非法请求体返回 422 且不改动；用户之间互不影响。
+21. 迁移 36：升级保留已同步聊天且不给任何人写设置行（默认仍是 `internal`）；数据库层拒绝未知 `memory_source` 与非法的覆盖轮数；降级只撤销 36 增加的部分并可重新升级。
+22. 误解记忆键跨进程稳定；已忽略的误解不再重新安排复习。
 
 ### 15.2 真实 ChatGPT 验收
 
@@ -715,13 +788,14 @@ sync_chat_state
 至少记录：
 
 - provider / external session mapping 创建次数；
-- 每次 sync 的 received / inserted / duplicate / recovered 数量；
-- alignment ambiguity 次数；
+- 每次工具调用一行日志：工具名、用户、会话短哈希（SHA-256 前 8 位）、耗时、轮数/字符数、状态（ok / invalid / error）；Schema 校验失败也记录，永不记录对话或查询内容；
+- 每次 sync 的 received / matched / appended / confirmed / rebuilt 数量；
+- `continuity: unverified` 次数；
 - sync latency；
 - payload size；
 - auth / permission failure；
-- memory candidates received / staged / rejected；
-- MCP 路径额外模型调用次数，目标默认应为 0；
+- memory candidates received / staged / rejected（审计日志里是 `cp_candidates` / `staged` / `dropped` 等计数，不含内容）；
+- `mcp` 记忆来源下 Mnemox 侧模型调用次数，目标为 0；`internal` 来源单独统计后台二次记忆的次数与成本；
 - 外部会话总量、活跃量和最近同步时间。
 
 日志使用内部 ID 或脱敏 ID，不记录凭据。
@@ -769,6 +843,8 @@ MCP 同步链路本身不得新增聊天 LLM 调用。
 - 无必要的 reflection / classification 重复推理。
 
 但 embedding、Knowledge Extraction 或其他用户主动启用的模型能力仍按各自预算管理，不因为接入 MCP 就假装为零成本。
+
+默认的 `internal` 记忆来源会在每次有变化的同步之后，用用户自己配置的 AI 做有界的二次记忆（见 9.3），花的是用户的 AI 额度而不是 ChatGPT 订阅，且没有每日上限；想省掉这部分，切到 `mcp` 来源，由 ChatGPT 在 checkpoint 里完成提炼。未配置 AI 提供商时两种来源在 Mnemox 侧都不产生模型费用。
 
 ## 19. 最终产品边界
 

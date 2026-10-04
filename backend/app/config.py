@@ -30,6 +30,26 @@ class Settings(BaseSettings):
 
     # 数据库配置（默认使用项目根目录/data/study.db 的绝对路径）
     DATABASE_URL: str = _DEFAULT_DB_URL
+
+    # MCP is an optional adapter in this API, not a separate server.
+    MCP_ENABLED: bool = False
+    MCP_DEV_NO_AUTH: bool = False
+    MCP_DEV_USER_ID: int | None = Field(default=None, gt=0)
+    MCP_ALLOWED_HOSTS: List[str] = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*"]
+    MCP_ALLOWED_ORIGINS: List[str] = ["http://localhost:*", "http://127.0.0.1:*"]
+    MCP_MAX_REQUEST_BYTES: int = Field(default=2097152, ge=1024, le=4194304)
+
+    @model_validator(mode="after")
+    def validate_mcp_settings(self):
+        if self.MCP_DEV_NO_AUTH:
+            if self.ENVIRONMENT.lower() not in {"development", "dev", "test", "testing"} or os.environ.get("DB_PASSWORD"):
+                raise ValueError("MCP_DEV_NO_AUTH is forbidden outside development/test")
+            if self.MCP_DEV_USER_ID is None:
+                raise ValueError("MCP_DEV_NO_AUTH requires an existing MCP_DEV_USER_ID")
+        for values in (self.MCP_ALLOWED_HOSTS, self.MCP_ALLOWED_ORIGINS):
+            if not values or any(not value.strip() or "*" in value.removesuffix(":*") for value in values):
+                raise ValueError("MCP host/origin lists must name explicit hosts; only port wildcards are allowed")
+        return self
     
     # AI 提供商配置
     DEFAULT_AI_PROVIDER: str = "openai"

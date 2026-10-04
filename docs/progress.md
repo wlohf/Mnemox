@@ -2,12 +2,22 @@
 
 > 状态：维护中
 >
-> 更新日期：2026-09-29
+> 更新日期：2026-10-03
 >
 > 当前发布版本：v1.3.0
 > 当前阶段：正式发布候选验收准备 + Phase 2 受控纵向切片 + **Mnemox V2 Stage 7 工程收口完成**。Stage 6 的 Neo4j / Graphiti 默认 Runtime NO-GO 继续成立；Stage 7 在不改变 PostgreSQL / SQLite Canonical 的前提下完成 Optional Neo4j selector/readiness/fallback/rollout、Knowledge/Learning Path V1、Explainable Multi-hop Association V1 和 Graphiti Temporal/Episodic Slice。最终 Stage 0～7 Knowledge/Temporal 宽回归为 `149 passed, 1 warning`，真实 Neo4j/Graphiti 专项另有 `6 passed` 且显式真机运行，前端 `27 files / 93 tests`、production build 和 lint 全过；默认 Compose 不启动 Neo4j，`--profile graph` 才启用可选图服务。Graphiti 60/300 temporal declarations correctness 均 `1.0` 但显著慢于 SQL，继续 Experimental/default-off。后续按 2026-09-28 动态用户理解方向推进（见下方更新与路线图）；WebUI dogfooding 继续承担真实技术笔记的中文/双语产品人评。
 
 需求范围见 [需求基线](requirements.md)，工程实现见 [技术基线](technical.md)，执行顺序以 [路线图](roadmap.md) 为唯一权威来源。
+
+## 2026-10-03：ChatGPT MCP 记忆来源与 checkpoint（M1，仅后端）
+
+同步来的聊天不再只是存原文：每个用户二选一决定谁来做二次记忆。默认 `internal`，由 Mnemox 里配置的 AI 提炼（每次同步后台至多 1 次抽取 + 至多 1 次反思，合并排队；没配置 AI 提供方时走规则兜底，不花钱；单次受限但没有每日上限）。可选 `mcp`：ChatGPT 在 `sync_conversation` 里附带结构化 `checkpoint`，Mnemox 侧 0 次模型调用、0 次向量计算；引用必须在已保存的聊天里逐字出现，否则丢弃并告诉模型原因；通过的内容只生成待确认记忆，误解变成一条待确认记忆加一个明天到期的复习项，**不自动生成错题**，同一份 checkpoint 重发是空操作。新增迁移 `20260930_36`（设置表、checkpoint 台账、`checkpointed_turns` 列）和 `GET/PUT /api/external-chat/settings`；工具仍是 3 个。顺带把误解记忆的键改为稳定的 sha256，已忽略的误解不再被重新排期（旧的 Python 哈希键不匹配，可能一次性多出重复项）。
+
+边界：**未验证真实 ChatGPT 会不会按要求附带 checkpoint、引用是否逐字、长对话是否被截断、`anyOf [Checkpoint, null]` 参数能否正确填写**；`mcp` 来源下 ChatGPT 不带 checkpoint 就没有记忆产出且不回退。目前切换来源只能走接口或改库，没有网页开关，`chatgpt_checkpoint` 来源也还没有前端标签（均需另行设计确认）。验证：后端全量回归 `993 passed`（仅排除另一个会话正在修改的事务归属架构测试）、对 PoC 库副本的 26 项真实 HTTP 进程检查、临时 PoC 已迁移到 36；未提交、未部署到正式环境。步骤见[真机实验二](evaluation/chatgpt-mcp-live-poc.md)，验收明细见[PoC 指南](evaluation/chatgpt-mcp-poc.md)，设计见[规格书](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md)第 9 节。
+
+## 2026-10-02：ChatGPT MCP 聊天同步改为“接触时补齐”
+
+诊断：ChatGPT 只在 @Mnemox 的那条消息里调用 Mnemox，没有 @ 的追问一次请求都没有，所以“每轮自动 commit_turn”在普通聊天里无法成立。MCP 桥改为 3 个工具（`search_context`、`get_learning_state`、`sync_conversation`），每个工具的返回都带已保存轮数和锚点，一次 @ 即可补齐之前缺的聊天；合并对“从锚点起发”“只发新增”“整段历史”“文字轻微改写”都宽容，已保存文字不被覆盖；每次调用写一行不含聊天内容的审计日志。服务端与自动化测试已通过。**尚未在真实 ChatGPT 上验证“收尾 @ 一次”是否真的补齐，也未部署到正式环境**；该实验不通过时，改走官方数据导出导入或浏览器扩展（后者与规格书“不依赖浏览器脚本”的决定冲突，需另行确认）。操作与判定标准见[真机实验](evaluation/chatgpt-mcp-live-poc.md)，验证说明见[PoC 指南](evaluation/chatgpt-mcp-poc.md)，方案见[规格书](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md)。
 
 ## 2026-09-29：上下文、派生记忆与评测入口
 
