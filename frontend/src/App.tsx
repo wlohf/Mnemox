@@ -1,4 +1,4 @@
-import { lazy, useEffect } from 'react'
+import { Suspense, lazy, useEffect } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { Toaster, TooltipProvider, toast } from './ui'
@@ -37,6 +37,7 @@ const ReportPage = lazy(() => import('./features/report/ReportPage').then(m => (
 const ProgressPage = lazy(() => import('./features/progress/ProgressPage').then(m => ({ default: m.ProgressPage })))
 const AgentPage = lazy(() => import('./features/agent/AgentPage').then(m => ({ default: m.AgentPage })))
 const KnowledgeLabPage = lazy(() => import('./features/knowledgeLab/KnowledgeLabPage').then(m => ({ default: m.KnowledgeLabPage })))
+const ConsentPage = lazy(() => import('./features/oauth/ConsentPage').then(m => ({ default: m.ConsentPage })))
 
 // Route services' notifications into the new toast system.
 setNotifySink((level, text) => {
@@ -88,6 +89,8 @@ function App() {
           <ScrollReset />
           <Routes key={userId ?? 'guest'}>
             <Route path="/login" element={<LoginPage />} />
+            {/* Standalone: approving a connection must not happen inside the app chrome. */}
+            <Route path="/oauth/consent" element={<AuthGate><Suspense fallback={null}><ConsentPage /></Suspense></AuthGate>} />
             <Route element={<AuthGate><AppShell /></AuthGate>}>
               <Route path="/today" element={<TodayPage />} />
               <Route path="/dashboard" element={<Navigate to="/today" replace />} />

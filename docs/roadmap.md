@@ -195,7 +195,7 @@ venv/bin/python evaluate_entity_resolution.py --summary-only
 
 | 事项 | 说明 |
 | --- | --- |
-| MCP Server | 按 [ChatGPT MCP 学习桥接方案](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md) 推进：先验证普通聊天模式 PoC，再暴露学习上下文并实现原生 Conversation “接触时补齐”（ChatGPT 只在 @Mnemox 的消息里调用，无法逐轮自动同步；每次 @ 时补齐之前的聊天，建议收尾 @ 一次）、宽容对齐与幂等去重、记忆来源二选一（默认 `internal` 由站内 AI 提炼；可选 `mcp` 由 ChatGPT 附带结构化 checkpoint，Mnemox 侧零模型调用，不自动生成错题）。服务端与自动化测试已完成（含 M1 后端），真机“收尾 @”与 checkpoint 遵从实验待做；收尾 @ 不通过则改评估官方数据导出导入或浏览器扩展（需另行确认）。后续阶段各自先出设计、经确认再做：前端记忆来源开关与来源标签、OAuth 与用户隔离（需稳定域名）、写入类意图工具、技能包装。图谱 Widget 后置 |
+| MCP Server | 按 [ChatGPT MCP 学习桥接方案](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md) 推进：先验证普通聊天模式 PoC，再暴露学习上下文并实现原生 Conversation “接触时补齐”（ChatGPT 只在 @Mnemox 的消息里调用，无法逐轮自动同步；每次 @ 时补齐之前的聊天，建议收尾 @ 一次）、宽容对齐与幂等去重、记忆来源二选一（默认 `internal` 由站内 AI 提炼；可选 `mcp` 由 ChatGPT 附带结构化 checkpoint，Mnemox 侧零模型调用，不自动生成错题）。服务端与自动化测试已完成（含 M1 后端，已本地提交 `be5c008`），真机“收尾 @”与 checkpoint 遵从实验待做；收尾 @ 不通过则改评估官方数据导出导入或浏览器扩展（需另行确认）。M2 后端（OAuth 与用户隔离，客户端白名单默认只有 ChatGPT，连接时长由用户选）已完成；开发阶段仍接受登录 JWT，`private_key_jwt` 与只认 OAuth 留待正式开放前。确认页与“已连接应用”页面也已完成（M2 于 2026-10-06 本地提交，未推送），临时 PoC 的 Web 入口已开启 OAuth，待真机连接测试。后续阶段各自先出设计、经确认再做：前端记忆来源开关与来源标签、写入类意图工具、技能包装；正式环境需要稳定域名。图谱 Widget 后置 |
 | 语音 | TTS 朗读激励与提醒 → 按住说话 STT → 全双工对话（依次评估） |
 | AnkiConnect | 评估用真 Anki 承载复习界面 |
 | 一键 Demo | 示例数据 + 快速体验（沿用需求基线 P2） |

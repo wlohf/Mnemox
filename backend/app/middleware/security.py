@@ -13,6 +13,9 @@ from starlette.responses import JSONResponse, Response
 
 from app.config import settings
 
+# Token exchange and revocation share the stricter login budget.
+_OAUTH_CREDENTIAL_PATHS = frozenset({"/api/oauth/token", "/api/oauth/revoke"})
+
 
 def _is_production() -> bool:
     return settings.ENVIRONMENT.lower() in {"prod", "production"} or bool(os.environ.get("DB_PASSWORD"))
@@ -90,8 +93,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._cleanup_expired_buckets(now)
         client = get_request_client_ip(request)
         path = request.url.path
-        bucket = f"{client}:auth" if path.startswith("/api/auth/") else f"{client}:api"
-        limit = settings.AUTH_RATE_LIMIT_PER_MINUTE if path.startswith("/api/auth/") else settings.RATE_LIMIT_PER_MINUTE
+        credential_path = path.startswith("/api/auth/") or path in _OAUTH_CREDENTIAL_PATHS
+        bucket = f"{client}:auth" if credential_path else f"{client}:api"
+        limit = settings.AUTH_RATE_LIMIT_PER_MINUTE if credential_path else settings.RATE_LIMIT_PER_MINUTE
         if bucket not in self._hits and len(self._hits) >= settings.RATE_LIMIT_MAX_BUCKETS:
             return JSONResponse(status_code=429, content={"detail": "请求过于频繁，请稍后再试"})
         window = self._hits[bucket]

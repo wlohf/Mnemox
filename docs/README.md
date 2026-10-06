@@ -22,7 +22,7 @@
 
 | 日期 | 文档 | 状态 |
 | --- | --- | --- |
-| 2026-09-29 | [ChatGPT MCP 学习桥接：需求与技术方案](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md) | **服务端已实现，待真机验证**：以 ChatGPT 普通聊天作为可选学习入口，复用 Mnemox Context / Memory / Learner State；外部聊天原生落到 ChatConversation / ChatMessage，采用“接触时补齐”（ChatGPT 只在 @Mnemox 的消息里调用，无法逐轮自动同步；每次 @ 时补齐之前的聊天）、宽容对齐与幂等去重；记忆来源二选一：默认由 Mnemox 内部配置的 AI 提炼（`internal`，有界、不设每日上限），可选由 ChatGPT 附带结构化 checkpoint（`mcp`，Mnemox 侧不调用模型）；M1 后端与自动化测试已完成，真实 ChatGPT 是否遵从 checkpoint 待验证 |
+| 2026-09-29 | [ChatGPT MCP 学习桥接：需求与技术方案](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md) | **服务端已实现，待真机验证**：以 ChatGPT 普通聊天作为可选学习入口，复用 Mnemox Context / Memory / Learner State；外部聊天原生落到 ChatConversation / ChatMessage，采用“接触时补齐”（ChatGPT 只在 @Mnemox 的消息里调用，无法逐轮自动同步；每次 @ 时补齐之前的聊天）、宽容对齐与幂等去重；记忆来源二选一：默认由 Mnemox 内部配置的 AI 提炼（`internal`，有界、不设每日上限），可选由 ChatGPT 附带结构化 checkpoint（`mcp`，Mnemox 侧不调用模型）；M1 后端与自动化测试已完成，真实 ChatGPT 是否遵从 checkpoint 待验证；M2 OAuth 与用户隔离已完成（含确认页与“已连接应用”页面，2026-10-06 本地提交、未推送），临时 PoC 的 Web 入口已开启 OAuth，待真机连接测试 |
 | 2026-09-28 | [动态用户理解与连续辅导](superpowers/specs/2026-09-28-dynamic-user-understanding.md) | **已确认的后续产品方向，待实现**：AI 开放提出候选规律，依据独立证据、情境、反例和时间变化评估；Graphiti 承担连续记忆，Neo4j 支持补弱路径，SQL 保持规范来源；优先轻量统计，不预先堆叠模型 |
 | 2026-09-04 | [Mnemox V2 图架构演进、技术选型与作品集目标决策](superpowers/specs/2026-09-04-mnemox-v2-graph-evolution-and-portfolio-architecture.md) | 当前工程基础：保留 Stage 6 默认 Runtime 双 NO-GO，建设 Optional Neo4j 与 Graphiti Temporal/Episodic Slice；后续产品目标由 2026-09-28 决策扩展 |
 | 2026-09-04 | [Mnemox V2 图基础设施提前建设策略](superpowers/specs/2026-09-04-mnemox-v2-graph-foundation-strategy.md) | 当前有效的基础原则：SQL Canonical、GraphStore 解耦、Projection/Outbox/Shadow/Rebuild 提前准备；已被同日增量 ADR 扩展为“默认 Runtime 不变 + 可选图后端主动建设” |

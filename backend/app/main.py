@@ -702,8 +702,10 @@ def _resolve_frontend_dist_dir():
 
 if settings.MCP_ENABLED:
     from app.database import async_session_maker
+    from app.mcp.oauth import mount_oauth
     from app.mcp.server import mount_mcp
 
+    mount_oauth(app, settings)
     mount_mcp(app, settings, async_session_maker)
 
 if settings.SERVE_FRONTEND:

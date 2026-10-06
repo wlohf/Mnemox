@@ -38,6 +38,14 @@ class Settings(BaseSettings):
     MCP_ALLOWED_HOSTS: List[str] = ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*"]
     MCP_ALLOWED_ORIGINS: List[str] = ["http://localhost:*", "http://127.0.0.1:*"]
     MCP_MAX_REQUEST_BYTES: int = Field(default=2097152, ge=1024, le=4194304)
+    # OAuth for MCP clients is on when MCP is enabled and this names the public origin (https).
+    PUBLIC_BASE_URL: str = ""
+    # Client ID Metadata Document URLs allowed to connect; '*' matches one path segment.
+    MCP_OAUTH_ALLOWED_CLIENTS: List[str] = [
+        "https://chatgpt.com/oauth/client.json",
+        "https://chatgpt.com/oauth/*/client.json",
+    ]
+    MCP_OAUTH_ACCESS_TOKEN_MINUTES: int = Field(default=60, ge=5, le=1440)
 
     @model_validator(mode="after")
     def validate_mcp_settings(self):

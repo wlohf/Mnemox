@@ -67,8 +67,8 @@ export function LoginPage() {
   const locale = useLocaleStore(st => st.locale)
   const toggleLocale = useLocaleStore(st => st.toggleLocale)
 
-  const from = (location.state as { from?: string } | null)?.from
-  const destination = from && from.startsWith('/') && !from.startsWith('//') ? from : '/today'
+  const from = (location.state as { from?: string } | null)?.from ?? new URLSearchParams(location.search).get('next')
+  const destination = from && from.startsWith('/') && !from.startsWith('//') && !from.startsWith('/\\') ? from : '/today'
 
   useEffect(() => {
     if (isAuthenticated) navigate(destination, { replace: true })

@@ -56,6 +56,34 @@ backend/scripts/status_mcp_poc.sh
 
 反过来会让 PoC Server 抢先用 `create_all` 建出新表，之后 Alembic 因“表已存在”失败，已有表里的新列也不会被补上。动数据库文件之前先用 SQLite 备份接口复制一份（不要用 `cp`，服务运行时文件可能正被写入）。
 
+## OAuth 连接测试（M2，2026-10-04 起在 Web 服务上开启）
+
+现在有两个 MCP 入口，互不影响：
+
+| 入口 | 地址 | 身份 |
+| --- | --- | --- |
+| 旧的免登录 PoC | `https://<MCP 隧道域名>/api/mcp`（`mnemox-mcp-poc.service`） | 固定用户 1（`test`），不需要授权 |
+| OAuth 入口 | `https://<Web 隧道域名>/api/mcp`（`mnemox-mcp-web.service`，带 `MCP_ENABLED=true`、`PUBLIC_BASE_URL=https://<Web 隧道域名>`） | 谁在确认页点了“允许连接”，就是谁 |
+
+测试步骤：
+
+1. 在 ChatGPT 开发者模式里新建一个连接（和之前添加 PoC 连接的地方一样），地址填 `https://<Web 隧道域名>/api/mcp`，认证方式选 OAuth。
+2. ChatGPT 会打开 Mnemox 的授权页。没登录会先到登录页，登录后自动回到授权页。
+3. 核对“ChatGPT 想连接你的 Mnemox”、账号和权限，选好保持连接的时长，点“允许连接”，浏览器会回到 ChatGPT。
+4. 在聊天里 @ 这个新连接试一次，例如问学习状态，或者同步当前对话。
+5. 在 Mnemox 网页的“设置 → 已连接应用”里能看到这条连接，可以改时长或断开；断开后 ChatGPT 再调用会要求重新连接。
+
+服务端记录：`journalctl -u mnemox-mcp-web.service | grep -E "mnemox.mcp tool=|/api/oauth/"`。经 OAuth 的调用，审计行带 `auth=oauth grant=<编号>`。
+
+卡住时按位置判断：
+
+- ChatGPT 说无法连接或找不到授权：检查 `curl https://<Web 隧道域名>/.well-known/oauth-authorization-server` 是否返回 JSON。
+- 授权页显示“这个授权请求已经失效”：授权链接 10 分钟内有效，而且必须在 ChatGPT 打开的那个浏览器里完成，回到 ChatGPT 重新连接即可。
+- 点了“允许连接”、回到 ChatGPT 后仍失败：多半卡在换令牌，看日志里 `POST /api/oauth/token` 的状态码。ChatGPT 的客户端文档声明的是签名换令牌（`private_key_jwt`），我们目前只支持不带签名（`none`）；如果它坚持要签名，就把签名校验提前做。
+- 快速隧道地址一变，`PUBLIC_BASE_URL` 也要跟着改（重建 Web 服务），并在 ChatGPT 里重新连接。
+
+测完要关掉这个入口时，重建 Web 服务，去掉 `MCP_ENABLED` 和 `PUBLIC_BASE_URL` 即可（数据不受影响）。迁移 `20261004_37`（OAuth 的三张表）同样遵守上面的重启顺序：先 Web 服务，再 PoC Server。
+
 ## 两种记忆来源（默认 `internal`）
 
 同步聊天只是把原文存下来，不调用任何模型。“把学到的东西沉淀成记忆”由谁做，每个用户二选一，默认 `internal`：

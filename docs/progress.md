@@ -2,18 +2,26 @@
 
 > 状态：维护中
 >
-> 更新日期：2026-10-03
+> 更新日期：2026-10-06
 >
 > 当前发布版本：v1.3.0
 > 当前阶段：正式发布候选验收准备 + Phase 2 受控纵向切片 + **Mnemox V2 Stage 7 工程收口完成**。Stage 6 的 Neo4j / Graphiti 默认 Runtime NO-GO 继续成立；Stage 7 在不改变 PostgreSQL / SQLite Canonical 的前提下完成 Optional Neo4j selector/readiness/fallback/rollout、Knowledge/Learning Path V1、Explainable Multi-hop Association V1 和 Graphiti Temporal/Episodic Slice。最终 Stage 0～7 Knowledge/Temporal 宽回归为 `149 passed, 1 warning`，真实 Neo4j/Graphiti 专项另有 `6 passed` 且显式真机运行，前端 `27 files / 93 tests`、production build 和 lint 全过；默认 Compose 不启动 Neo4j，`--profile graph` 才启用可选图服务。Graphiti 60/300 temporal declarations correctness 均 `1.0` 但显著慢于 SQL，继续 Experimental/default-off。后续按 2026-09-28 动态用户理解方向推进（见下方更新与路线图）；WebUI dogfooding 继续承担真实技术笔记的中文/双语产品人评。
 
 需求范围见 [需求基线](requirements.md)，工程实现见 [技术基线](technical.md)，执行顺序以 [路线图](roadmap.md) 为唯一权威来源。
 
+## 2026-10-04：ChatGPT MCP 的 OAuth 与用户隔离（M2，仅后端）
+
+此前的 MCP 桥与 M1 已在本地提交 `be5c008`（未推送）。M2 让每个 Mnemox 用户在 ChatGPT 里用自己的账号授权：Mnemox 后端同时充当授权服务器和资源服务器，配置 `PUBLIC_BASE_URL` 后开启。客户端只接受白名单内的 Client ID Metadata Document（默认只有 ChatGPT，以后可加 Claude、Gemini），不开放动态注册；授权走 PKCE S256，所有跳回都带 `iss`，令牌绑定本 MCP 地址，库里只存哈希。访问令牌 1 小时；刷新令牌每次使用都换新，旧的被重用就整条连接作废。连接不用即失效的时长由用户选 7、30 或 90 天。确认请求只能在发起它的浏览器里查看和同意，同一 ChatGPT 会话 id 在不同用户之间互不影响。scope 分为 `mnemox.read` 和 `mnemox.sync`，不够时工具返回 ChatGPT 能识别的重新授权提示。新增迁移 `20261004_37`、`/.well-known/oauth-*` 发现文档（`frontend/nginx.conf` 已加转发）、确认接口和“已连接应用”接口。
+
+按“开发阶段先简单”的决定，`/api/mcp` 仍接受 Mnemox 登录 JWT 和开发免登录模式，令牌端点也不校验 ChatGPT 的客户端签名（`private_key_jwt`），正式开放前要收紧。**确认页和“已连接应用”的前端还没做，所以真实 ChatGPT 暂时走不完连接**，要等前端阶段单独设计、确认后再做。验证：OAuth 专项 45 个测试（含用官方 MCP SDK 客户端走完发现→授权→调用→刷新的全流程）、后端全量回归 `1039 passed`、对 PoC 库副本的 19 项真实进程演练（取 chatgpt.com 上真实的客户端文档）、39 处安全检查的变异检查（38 处被测试发现，剩 1 处为双重保护的等价改动）；临时 PoC 已迁移到 37（OAuth 仍关闭）；未提交、未部署。详情见[规格书](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md) 11.1 和 [PoC 指南](evaluation/chatgpt-mcp-poc.md)。
+
+同日补上前端：独立的确认页 `/oauth/consent`（谁在申请、哪个账号、哪些权限、保持连接多久，允许或拒绝）和“设置 → 已连接应用”（列出连接、改时长、断开）。顺带修了一个旧问题：以前任何 401 都整页跳到 `/login`，丢掉原来的页面，现在登录后会回到原页面（`/login?next=`，只接受站内路径）。前端 68 个测试文件、364 个测试，以及类型检查、lint、构建全部通过；真实浏览器演练 17 项全过（登录后回到原请求、允许后带 `code` 和 `iss` 回到 ChatGPT、换令牌、调用工具、改时长、断开后令牌立即失效、换个浏览器打开同一链接只显示“已失效”、拒绝时返回 `access_denied`）。临时 PoC 的 Web 入口已开启 OAuth，等真机连接测试；2026-10-06 本地提交（未推送），未部署到正式环境。
+
 ## 2026-10-03：ChatGPT MCP 记忆来源与 checkpoint（M1，仅后端）
 
 同步来的聊天不再只是存原文：每个用户二选一决定谁来做二次记忆。默认 `internal`，由 Mnemox 里配置的 AI 提炼（每次同步后台至多 1 次抽取 + 至多 1 次反思，合并排队；没配置 AI 提供方时走规则兜底，不花钱；单次受限但没有每日上限）。可选 `mcp`：ChatGPT 在 `sync_conversation` 里附带结构化 `checkpoint`，Mnemox 侧 0 次模型调用、0 次向量计算；引用必须在已保存的聊天里逐字出现，否则丢弃并告诉模型原因；通过的内容只生成待确认记忆，误解变成一条待确认记忆加一个明天到期的复习项，**不自动生成错题**，同一份 checkpoint 重发是空操作。新增迁移 `20260930_36`（设置表、checkpoint 台账、`checkpointed_turns` 列）和 `GET/PUT /api/external-chat/settings`；工具仍是 3 个。顺带把误解记忆的键改为稳定的 sha256，已忽略的误解不再被重新排期（旧的 Python 哈希键不匹配，可能一次性多出重复项）。
 
-边界：**未验证真实 ChatGPT 会不会按要求附带 checkpoint、引用是否逐字、长对话是否被截断、`anyOf [Checkpoint, null]` 参数能否正确填写**；`mcp` 来源下 ChatGPT 不带 checkpoint 就没有记忆产出且不回退。目前切换来源只能走接口或改库，没有网页开关，`chatgpt_checkpoint` 来源也还没有前端标签（均需另行设计确认）。验证：后端全量回归 `993 passed`（仅排除另一个会话正在修改的事务归属架构测试）、对 PoC 库副本的 26 项真实 HTTP 进程检查、临时 PoC 已迁移到 36；未提交、未部署到正式环境。步骤见[真机实验二](evaluation/chatgpt-mcp-live-poc.md)，验收明细见[PoC 指南](evaluation/chatgpt-mcp-poc.md)，设计见[规格书](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md)第 9 节。
+边界：**未验证真实 ChatGPT 会不会按要求附带 checkpoint、引用是否逐字、长对话是否被截断、`anyOf [Checkpoint, null]` 参数能否正确填写**；`mcp` 来源下 ChatGPT 不带 checkpoint 就没有记忆产出且不回退。目前切换来源只能走接口或改库，没有网页开关，`chatgpt_checkpoint` 来源也还没有前端标签（均需另行设计确认）。验证：后端全量回归 `993 passed`（仅排除另一个会话正在修改的事务归属架构测试）、对 PoC 库副本的 26 项真实 HTTP 进程检查、临时 PoC 已迁移到 36；2026-10-04 本地提交 `be5c008`（未推送），未部署到正式环境。步骤见[真机实验二](evaluation/chatgpt-mcp-live-poc.md)，验收明细见[PoC 指南](evaluation/chatgpt-mcp-poc.md)，设计见[规格书](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md)第 9 节。
 
 ## 2026-10-02：ChatGPT MCP 聊天同步改为“接触时补齐”
 

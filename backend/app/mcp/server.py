@@ -11,12 +11,14 @@ from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.mcpserver.tools import Tool
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp_types import ToolAnnotations
+from mcp_types import CallToolResult, TextContent, ToolAnnotations
 from pydantic import ValidationError
 
 from app.mcp.auth import MCPIdentityMiddleware, validate_development_identity
 from app.mcp.enrichment import schedule_internal_memory_pass
+from app.mcp.oauth import challenge, oauth_urls
 from app.mcp.schemas import Checkpoint, ConversationTurns, Query, Sources, TopK
+from app.services.oauth_service import SCOPE_READ, SCOPE_SYNC
 from app.services.external_chat_checkpoint_service import SAVE_FAILED, apply_checkpoint
 from app.services.external_chat_service import (
     SESSION_DELETED,
@@ -72,12 +74,31 @@ SYNC_DESCRIPTION = (
 )
 
 
+SCOPE_DENIED = (
+    "Mnemox has not been allowed to do this for your account. Reconnect Mnemox in ChatGPT and allow the "
+    "requested access."
+)
+
+
 def current_user_id(ctx: Context) -> int:
     request = ctx.request_context.request
     user_id = getattr(getattr(request, "state", None), "mcp_user_id", None)
     if not isinstance(user_id, int):
         raise ToolError("Authenticated MCP identity required")
     return user_id
+
+
+def missing_scope(ctx: Context, scope: str, urls) -> CallToolResult | None:
+    """A tool error ChatGPT can turn into a reconnect prompt when the token lacks `scope`."""
+    granted = getattr(getattr(ctx.request_context.request, "state", None), "mcp_scopes", frozenset())
+    if scope in granted:
+        return None
+    meta = None
+    if urls is not None:
+        meta = {"mcp/www_authenticate": [challenge(
+            urls, error="insufficient_scope", description=f"Mnemox needs the {scope} permission",
+        )]}
+    return CallToolResult(content=[TextContent(type="text", text=SCOPE_DENIED)], is_error=True, _meta=meta)
 
 
 def external_session_id(ctx: Context) -> str | None:
@@ -148,7 +169,9 @@ def _write_audit_line(name: str, arguments: dict, context, started: float, outco
     """One line per tool call: counts and status only, never user, chat or query text."""
     try:
         request_context = getattr(context, "request_context", None)
-        user_id = getattr(getattr(getattr(request_context, "request", None), "state", None), "mcp_user_id", None)
+        state = getattr(getattr(request_context, "request", None), "state", None)
+        user_id = getattr(state, "mcp_user_id", None)
+        grant_id = getattr(state, "mcp_grant_id", None)
         session_id = (getattr(request_context, "meta", None) or {}).get("openai/session")
         fields = {
             "tool": name,
@@ -156,6 +179,8 @@ def _write_audit_line(name: str, arguments: dict, context, started: float, outco
             "session": hashlib.sha256(session_id.encode()).hexdigest()[:8] if isinstance(session_id, str) else "-",
             **outcome,
             "ms": round((time.monotonic() - started) * 1000),
+            "auth": getattr(state, "mcp_auth", None) or "-",
+            "grant": grant_id if grant_id is not None else "-",
             **_argument_counts(arguments),
             **(_result_counts(result) if isinstance(result, dict) else {}),
         }
@@ -174,7 +199,11 @@ class _AuditedTool(Tool):
         except Exception as exc:
             _write_audit_line(self.name, arguments, context, started, _failure(exc), None)
             raise
-        _write_audit_line(self.name, arguments, context, started, {"status": "ok"}, result)
+        if isinstance(result, CallToolResult) and result.is_error:
+            outcome = {"status": "denied", "detail": "insufficient_scope"}
+        else:
+            outcome = {"status": "ok"}
+        _write_audit_line(self.name, arguments, context, started, outcome, result)
         if not convert_result:
             return result
         try:
@@ -186,11 +215,14 @@ class _AuditedTool(Tool):
 def create_mcp_bridge(config, session_factory):
     """Build without opening a database or starting a second web server."""
     config.validate_mcp_settings()
+    urls = oauth_urls(config)
 
     async def search_context(query: Query, ctx: Context,
         source_types: Sources = ["material", "note", "memory", "concept", "learner_state"],
         top_k: TopK = 8,
     ) -> dict:
+        if denied := missing_scope(ctx, SCOPE_READ, urls):
+            return denied
         user_id, session_id = current_user_id(ctx), external_session_id(ctx)
         async with session_factory() as db:
             async with db.begin():
@@ -205,6 +237,8 @@ def create_mcp_bridge(config, session_factory):
             return {"conversation_sync": sync, "hits": hits, "diagnostics": asdict(result.diagnostics)}
 
     async def get_learning_state(ctx: Context) -> dict:
+        if denied := missing_scope(ctx, SCOPE_READ, urls):
+            return denied
         user_id, session_id = current_user_id(ctx), external_session_id(ctx)
         async with session_factory() as db:
             state = await get_mcp_learning_state(db, user_id)
@@ -232,6 +266,8 @@ def create_mcp_bridge(config, session_factory):
     async def sync_conversation(
         turns: ConversationTurns, ctx: Context, checkpoint: Checkpoint | None = None,
     ) -> dict:
+        if denied := missing_scope(ctx, SCOPE_SYNC, urls):
+            return denied
         user_id, session_id = current_user_id(ctx), external_session_id(ctx)
         if session_id is None:
             raise ToolError("sync_conversation needs ChatGPT's _meta['openai/session']; use it inside a ChatGPT chat")
@@ -252,12 +288,14 @@ def create_mcp_bridge(config, session_factory):
         return result
 
     registrations = []
-    for fn, description, read_only in (
-        (search_context, SEARCH_DESCRIPTION, True),
-        (get_learning_state, LEARNING_STATE_DESCRIPTION, True),
-        (sync_conversation, SYNC_DESCRIPTION, False),
+    for fn, description, read_only, scope in (
+        (search_context, SEARCH_DESCRIPTION, True, SCOPE_READ),
+        (get_learning_state, LEARNING_STATE_DESCRIPTION, True, SCOPE_READ),
+        (sync_conversation, SYNC_DESCRIPTION, False, SCOPE_SYNC),
     ):
-        tool = _AuditedTool.from_function(fn, description=description, annotations=ToolAnnotations(
+        # The SDK's Tool model drops a top-level securitySchemes field, so it travels in _meta.
+        meta = {"securitySchemes": [{"type": "oauth2", "scopes": [scope]}]} if urls is not None else None
+        tool = _AuditedTool.from_function(fn, description=description, meta=meta, annotations=ToolAnnotations(
             readOnlyHint=read_only, destructiveHint=False, idempotentHint=True, openWorldHint=False))
         # SDK-generated argument models otherwise ignore unknown top-level keys.
         # Keep advertised JSON schema and runtime validation equally strict.
@@ -271,10 +309,13 @@ def create_mcp_bridge(config, session_factory):
         instructions=INSTRUCTIONS,
         tools=registrations,
     )
+    allowed_hosts = list(config.MCP_ALLOWED_HOSTS)
+    if urls is not None and urls.host not in allowed_hosts:
+        allowed_hosts.append(urls.host)
     transport = server.streamable_http_app(streamable_http_path="/", stateless_http=True,
         json_response=True, max_request_body_size=config.MCP_MAX_REQUEST_BYTES,
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,
-            allowed_hosts=config.MCP_ALLOWED_HOSTS, allowed_origins=config.MCP_ALLOWED_ORIGINS))
+            allowed_hosts=allowed_hosts, allowed_origins=config.MCP_ALLOWED_ORIGINS))
     return server, MCPIdentityMiddleware(transport, config=config, session_factory=session_factory)
 
 

@@ -1,6 +1,6 @@
 # ChatGPT MCP 学习桥接 PoC 验证指南
 
-> 状态：服务端与自动化测试已完成（2026-10-02）；M1“记忆来源与 checkpoint”后端与自动化测试已完成（2026-10-03，未提交、未部署到正式环境，只加载进了临时 PoC）。“收尾 @ 一次”能否在真实 ChatGPT 上补齐聊天记录、ChatGPT 是否会按要求附带 `checkpoint`，都尚未验证。本文用于验证 ChatGPT 平台侧真实行为，不代表生产 OAuth 已完成。
+> 状态：服务端与自动化测试已完成（2026-10-02）；M1“记忆来源与 checkpoint”后端与自动化测试已完成（2026-10-03，2026-10-04 本地提交 `be5c008`、未推送，未部署到正式环境，只加载进了临时 PoC）；M2“OAuth + 用户隔离”后端、确认页与“已连接应用”页面及自动化测试已完成（2026-10-04，2026-10-06 本地提交、未推送），临时 PoC 的 Web 入口已开启 OAuth，待真机连接。“收尾 @ 一次”能否在真实 ChatGPT 上补齐聊天记录、ChatGPT 是否会按要求附带 `checkpoint`，都尚未验证。本文用于验证 ChatGPT 平台侧真实行为，不代表生产 OAuth 已完成。
 
 ## 当前已实现
 
@@ -14,13 +14,13 @@
 - 不设固定 turn 数量上限；快照由 MCP 请求体字节数限制，过大的对齐请求会被拒绝而不是卡住
 - 删除原生外部会话后保留 tombstone，避免旧窗口重新创建会话
 - 每次工具调用一行审计日志（logger `mnemox.mcp`）：工具、短 session 摘要、耗时、轮数/字数、合并结果；不记录聊天与查询内容
-- 正常模式复用 Mnemox Bearer JWT；另有显式的开发测试身份模式
+- 认证：配置 `PUBLIC_BASE_URL` 后支持 OAuth，每个用户在 ChatGPT 里授权自己的 Mnemox 账号（规格书 11.1）；开发阶段仍接受 Mnemox 登录 JWT 和显式的开发测试身份模式
 - 旧的 `commit_turn`、`sync_chat_state` 已移除，原因见下一节
 - 记忆来源（每个用户二选一，默认 `internal`，`GET/PUT /api/external-chat/settings`）：`internal` 由 Mnemox 里配置的 AI 提炼，每次同步后台至多 1 次抽取 + 至多 1 次反思，没配置 AI 提供方时走规则兜底；`mcp` 由 ChatGPT 在 `sync_conversation` 里附带可选的 `checkpoint`（摘要、提问、困惑、误解、带逐字引用的记忆候选、复习题），Mnemox 侧 0 次模型调用、0 次向量计算
 - `checkpoint` 经过校验才落库：数量和长度有上限，引用必须在已保存的聊天里逐字出现（长期目标/风格/偏好的引用只能来自用户的话），保留键和你已忽略的键被丢弃，被丢弃的原因随返回告诉模型；通过的内容只生成待确认记忆，误解变成一条待确认记忆加一个明天到期的复习项，同一份 checkpoint 重发是空操作
 - `conversation_sync` 在 `mcp` 来源下多出 `checkpointed_turns`、`unsummarized_turns`、`checkpoint_due`（累计 5 轮未总结时为真）
 
-当前 PoC **尚未**接入：正式 OAuth 2.1（所以 MCP 身份仍是固定的测试用户）、MCP Apps Widget、写入类的意图工具（创建任务/目标等），也不会为同步来的聊天自动识别错题。学习活动事件只有每次提炼或每份 checkpoint 一条聚合的 `ai.question.asked`。`mcp` 来源下 ChatGPT 不带 checkpoint 就没有任何记忆产出，也不会回退到 `internal`。
+当前 PoC **尚未**接入：真实 ChatGPT 的 OAuth 连接验证（确认页和“已连接应用”页面已完成，测试步骤见[真机临时测试实例](chatgpt-mcp-live-poc.md)的“OAuth 连接测试”；旧的免登录入口仍以固定测试用户工作）、MCP Apps Widget、写入类的意图工具（创建任务/目标等），也不会为同步来的聊天自动识别错题。学习活动事件只有每次提炼或每份 checkpoint 一条聚合的 `ai.question.asked`。`mcp` 来源下 ChatGPT 不带 checkpoint 就没有任何记忆产出，也不会回退到 `internal`。
 
 ## 为什么是“接触时补齐”
 
@@ -78,7 +78,9 @@ https://<你的临时域名>/api/mcp
 8. 同步后的会话能否直接从 Mnemox `/conversations/:id` 打开，顺序、Markdown 和分页是否正常。
 9. `mcp` 记忆来源下，ChatGPT 是否在累计 5 轮后或你说“总结这次学习”时真的附带 `checkpoint`；引用是否逐字（被 `evidence_not_found` 丢弃的比例）；`anyOf [Checkpoint, null]` 这种可选对象参数它能否正确填写。步骤和判定见[真机临时测试实例](chatgpt-mcp-live-poc.md)的“真机实验二”。
 
-判定：第 3、6 条任一不通过，说明“收尾 @”在 ChatGPT 上不可靠，应改走确定性路径（ChatGPT 官方数据导出导入，或浏览器扩展），不要继续调整提示词。第 9 条不通过只影响可选的 `mcp` 记忆来源（默认的 `internal` 不依赖 ChatGPT 配合）：这时保留 `internal`，是否简化 checkpoint 或改用技能包装，另行决定。
+10. （确认页做好之后）OAuth 连接：ChatGPT 添加连接时能否自动发现授权地址；它取的是 `https://chatgpt.com/oauth/client.json`（固定回调）还是带 callback id 的客户端文档；元数据只声明 `none` 时它是否照此换令牌（它的客户端文档声明的是 `private_key_jwt`）；令牌过期后是否自动刷新；断开或 scope 不够时是否弹出重新连接。
+
+判定：第 3、6 条任一不通过，说明“收尾 @”在 ChatGPT 上不可靠，应改走确定性路径（ChatGPT 官方数据导出导入，或浏览器扩展），不要继续调整提示词。第 9 条不通过只影响可选的 `mcp` 记忆来源（默认的 `internal` 不依赖 ChatGPT 配合）：这时保留 `internal`，是否简化 checkpoint 或改用技能包装，另行决定。第 10 条里如果 ChatGPT 坚持用 `private_key_jwt`，就把“签名校验”从“正式开放前”提前到下一步。
 
 ## 当前服务端验收结果（2026-10-02）
 
@@ -100,6 +102,24 @@ https://<你的临时域名>/api/mcp
 - 全量后端回归 `993 passed, 52 skipped, 96 subtests passed`，仅排除 `tests/test_transaction_ownership_architecture.py`。该文件单独运行有 1 项失败，违规点是另一个会话正在修改的 `agent_memory_learning_service.run_agent_memory_learning_if_due`，与本次改动无关；M1 新增的服务都没有调用 `.commit()`。
 - 一次性真实进程验证（未入库）：在 PoC 数据库副本上，经真实 HTTP JSON-RPC 走完 26 项检查——默认 `internal` 的后台提炼只产生一条事件、中途切到 `mcp` 后 6 轮时提示需要 checkpoint、一份含编造引用的 checkpoint 只保存了可核实的那条并报告丢弃原因、重发为空操作、切回 `internal` 后 checkpoint 又被忽略、日志中没有聊天内容和异常堆栈。
 - 临时 PoC 已升级到迁移 `20260930_36`，各表行数与升级前备份一致；设置表为空，所以仍是默认 `internal`。
+
+## M2 服务端验收结果（2026-10-04）
+
+同样只覆盖服务端，**不包含真实 ChatGPT**：确认页前端还没做，真实连接现在走不完。
+
+- OAuth 专项 `tests/test_mcp_oauth.py`（34 个测试）：
+  - 用官方 MCP SDK 自带的 OAuth 客户端，从 401 开始走完发现、客户端文档、授权、确认、换令牌、调用工具、自动刷新，`iss` 由 SDK 自己校验；
+  - 授权地址：不在白名单的客户端、内容对不上的客户端文档、未登记的回调地址都只显示错误、不跳转；其余错误带 `state` 和 `iss` 跳回；
+  - 确认请求只能决定一次、过期作废，并且只能在打开授权地址的那个浏览器里查看和同意；
+  - 换令牌校验客户端、回调地址、PKCE 和 resource；授权码重放、刷新令牌重放都会作废整条连接；刷新只能缩小 scope；超过连接时长要重新连接；库里只存哈希；
+  - Mnemox 换了对外地址后旧令牌失效；连接被标记撤销后，没逐个撤销的令牌也不能用；scope 不够时返回重新授权提示而不执行工具；
+  - 登录 JWT 暂时仍可用；OAuth 令牌打不开网页 API；两个用户的数据、连接和同名 ChatGPT 会话互不影响；审计日志带连接编号，但没有任何令牌和聊天内容。
+- 客户端白名单与文档抓取 `tests/test_mcp_oauth_clients.py`（9 个测试）：通配只匹配一段路径；不在白名单的地址从不请求；不跟随跳转；文档过大、不是 JSON、client_id 对不上、回调不是 https 都拒绝；按缓存头缓存；主机不可达时短期沿用上次的合格文档，但从不沿用被拒绝的文档。
+- 迁移 `tests/test_mcp_oauth_migration.py`（2 个测试）：36→37 不动现有数据；数据库层约束生效；删除账号时连接和令牌一起删除；可降级再升级。
+- 后端全量回归 `1039 passed, 52 skipped, 140 subtests passed`（仍只排除另一个会话正在修改的事务归属测试；OAuth 服务没有调用 `.commit()`）。
+- 变异检查：在副本上把 39 处安全检查逐一改坏，38 处都有测试失败。剩下 1 处是刷新令牌重放的第一道检查：去掉它后，后面的一次性占用更新照样发现重放并作废连接，行为不变。
+- 真实进程演练（一次性脚本，未入库）：在 PoC 库副本上起独立实例（迁移 36→37 正常）；服务端实时抓取 chatgpt.com 上真实的 ChatGPT 客户端文档；官方 SDK 客户端完成连接、同步一轮聊天、透明刷新；重放旧刷新令牌后连接作废；19 项检查全过，日志里没有令牌和聊天内容。
+- 临时 PoC 已迁移到 `20261004_37`，各表行数与升级前备份一致；PoC 上的 OAuth 仍关闭。
 
 ## 更正：此前的“V2 公网实测”不是 ChatGPT
 

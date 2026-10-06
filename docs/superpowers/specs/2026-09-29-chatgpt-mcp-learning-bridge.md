@@ -587,25 +587,38 @@ render_graph_preview
 
 ### 11.1 身份
 
-当前 Mnemox 已支持 Bearer JWT / HttpOnly Cookie。MCP 接入需要独立的外部客户端认证适配层。
-
 原则：
 
-- 生产方案优先采用 MCP / ChatGPT 支持的标准 OAuth 流程和最小权限 scope。
+- 生产方案采用 MCP / ChatGPT 支持的标准 OAuth 流程和最小权限 scope。
 - PoC 可以使用受限测试身份，但不得把长期主账号密码、数据库凭据或通用管理员 token 写入配置。
 - `openai/subject` 和 `openai/session` 不作为认证凭据。
 
+**M2 实现（2026-10-04，后端）**：Mnemox 后端同时是授权服务器和资源服务器。配置了 `PUBLIC_BASE_URL`（对外 https 源，无路径）且 `MCP_ENABLED=true` 时开启，否则这些路由都不存在。
+
+| 环节 | 做法 |
+| --- | --- |
+| 发现 | 无令牌访问 `/api/mcp` 返回 401，`WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/api/mcp", scope="mnemox.read mnemox.sync"`；资源元数据（根路径也有一份）指向授权服务器元数据 `/.well-known/oauth-authorization-server`。反向代理要把 `/.well-known/oauth-*` 转给后端（`frontend/nginx.conf` 已加） |
+| 客户端 | 只支持 Client ID Metadata Document（CIMD），不开放动态注册。`client_id` 必须命中白名单 `MCP_OAUTH_ALLOWED_CLIENTS`（默认 ChatGPT 的 `https://chatgpt.com/oauth/client.json` 和 `…/oauth/*/client.json`；以后可加 Claude、Gemini）。只抓白名单 URL，HTTPS、不跟随跳转、16 KB 上限、5 秒超时、按缓存头缓存，主机不可达时最多沿用上次的合格文档 7 天 |
+| 授权 | `GET /api/oauth/authorize` 校验客户端、回调地址（与文档逐字一致，否则不跳转、直接报错）、`response_type=code`、PKCE `S256`、`resource` 必须是本服务；未知 scope 名忽略，不传 scope 即两项全给。通过后生成 10 分钟有效的授权请求，跳到前端 `/oauth/consent?request=…` |
+| 确认 | 需要登录：`GET /api/oauth/requests/{id}` 返回谁在申请、回调主机、权限说明、当前账号、可选连接时长；`POST …/decision {approve, lifetime_days}` 只能决定一次，同意后发 5 分钟一次性授权码，每个跳回（成功和错误）都带 `iss`。请求只能在打开授权地址的那个浏览器里查看和决定（授权时下发 10 分钟的 HttpOnly 绑定 Cookie），确认链接被转发或从访问日志里拿到也无法被别人同意 |
+| 令牌 | `POST /api/oauth/token`：公共客户端（`none`）+ PKCE，`resource` 必须与授权一致；访问令牌 1 小时；刷新令牌每次使用都换新，旧的再被使用就整条连接作废；授权码重放也会作废它发出的连接；刷新只能缩小 scope。库里只存 sha256 |
+| 连接时长 | 每条连接的不用即失效时长由用户选 7 / 30 / 90 天（默认 30），确认页选择，`PATCH /api/oauth/grants/{id}` 可改 |
+| 撤销 | `POST /api/oauth/revoke`（RFC 7009，撤销任一令牌即断开整条连接）；“已连接应用”接口 `GET /api/oauth/grants`、`DELETE /api/oauth/grants/{id}` |
+| 调用 | MCP 每次请求按哈希查令牌：未过期、未撤销、连接仍有效、发给的就是本 MCP、账号仍启用；工具按 scope 放行，不够时返回带 `_meta["mcp/www_authenticate"]`（`error="insufficient_scope"`）的工具错误；工具在 `_meta.securitySchemes` 声明所需 scope（SDK 会丢掉顶层字段） |
+
+开发阶段的简化（用户 2026-10-04 决定“先用简单的方式，后续再做复杂的验证”）：`/api/mcp` 仍接受 Mnemox 登录 JWT 和开发免登录模式；令牌端点不校验客户端签名（ChatGPT 文档声明的 `private_key_jwt` 暂不支持，元数据只声明 `none`）。正式开放前要收紧为只认 OAuth，并评估 `private_key_jwt`。确认页和“已连接应用”的前端页面是下一阶段，单独设计；在它完成之前，真实 ChatGPT 无法走完连接。
+
 ### 11.2 权限
 
-至少拆分：
+实现的 scope（M2）：
 
 ```text
-context.read
-learning.read
-conversation.write
-memory.candidate.write
-graph.read (optional)
+mnemox.read   search_context、get_learning_state
+mnemox.sync   sync_conversation（含 checkpoint）
+mnemox.write  预留给 M3 的写入类意图工具，需重新授权
 ```
+
+早期设想的 `context.read / learning.read / conversation.write / memory.candidate.write` 合并成上面两项：连接时一次申请，确认页逐项说明。
 
 Tool 层和领域服务层都必须校验当前用户，不能只靠 Prompt。
 
@@ -731,7 +744,9 @@ sync_conversation
 
 **退出条件**：候选不会绕过审核，且真实测试证明没有明显记忆污染或重复抽取。
 
-**状态（2026-10-03）**：M1 后端与自动化测试已完成，未提交、未部署到正式环境。真机行为（ChatGPT 是否发 `checkpoint`、引文是否逐字、长对话是否被截断）尚未验证，需要在“收尾 @ 一次”实验之外再单独验证。
+**状态（2026-10-03）**：M1 后端与自动化测试已完成，未部署到正式环境（2026-10-04 已在本地提交 `be5c008`，未推送）。真机行为（ChatGPT 是否发 `checkpoint`、引文是否逐字、长对话是否被截断）尚未验证，需要在“收尾 @ 一次”实验之外再单独验证。
+
+**状态（2026-10-04）**：M2 后端（OAuth + 用户隔离，见 11.1）与自动化测试已完成，2026-10-06 本地提交（未推送）、未部署；确认页（`/oauth/consent`，独立页面，需登录，登录后回到原请求）与“设置 → 已连接应用”（列出连接、改时长、断开）已完成；临时 PoC 的 Web 入口已开启 OAuth。真实 ChatGPT 能否完成连接（会不会用 `none` 换令牌、`_meta.securitySchemes` 是否被识别）待真机验证。
 
 ### MCP-4：可选 UI
 

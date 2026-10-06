@@ -1,6 +1,6 @@
 import { Suspense, lazy, type ReactNode } from 'react'
 import * as RDialog from '@radix-ui/react-dialog'
-import { Bell, Bot, Cpu, Palette, Quote, ScrollText, ServerCog, X } from 'lucide-react'
+import { Bell, Bot, Cpu, Link2, Palette, Quote, ScrollText, ServerCog, X } from 'lucide-react'
 import { IconButton, Skeleton } from '../../ui'
 import { useShell, type SettingsSection } from '../../app/shell/shellStore'
 import overlay from '../../ui/overlays.module.css'
@@ -12,6 +12,7 @@ const CoachSection = lazy(() => import('./sections/CoachSection').then(m => ({ d
 const PromptsSection = lazy(() => import('./sections/PromptsSection').then(m => ({ default: m.PromptsSection })))
 const MotivationSection = lazy(() => import('./sections/MotivationSection').then(m => ({ default: m.MotivationSection })))
 const SystemSection = lazy(() => import('./sections/SystemSection').then(m => ({ default: m.SystemSection })))
+const ConnectionsSection = lazy(() => import('./sections/ConnectionsSection').then(m => ({ default: m.ConnectionsSection })))
 
 const SECTIONS: Array<{ key: SettingsSection; label: string; icon: ReactNode; title: string; desc: string }> = [
   { key: 'appearance', label: '外观', icon: <Palette />, title: '外观', desc: '主题与背景。浅色适合白天，深色适合夜里长时间学习。' },
@@ -19,6 +20,7 @@ const SECTIONS: Array<{ key: SettingsSection; label: string; icon: ReactNode; ti
   { key: 'coach', label: '教练与提醒', icon: <Bell />, title: '教练与提醒', desc: '教练什么时候主动找你、通过什么方式、多频繁。' },
   { key: 'prompts', label: '提示词', icon: <ScrollText />, title: '提示词', desc: '每种学习场景都有独立的提示词。自定义之后会优先使用你的版本。' },
   { key: 'motivation', label: '激励语录', icon: <Quote />, title: '激励语录', desc: '「今天」页面和专注页面展示的那一句话。' },
+  { key: 'connections', label: '已连接应用', icon: <Link2 />, title: '已连接的应用', desc: 'ChatGPT 等应用经你授权后，可以读取学习数据、同步聊天。断开后对方立即失去访问。' },
   { key: 'system', label: '系统与更新', icon: <ServerCog />, title: '系统与更新', desc: '版本、更新检查和通知。' },
 ]
 
@@ -82,6 +84,7 @@ export function SettingsDialog() {
                 {current.key === 'coach' && <CoachSection />}
                 {current.key === 'prompts' && <PromptsSection initialKey={arg ?? undefined} />}
                 {current.key === 'motivation' && <MotivationSection />}
+                {current.key === 'connections' && <ConnectionsSection />}
                 {current.key === 'system' && <SystemSection />}
               </Suspense>
             </div>

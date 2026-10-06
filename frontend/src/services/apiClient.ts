@@ -62,6 +62,12 @@ function parseErrorBody(errorText: string): { message?: string; code?: string; d
   }
 }
 
+/** The login page, remembering where to come back to (a full reload cannot carry router state). */
+export function loginUrlFor(location: Pick<Location, 'pathname' | 'search'>): string {
+  const here = `${location.pathname}${location.search}`
+  return here && here !== '/' ? `/login?next=${encodeURIComponent(here)}` : '/login'
+}
+
 export function getApiErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof ApiRequestError) {
     return error.message || localizeSystemError(fallback)
@@ -169,7 +175,7 @@ export async function apiFetch<T = any>(
       clearToken()
       notify.warning('登录状态已过期，请重新登录')
       if (!window.location.pathname.startsWith('/login')) {
-        window.location.href = '/login'
+        window.location.href = loginUrlFor(window.location)
       }
       // Reset after a short delay so future real 401s still work
       setTimeout(() => { _redirecting = false }, 2000)

@@ -7,7 +7,7 @@ vi.mock('antd', () => ({
   },
 }))
 
-import { apiFetch, getApiErrorMessage } from './apiClient'
+import { apiFetch, getApiErrorMessage, loginUrlFor } from './apiClient'
 import { useLocaleStore } from '../i18n'
 import { getDashboard } from './learningApi'
 import { getAllProviders, retryRetrievalProjection } from './aiSettingsApi'
@@ -180,5 +180,13 @@ describe('apiFetch error handling', () => {
       code: 'NETWORK_ERROR',
       message: '后端服务不可用，请确认 Mnemox 后端已启动',
     })
+  })
+})
+
+describe('loginUrlFor', () => {
+  it('sends a lost session to the login page and remembers the page to come back to', () => {
+    expect(loginUrlFor({ pathname: '/oauth/consent', search: '?request=abc' })).toBe('/login?next=%2Foauth%2Fconsent%3Frequest%3Dabc')
+    expect(loginUrlFor({ pathname: '/conversations/7', search: '' })).toBe('/login?next=%2Fconversations%2F7')
+    expect(loginUrlFor({ pathname: '/', search: '' })).toBe('/login')
   })
 })
