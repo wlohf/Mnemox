@@ -58,7 +58,9 @@ backend/scripts/status_mcp_poc.sh
 
 ## OAuth 连接测试（M2，2026-10-04 起在 Web 服务上开启）
 
-现在有两个 MCP 入口，互不影响：
+**2026-10-06 起，真机测试改在本机的正式部署上做**（尚未对外上线，按用户决定暂不区分测试与正式环境）：Docker 部署已更新到含 MCP 与 OAuth 的版本，ChatGPT 连接地址为 `https://mnemox.wlohf.com/api/mcp`，认证方式选 OAuth，在确认页用 `test` 测试账号登录（密码不写进仓库）。开关在根目录 `.env` 的 `MCP_ENABLED`，对外地址由 `docker-compose.public.yml` 的 `PUBLIC_BASE_URL` 给出；关闭时把 `MCP_ENABLED` 改回 `false` 后重建 backend 容器。服务端记录：`docker logs mnemox-backend-1 2>&1 | grep -E "mnemox.mcp tool=|/api/oauth/"`。下面的步骤和排查同样适用，把 `<Web 隧道域名>` 换成 `mnemox.wlohf.com` 即可；临时隧道上的两个入口仍保留，未删除。
+
+临时隧道上有两个 MCP 入口，互不影响：
 
 | 入口 | 地址 | 身份 |
 | --- | --- | --- |

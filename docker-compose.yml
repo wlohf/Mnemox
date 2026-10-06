@@ -85,6 +85,9 @@ services:
       AGENT_KERNEL_MAX_ESTIMATED_TOKENS: ${AGENT_KERNEL_MAX_ESTIMATED_TOKENS:-32000}
       AGENT_KERNEL_DAILY_MODEL_CALLS_PER_USER: ${AGENT_KERNEL_DAILY_MODEL_CALLS_PER_USER:-30}
       AGENT_KERNEL_DAILY_ESTIMATED_TOKENS_PER_USER: ${AGENT_KERNEL_DAILY_ESTIMATED_TOKENS_PER_USER:-128000}
+      # MCP endpoint for ChatGPT and other clients; OAuth turns on once PUBLIC_BASE_URL is set.
+      MCP_ENABLED: ${MCP_ENABLED:-false}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
     volumes:
       - runtime_data:/app/data
       - uploads:/app/data/uploads
