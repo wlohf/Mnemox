@@ -46,12 +46,17 @@ class QualityDataset(Strict):
     schema_version: Literal[1] = 1
     name: str
     provenance: Literal["synthetic", "authorized_real"]
+    query_provenance: Literal["unverified", "ai_generated", "real_user", "mixed"] = "unverified"
     annotation_author: str = Field(min_length=1)
+    annotation_status: Literal["unverified", "ai_draft", "human_reviewed"] = "unverified"
+    annotation_reviewer: str = ""
     documents: list[EvalDocument] = Field(min_length=1)
     cases: list[EvalCase] = Field(min_length=1)
 
     @model_validator(mode="after")
     def validate_labels(self):
+        if self.annotation_status == "human_reviewed" and not self.annotation_reviewer.strip():
+            raise ValueError("human_reviewed_labels_require_named_reviewer")
         docs = {d.id: d for d in self.documents}
         if len(docs) != len(self.documents) or len({c.id for c in self.cases}) != len(self.cases):
             raise ValueError("duplicate_document_or_case_id")

@@ -71,6 +71,20 @@ class QualityContractTests(unittest.TestCase):
 
 
 class QualityRunnerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_runs_are_independent_of_a_closed_ephemeral_client(self):
+        import chromadb
+        other = chromadb.EphemeralClient()
+        close = getattr(other, "close", None)
+        if close is not None:
+            close()
+        with tempfile.TemporaryDirectory() as directory:
+            for sequence in range(2):
+                args = parser().parse_args(["--dataset", str(FIXTURE),
+                    "--output", str(Path(directory) / f"run-{sequence}.json")])
+                result = await run(args)
+                self.assertEqual(result["status"], "evaluation_recorded", result)
+                self.assertFalse(any("cleanup_error" in key or "close_error" in key for key in result))
+
     async def test_smoke_uses_isolated_index_and_leaves_answer_quality_unassessed(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "report.json"
@@ -108,5 +122,9 @@ class QualityRunnerTests(unittest.IsolatedAsyncioTestCase):
             prompt = provider.chat.await_args.kwargs["system_prompt"]
             self.assertNotIn("forbidden_claims", prompt)
             self.assertNotIn("required_points", prompt)
+            generated = next(row for row in result["cases"] if row["answer_status"] == "generated")
+            selected_ids = {d["source"] for d in generated["context_manifest"]["decisions"] if d["reason"] in {"selected", "truncated"}}
+            self.assertEqual({c["id"] for c in generated["answer_context"]}, selected_ids)
+            self.assertEqual(result["annotation_status"], "unverified")
             self.assertTrue(any(case["answer_status"] == "budget_exhausted" for case in result["cases"]))
             self.assertNotIn("test-key", json.dumps(result))

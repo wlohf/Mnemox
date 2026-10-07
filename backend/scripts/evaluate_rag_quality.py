@@ -80,16 +80,20 @@ async def run(args):
         raise ValueError("empty_selected_split")
     report = {"schema_version": 1, "dataset": dataset.name, "dataset_sha256": dataset.fingerprint(),
         "provenance": dataset.provenance, "annotation_author": dataset.annotation_author,
+        "query_provenance": dataset.query_provenance,
+        "annotation_status": dataset.annotation_status, "annotation_reviewer": dataset.annotation_reviewer,
         "mode": args.mode, "split": args.split, "status": "not_run", "quality_verdict": "not_run",
         "cases": [], "calls": [], "preflight": {},
         "documents": [{"id": d.id, "version": d.version, "source": d.source,
             "content_sha256": hashlib.sha256(d.content.encode()).hexdigest()} for d in dataset.documents],
         "limitations": ["Smoke uses deterministic embeddings and proves engineering only.",
             "Retrieval metrics require the returned evidence text, not just the right document.",
-            "Human answer ratings remain null until reviewed; no automatic quality pass.",
-            "No-answer cases are excluded from recall denominators and need human uncertainty review.",
+            "AI draft labels are provisional references, not human-verified ground truth.",
+            "AI first-pass review and human spot checks are available via review_rag_quality.py; no automatic quality pass.",
+            "No-answer cases are excluded from recall denominators and need uncertainty review.",
             "Embedding token counts are estimates; embedding cost is unknown, not zero."]}
     provider, source_engine, meter = None, None, None
+    index_directory = None
     rag = RAGService()
     cfg = rag._resolve_config() if args.mode == "real" else {
         "api_key": "", "base_url": "local://deterministic", "model": "deterministic-local-hash-v1",
@@ -123,7 +127,11 @@ async def run(args):
             return report
         inner = create_embedding_model(api_key=cfg["api_key"], base_url=cfg["base_url"], model=cfg["model"]) if args.mode == "real" else DeterministicEmbedding()
         meter = MeteredEmbedding(inner, max_calls=args.max_embedding_calls, max_tokens=args.max_input_tokens)
-        rag._chroma_client = chromadb.EphemeralClient()
+        # EphemeralClient shares a process-wide system. A different evaluator or
+        # test closing it can invalidate this run. A unique temporary path gives
+        # every evaluation its own Chroma system without touching user indexes.
+        index_directory = tempfile.TemporaryDirectory(prefix="mnemox-quality-index-")
+        rag._chroma_client = chromadb.PersistentClient(path=index_directory.name)
         collection_name = "mnemox_quality_" + uuid4().hex
         rag._collection = rag._chroma_client.create_collection(collection_name, metadata={"hnsw:space": "cosine"})
         rag._embed_model, rag._initialized = meter, True
@@ -173,6 +181,9 @@ async def run(args):
                             prompt = ANSWER_PROMPT + "\n" + bundle.render()
                             input_tokens = estimate_tokens(prompt + case.query) + 32
                             row["context_manifest"] = bundle.diagnostics
+                            # Preserve precisely what the answer model saw, including budget selection.
+                            # The judge must not treat all retrieved chunks as delivered evidence.
+                            row["answer_context"] = [item.content for item in bundle.items]
                             if len(report["calls"]) >= args.max_model_calls or answer_input_tokens + input_tokens > args.max_input_tokens:
                                 row["answer_status"] = "budget_exhausted"
                                 continue
@@ -198,10 +209,27 @@ async def run(args):
                 report["quality_verdict"] = "engineering_only" if args.mode == "smoke" else "requires_human_review"
             finally:
                 await engine.dispose()
-                rag._chroma_client.delete_collection(collection_name)
     except Exception as exc:
         report.update(status="evaluation_failed", error_type=type(exc).__name__)
     finally:
+        if rag._chroma_client is not None:
+            try:
+                if rag._collection is not None:
+                    rag._chroma_client.delete_collection(rag._collection.name)
+            except Exception as exc:
+                report["index_cleanup_error_type"] = type(exc).__name__
+            finally:
+                close = getattr(rag._chroma_client, "close", None)
+                if close is not None:
+                    try:
+                        close()
+                    except Exception as exc:
+                        report["index_close_error_type"] = type(exc).__name__
+        if index_directory is not None:
+            try:
+                index_directory.cleanup()
+            except OSError as exc:
+                report["index_directory_cleanup_error_type"] = type(exc).__name__
         report["summary"] = summarize(report["cases"])
         if meter:
             report["embedding_usage"] = {"attempted_calls": meter.calls, "estimated_input_tokens": meter.estimated_tokens,

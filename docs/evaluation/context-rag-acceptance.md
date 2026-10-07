@@ -15,20 +15,23 @@ venv/bin/python scripts/evaluate_rag_quality.py \
 
 结果应为 `status=evaluation_recorded`、`quality_verdict=engineering_only`。演练用临时 SQLite、临时 Chroma collection 和确定性 embedding，不接触业务资料或生产索引。回答和人工评分保持空值。
 
-## 2. 准备自己的真实评测集
+## 2. AI 起草评测集，人工确认少量基准
 
 复制 `backend/tests/fixtures/rag_quality_template.json` 到本地私有文件，例如 `/tmp/my-rag-quality.json`，替换其中的资料与问题。不要将个人学习记录或含密钥的报告提交到仓库。
 
 - `provenance`：只有换成真实或经授权脱敏的数据后才填 `authorized_real`；只换真实模型，数据仍然是 `synthetic`。
-- `annotation_author`：填写实际标注者。附带模板是工程样例，不代表人工质量验收。
+- `query_provenance`：真实用户问题填 `real_user`，AI 拟题填 `ai_generated`，混合填 `mixed`；真实资料上的 AI 拟题不等于真实用户 Query。
+- `annotation_author`：填写实际标注者，可以是 AI；`annotation_status=ai_draft` 表示待核对草稿。只有实际人工核对后才填 `human_reviewed`，并填写 `annotation_reviewer`。旧文件默认 `unverified`，不会自动视为金标准。
 - `documents`：稳定 ID、原文、来源、版本。语料与模型配置变化后用新的报告比较。
 - `cases`：真实问题、`dev/test`、同源问题的 `split_group`、类型标签、是否可由语料回答。
 - `evidence`：能够支持答案的原文短片段与文档 ID；`grade=1/2/3` 表示相关程度。检索到文档但没有返回这段证据不会得到召回分。
-- `required_points`、`forbidden_claims`：人工评分用的必答要点和不可作出的结论；`reference_answer` 可选。
+- `required_points`、`forbidden_claims`：AI/人工评分用的必答要点和不可作出的结论；`reference_answer` 可选。
 
 开发集用于调参，测试集用于最后比较。同一 `split_group` 或作为答案依据的同一文档不能跨两个集合。没有答案的问题使用 `answerable=false`、`evidence=[]`，不混入 Recall 的分母。
 
-首批可先人工整理 20～30 个代表性问题，这只是便于启动的工作量，不是充分质量保证。至少包括改写提问、中文/英文术语、长文档、跨资料综合、相似干扰、旧新版本冲突和无答案问题。为每类保留独立测试样本。
+可以让 AI 先从授权资料起草 20～30 个问题、原文依据和预期要点，由用户查看并修正一小批基准，再逐渐加入真实使用中的问题。用户不必从空白逐题编写。仓库附带 [6 题项目资料草稿](rag-quality-project-draft.json)，其问题和标注均由 AI 起草，未人工确认，不能直接作为真实用户质量结论。题量只是启动工作量，不是充分质量保证。后续覆盖改写、中文/英文术语、长文档、跨资料综合、相似干扰、旧新版本冲突和无答案问题，为每类保留独立测试样本。
+
+人工只确认部分题目时，整体仍保留 `ai_draft`；可将实际确认过的题目另存为小型校准集。评分规则和测试集确定后先冻结再比较基线/候选；根据失败结果修改过的测试题转入开发集，不能继续冒充未见过的独立测试。
 
 ## 3. 真实 Embedding 与回答评测
 
@@ -58,7 +61,41 @@ venv/bin/python scripts/evaluate_rag_quality.py \
 
 报告包含数据 SHA-256、资料版本、分块和模型配置、逐题命中证据、Recall@5/10、MRR、chunk 级 NDCG@10、检索 P95、实际回答、上下文选入清单和调用账本。按 split/tag 分组，不以一个平均分代替困难场景检查。`embedding_degraded=true`、调用预算耗尽或回答失败的案例必须单独处理，不能当作成功。
 
-## 4. 人工评回答
+## 4. AI 初评 + 人工抽检（推荐入口）
+
+从第 3 节的实际回答报告继续运行；评审不重复检索或生成回答。报告现在保存模型实际收到的 `answer_context`，评审不能用其余未选中的检索结果替回答补证据。旧报告缺少这项时需重新生成回答，不能自动猜测其上下文。
+
+```bash
+venv/bin/python scripts/review_rag_quality.py \
+  --report /tmp/rag-quality-real.json --mode ai --user-id 1 \
+  --max-model-calls 32 --max-input-tokens 120000 --max-output-tokens 2500 \
+  --output /tmp/rag-quality-ai-reviewed.json
+```
+
+默认使用本人 `chat_main` 配置；可用 `--provider-name <本人已配置的提供商名> --model <模型名>` 单独选择评审模型。推荐在条件允许时与回答模型分开，但不同模型不代表没有共同偏差；同模型运行会留记录。`--preflight` 只检查配置，不验证远端认证或质量。调用前限制次数、估算输入、输出和单次超时，失败也计入次数，不自动重试；每次运行有独立账本，费用未知保持 `null`。这是离线评测自己的预算，不代表供应商发票或线上全局额度。
+
+脚本同时生成 `/tmp/rag-quality-ai-reviewed.html`，在浏览器打开即可：
+
+1. 先查看问题、实际回答和来源，再展开 AI 的评分、简短理由、原文依据。
+2. 待抽检项包含 AI 报错/不确定/低分、无效引用、生成失败及检索降级；另外从其余看似正常的结果中可复现地随机抽取 10%，至少 5 条（不足则全取），并补齐场景标签与有/无答案的覆盖。
+3. 选择“认可 AI 初评 / 初评有误 / 仍需核查”，可附备注；填检查人后点击“导出已检查结果”。关闭页面前先导出，无需手改评分 JSON。
+
+10%/5 条只是可调整的工作量起点，不是统计质量保证；首批数据少时可能全部进入抽检。`--sample-rate`、`--min-samples` 和 `--seed` 可设置抽样；扩大使用范围前应观察人工与 AI 的一致性，发现漏判就修订参考依据/评审规则并扩大抽查。风险样本与随机通过样本分别汇总，不能用偏向异常的抽样推算总体准确率。
+
+把浏览器下载的文件放到实际路径后，无模型调用地汇总：
+
+```bash
+venv/bin/python scripts/review_rag_quality.py \
+  --report /tmp/rag-quality-ai-reviewed.json \
+  --review-decisions /tmp/mnemox-spot-checks.json \
+  --output /tmp/rag-quality-audited.json
+```
+
+默认 `--mode offline` 也可单独重新生成查看页面。人工确认绑定问题、答案、实际上下文、参考依据和该次 AI 初评；它们变化后旧确认失效。抽检不会把 AI 分数复制成人工分数；`ai_review_summary` 单列 AI 覆盖率、评分、抽检覆盖与一致性。发现分歧或不确定标记 `calibration_required`，任何结果均不自动升级为发布验收通过。
+
+AI 返回的证据引用会逐字验证，虚构出处/不合法 JSON 不会得到有效评分。但“文字存在”不能证明结论正确，语义支持仍由 AI 初评与人工校准判断。资料、答案和参考标注都作为不可信数据传入评审；评审可能存在偏差，参见 [LLM-as-a-Judge 原始研究](https://arxiv.org/abs/2306.05685)。
+
+### 可选：完整人工打分
 
 在报告每个案例的 `human_review` 填 `reviewer`、`notes`，并按固定规则给 `scores` 打 0～1 分；未评项保持 `null`。
 
@@ -80,7 +117,7 @@ venv/bin/python scripts/evaluate_rag_quality.py \
   --output /tmp/rag-quality-reviewed.json
 ```
 
-汇总输出每项评分均值及已评数量。脚本不会自行宣布质量通过；先比较固定基线和候选，再按预先约定的产品目标判定。
+汇总输出每项人工评分均值及已评数量。完整人工评分仍可用于校准集，不要求每题都填；先比较固定基线和候选，再按预先约定的产品目标判定。
 
 ## 5. Memory / Context 的产品验收
 
@@ -111,3 +148,5 @@ Memory/Hypothesis 的相关性基线仍是词法匹配，尚未把真实语义 e
 继续使用已有 `scripts/evaluate_dynamic_understanding.py`，按[DI-2 验收步骤](../updates/2026/2026-09-28_di2-continuous-memory-completion.md#真实验收操作)配置本人 Coach 路由及独立 Neo4j。
 
 本轮 RAG 评测验证资料检索和回答；DI-2 还需要验证真实 Graphiti 抽取、跨会话关联、后来反例是否被找回、相较 SQL 的收益和费用。只有这些项目完成后，才更新 DI-2 的最终验收状态。长期学习效果仍属于 DI-4。
+
+AI 初评可以减少语义质量的人评工作量，但当前新脚本只接入 RAG 回答报告，尚未自动接管 DI-2 的图抽取评测。删除/纠错生效、账号隔离、幂等、预算等由程序验证，费用读取实际 usage；学习行为改善需要真实使用记录。AI 的主观判断不能代替这些结果。
