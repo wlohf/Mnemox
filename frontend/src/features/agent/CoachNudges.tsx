@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { History, Lightbulb, RefreshCw } from 'lucide-react'
 import { Badge, Button, Dialog, Empty, IconButton, Skeleton } from '../../ui'
 import type { CoachFeedbackOutcome, CoachNudge, CoachNudgeReplay } from '../../services/coachApi'
+import { CoachUnderstandingReview } from './CoachUnderstandingReview'
 import { formatStamp } from '../../lib/dates'
 import { NUDGE_STATUS, PRIORITY, attemptLabel, attemptTone, sourceKind, timelineLabel } from './agentModel'
 import s from './agent.module.css'
@@ -169,6 +170,7 @@ export function ReplayDialog({ replay, loading, onClose }: { replay: CoachNudgeR
               <span className={s.meta}>{a.outcome_source === 'domain_event' ? `真实学习事件：${a.linked_event_type || '—'}` : '等待或用户确认'}</span>
             </div>
           ))}
+          {replay.understanding && <CoachUnderstandingReview understanding={replay.understanding} />}
           {replay.timeline.length === 0 ? (
             <p className={s.meta}>这条建议尚未产生更多行为事件。</p>
           ) : (

@@ -223,7 +223,14 @@ export function useOnboardingAutoShow(ready: boolean) {
     if (st.auto_show_seen) return
     const legacyDismissed = localStorage.getItem(`${LEGACY_ONBOARDING_DISMISSED_PREFIX}${userId}`) === 'true'
     void dismissOnboarding().catch(() => undefined)
-    if (!legacyDismissed && st.stage !== 'loop_ready') setOpen(true)
+    // Status arrives asynchronously. Respect an interaction the learner has
+    // already started instead of stacking a second modal and trapping focus.
+    // The guide remains available from the account menu after this auto-show.
+    const shell = useShell.getState()
+    const busy = shell.settingsOpen || shell.commandOpen || shell.conflictsOpen
+      || shell.onboardingOpen || shell.mobileNavOpen
+      || document.querySelector('[role="dialog"], [role="alertdialog"]') !== null
+    if (!legacyDismissed && st.stage !== 'loop_ready' && !busy) setOpen(true)
   }, [setOpen, status.data, userId])
 }
 

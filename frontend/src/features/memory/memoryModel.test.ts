@@ -8,6 +8,7 @@ import {
   isUserFacing,
   stagedWithoutConflicts,
   stateOf,
+  sourceLabel,
   timeline,
   viewOf,
 } from './memoryModel'
@@ -57,6 +58,11 @@ describe('stagedWithoutConflicts', () => {
 })
 
 describe('provenance helpers', () => {
+  it('labels a ChatGPT checkpoint as a readable learning summary', () => {
+    expect(sourceLabel('chatgpt_checkpoint')).toBe('ChatGPT 学习摘要')
+    expect(sourceLabel('conversation')).toBe('对话')
+    expect(sourceLabel('future_source')).toBe('future_source')
+  })
   it('describes confidence in words', () => {
     expect(confidenceLabel(0.9)).toBe('很有把握')
     expect(confidenceLabel(0.7)).toBe('比较有把握')

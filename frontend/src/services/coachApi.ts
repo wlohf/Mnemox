@@ -114,7 +114,22 @@ export interface CoachNudgeStartResponse {
   attempt: CoachActionAttempt
 }
 
+export type CoachAssessment = {
+  version: number; status: string; review_status?: string
+  support_groups: number; counter_groups: number; unknown_groups: number
+  reason?: string; verified: false
+}
+export type CoachUnderstanding = {
+  backend: 'sql'; snapshot_at?: string; outcome_known: boolean
+  hypotheses: Array<{ id: string; generated_version: number; redacted: boolean; statement?: string
+    generated?: CoachAssessment; current?: CoachAssessment
+    evidence?: Array<{ id: string; version: string }> }>
+  reassessments: Array<{ event_id: number; at: string; state: string; outcome: string; source: string
+    hypotheses: Array<{ id: string; before: CoachAssessment; after: CoachAssessment; changed: boolean }> }>
+}
+
 export interface CoachNudgeReplay {
+  understanding?: CoachUnderstanding
   nudge: Pick<CoachNudge, 'id' | 'skill_id' | 'status' | 'title' | 'route' | 'suggested_action' | 'requires_confirmation' | 'explainability'>
   trigger_event_id?: string | null
   attempts: CoachActionAttempt[]

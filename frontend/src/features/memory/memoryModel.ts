@@ -110,6 +110,7 @@ export function creatorLabel(createdBy: string | null | undefined): string {
 const SOURCE: Record<string, string> = {
   learning_event_aggregate: '学习记录汇总',
   conversation: '对话',
+  chatgpt_checkpoint: 'ChatGPT 学习摘要',
   chat: '对话',
   note: '笔记',
   wrong_question: '错题',

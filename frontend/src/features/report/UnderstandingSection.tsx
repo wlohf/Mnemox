@@ -13,6 +13,7 @@ import {
 import s from './understanding.module.css'
 
 const STATUS: Record<string, string> = { candidate: '待验证猜测', observing: '后续观察中', contested: '出现反例', needs_review: '待复查', withdrawn: '已撤回', superseded: '已替代' }
+const REVISION_REASON: Record<string, string> = { model_proposal: '提出待验证观察', evidence_reassessment: '新证据触发重评', user_correct: '你补充了纠正', user_ignore: '你暂停了观察', user_restore: '你恢复了观察', user_withdraw: '你撤回了判断', source_changed_or_deleted: '依据已变化或删除', replaced_by_new_proposal: '由新观察替代' }
 const JOB_STATUS: Record<string, string> = { pending: '等待处理', running: '处理中', succeeded: '已完成', completed: '已完成', failed: '失败', cancelled: '已取消' }
 const JOB_ERRORS: Record<string, string> = {
   understanding_ai_configuration_required: '请在 AI 设置中配置 Coach 提供商和密钥，再重试',
@@ -31,7 +32,7 @@ const RECALL_REASONS: Record<string, string> = {
 }
 const usageText = (u: Usage) => `模型调用 ${u.model_calls} 次；${u.actual_tokens == null ? `已报告 ${u.reported_tokens} Token，另有 ${u.usage_missing_calls} 次用量未知` : `${u.actual_tokens} Token`}`
 const experienceText = (e: Experience) => e.text || e.note || e.suggestion || '行动记录'
-type Revision = { version: number; reason: string; snapshot: { redacted?: boolean; statement?: string; details?: Hypothesis['details'] } }
+type Revision = { version: number; reason: string; snapshot: { redacted?: boolean; statement?: string; status?: string; assessment?: Hypothesis['assessment']; details?: Hypothesis['details'] } }
 type Detail = { kind: 'evidence'; value: Experience } | { kind: 'recall'; value: MemoryRecall } | { kind: 'history'; value: Revision[] }
 
 export function UnderstandingSection() {
@@ -112,7 +113,7 @@ export function UnderstandingSection() {
         {detail && <div className={s.detail}>
           <div className={s.heading}><h3>依据 / 历史 / 检索结果</h3><Button size="sm" variant="ghost" onClick={() => setDetail(null)}>收起</Button></div>
           {detail.kind === 'recall' ? <EpisodeRecall result={detail.value} onEvidence={showEvidence} busy={busy} /> : detail.kind === 'history' ? <ul className={s.list}>
-            {detail.value.map(rev => <li key={rev.version}><Badge>版本 {rev.version}</Badge><p>{rev.snapshot.redacted ? '原始依据已变化，这一版内容不再展示。' : rev.snapshot.statement || '记录已修订'}</p>{rev.snapshot.details?.user_correction && <p>你的纠正：{rev.snapshot.details.user_correction}</p>}</li>)}
+            {detail.value.map(rev => <li key={rev.version}><Badge>版本 {rev.version}</Badge><p>{REVISION_REASON[rev.reason] || '判断已修订'}</p>{!rev.snapshot.redacted && rev.snapshot.assessment && <p>{STATUS[rev.snapshot.status || ''] || '待验证'} · 支持 {rev.snapshot.assessment.support_groups ?? 0}，反例 {rev.snapshot.assessment.counter_groups ?? 0}，未知 {rev.snapshot.assessment.unknown_groups ?? 0}</p>}<p>{rev.snapshot.redacted ? '原始依据已变化，这一版内容不再展示。' : rev.snapshot.statement || '记录已修订'}</p>{rev.snapshot.details?.user_correction && <p>你的纠正：{rev.snapshot.details.user_correction}</p>}</li>)}
           </ul> : <>
             <p>{experienceText(detail.value)}</p>
             {detail.value.outcome && <p>记录结果：{detail.value.outcome}</p>}

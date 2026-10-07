@@ -79,7 +79,8 @@ export const useShell = create<ShellState>(set => ({
     set({ immersive: v })
   },
   setCommandOpen: v => set({ commandOpen: v }),
-  openSettings: (section, arg = null) => set({ settingsOpen: true, settingsSection: section ?? 'appearance', settingsArg: arg }),
+  // An explicit settings action wins over an automatic guide, even before its lazy dialog mounts.
+  openSettings: (section, arg = null) => set({ settingsOpen: true, onboardingOpen: false, settingsSection: section ?? 'appearance', settingsArg: arg }),
   closeSettings: () => set({ settingsOpen: false }),
   setOnboardingOpen: v => set({ onboardingOpen: v }),
   setConflictsOpen: v => set({ conflictsOpen: v }),
