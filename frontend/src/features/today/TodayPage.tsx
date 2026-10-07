@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -9,10 +9,10 @@ import {
   Check,
   CircleX,
   Compass,
-  Lightbulb,
   Pencil,
   Play,
   RefreshCw,
+  Shuffle,
   Sparkle,
   Target,
   Timer,
@@ -21,7 +21,6 @@ import {
 import {
   Button,
   Cite,
-  CountUp,
   Empty,
   IconButton,
   LinkButton,
@@ -29,20 +28,17 @@ import {
   ProgressRing,
   Section,
   Skeleton,
-  Stat,
-  StatGrid,
   cx,
   toast,
 } from '../../ui'
 import { useAuthStore } from '../../stores/authStore'
+import { usePomodoroStore } from '../../stores/pomodoroStore'
 import { executeAgentAction, recordAgentActionFeedback } from '../../services/agentApi'
-import { recordCoachNudgeFeedback, startCoachNudgeAction, type CoachNudge } from '../../services/coachApi'
 import { updateGoalTask } from '../../services/goalApi'
 import { usePageChrome, useShell } from '../../app/shell/shellStore'
 import { qk } from '../../app/queryClient'
-import { routeWithCoachAttempt, safeInternalRoute } from '../../app/coachRoutes'
 import { EvidencePanel } from './EvidencePanel'
-import { useTodayData, type DraftCard, type QueueItem } from './useTodayData'
+import { useTodayData, type Candidate, type DraftCard, type QueueItem } from './useTodayData'
 import s from './today.module.css'
 
 const QUEUE_ICON: Record<QueueItem['kind'], JSX.Element> = {
@@ -76,7 +72,10 @@ function daysUntil(deadline?: string | null): number | null {
 export function TodayPage() {
   const data = useTodayData()
   const [activeCite, setActiveCite] = useState<number | null>(null)
+  const [pick, setPick] = useState(0)
   const setAsideOpen = useShell(st => st.setAsideOpen)
+  const candidates = data.plan.candidates
+  const current = candidates.length ? candidates[pick % candidates.length] : null
 
   const openCite = (n: number) => {
     setActiveCite(n)
@@ -107,13 +106,7 @@ export function TodayPage() {
     ),
   })
 
-  // Wide screens: open the evidence rail by default the first time.
-  useEffect(() => {
-    if (window.innerWidth >= 1440 && localStorage.getItem('mx_today_evidence_seen') !== '1') {
-      localStorage.setItem('mx_today_evidence_seen', '1')
-      setAsideOpen(true)
-    }
-  }, [setAsideOpen])
+  // The evidence rail stays closed until the learner asks "why" (a citation opens it).
 
   if (data.error) {
     return (
@@ -137,20 +130,11 @@ export function TodayPage() {
   return (
     <div className={s.page}>
       <Greeting data={data} />
-      <NextAction data={data} activeCite={activeCite} onCite={openCite} />
-      <div className={s.grid}>
-        <div className={s.col}>
-          <Queue data={data} />
-          <Drafts data={data} onCite={openCite} />
-        </div>
-        <div className={s.col}>
-          <Rhythm data={data} />
-          <Mastery data={data} />
-          <CoachNudge data={data} />
-          <DailyQuote data={data} />
-        </div>
-      </div>
-      <Composer data={data} />
+      <OneThing data={data} current={current} pick={pick} onPick={() => setPick(p => p + 1)} activeCite={activeCite} onCite={openCite} />
+      <Queue data={data} />
+      <Drafts data={data} onCite={openCite} />
+      <DailyQuote data={data} />
+      <Composer context={current?.title} />
     </div>
   )
 }
@@ -168,8 +152,6 @@ function Greeting({ data }: { data: Data }) {
   const goal = data.ctx.data?.active_goal
   const progress = goal?.progress
   const left = daysUntil(goal?.deadline)
-  const pending = data.queue.filter(q => !q.done).length
-  const pendingMinutes = data.plan.totalMinutes
   const doneToday = data.queue.filter(q => q.done).length
   const ratio = data.queue.length > 0 ? doneToday / data.queue.length : 0
 
@@ -194,19 +176,12 @@ function Greeting({ data }: { data: Data }) {
         </h1>
         {data.loading ? (
           <Skeleton width={260} height={14} style={{ marginTop: 12 }} />
-        ) : pending > 0 ? (
-          <p className={s.helloSub}>
-            今天还剩 <b>{pending} 件事</b>
-            {pendingMinutes > 0 && (
-              <>
-                ，先做下面这一组，大约 <b>{pendingMinutes} 分钟</b>
-              </>
-            )}
-            。
-          </p>
         ) : (
-          <p className={s.helloSub}>今天的安排已经清空了。用几分钟写一段复盘，明天会接得更顺。</p>
+          <p className={s.helloSub}>
+            <TodayStatus data={data} />
+          </p>
         )}
+        <RhythmLine data={data} />
       </div>
       {goal && (
         <button type="button" className={s.goalPill} onClick={() => navigate('/goals')}>
@@ -227,42 +202,69 @@ function Greeting({ data }: { data: Data }) {
 }
 
 /* ============================================================================
-   Next action — the one thing
+   One thing to do now — picked from what applies, never a list of steps
    ========================================================================== */
-function NextAction({ data, activeCite, onCite }: { data: Data; activeCite: number | null; onCite: (n: number) => void }) {
+function TodayStatus({ data }: { data: Data }) {
+  const total = data.queue.length
+  const done = data.queue.filter(q => q.done).length
+  if (data.plan.minimumDone) return <>今天的最小一步已经完成。</>
+  if (total === 0) return <>今天还没有安排。</>
+  if (done === total) return <>今天的安排都完成了。</>
+  return <>今天完成 <b>{done} / {total}</b> 件。</>
+}
+
+function RhythmLine({ data }: { data: Data }) {
+  const d = data.dashboard.data
+  if (!d) return null
+  const days = data.week.data ?? []
+  const activeDays = days.filter(x => (x.total_minutes ?? 0) > 0).length
+  return (
+    <p className={s.rhythmLine}>
+      今日专注 <span className="mx-num">{Math.round(d.today_study_minutes)}</span> 分钟 · 待复习{' '}
+      <span className="mx-num">{d.due_review_count}</span> 项
+      {days.length > 0 && <> · 本周学习 <span className="mx-num">{activeDays}</span> / 7 天</>}
+    </p>
+  )
+}
+
+function OneThing({ data, current, pick, onPick, activeCite, onCite }: {
+  data: Data
+  current: Candidate | null
+  pick: number
+  onPick: () => void
+  activeCite: number | null
+  onCite: (n: number) => void
+}) {
   const navigate = useNavigate()
-  const { plan } = data
+  const focusMinutes = usePomodoroStore(st => st.focusDuration)
+  const { candidates, extras, minimumDone, setup } = data.plan
+  const focusLabel = `专注 ${focusMinutes} 分钟`
 
   if (data.loading) {
     return (
-      <section className={s.next} aria-busy="true" aria-label="下一步">
+      <section className={s.next} aria-busy="true" aria-label="今天这一件事">
         <Skeleton width={90} height={12} />
         <Skeleton width="62%" height={24} style={{ margin: '14px 0 20px' }} />
         <div className={s.skelStack}>
           <Skeleton height={16} />
-          <Skeleton height={16} width="86%" />
           <Skeleton height={16} width="74%" />
         </div>
       </section>
     )
   }
 
-  const mission = plan.cta
-  const primaryRoute = safeInternalRoute(plan.steps[0]?.route ?? mission?.route) ?? '/pomodoro'
-  const primaryLabel = plan.steps[0]?.key === 'review' ? '开始复习' : mission?.cta || '开始专注'
-
-  if (plan.steps.length === 0 && mission?.kind === 'setup') {
+  if (setup) {
     return (
       <section className={s.next} aria-labelledby="next-title">
         <div className={s.nextHead}>
           <Compass aria-hidden />
-          下一步
+          今天这一件事
         </div>
         <h2 id="next-title" className={s.nextTitle}>
-          {mission.title}
+          {setup.title}
         </h2>
         <p className={s.helloSub} style={{ marginTop: -8, marginBottom: 18 }}>
-          {mission.reason}
+          {setup.reason}
         </p>
         <div className={s.nextActions}>
           <Button variant="primary" onClick={() => navigate('/materials?upload=1')}>
@@ -276,70 +278,108 @@ function NextAction({ data, activeCite, onCite }: { data: Data; activeCite: numb
     )
   }
 
+  if (minimumDone) {
+    return (
+      <section className={s.next} aria-labelledby="next-title" data-done>
+        <div className={s.nextHead}>
+          <Check aria-hidden />
+          今天
+        </div>
+        <h2 id="next-title" className={s.nextTitle}>
+          今天的最小一步已经完成
+        </h2>
+        <p className={s.helloSub} style={{ marginTop: -8, marginBottom: 18 }}>
+          做到这里就够了。想多做一点的话，可以挑一件：
+        </p>
+        <div className={s.nextActions}>
+          {extras.map(c => (
+            <Button key={c.key} size="sm" variant="secondary" onClick={() => navigate(c.route)}>
+              {c.title}
+            </Button>
+          ))}
+          <Button size="sm" variant="ghost" icon={<Timer />} onClick={() => navigate('/pomodoro')}>
+            再{focusLabel}
+          </Button>
+        </div>
+      </section>
+    )
+  }
+
+  if (!current) {
+    return (
+      <section className={s.next} aria-labelledby="next-title">
+        <div className={s.nextHead}>
+          <Compass aria-hidden />
+          今天这一件事
+        </div>
+        <h2 id="next-title" className={s.nextTitle}>
+          从一件小事开始
+        </h2>
+        <p className={s.helloSub} style={{ marginTop: -8, marginBottom: 18 }}>
+          现在没有到期复习，也没有今天的计划。专注一段时间读读资料，或者先安排今天要做的事。
+        </p>
+        <div className={s.nextActions}>
+          <Button variant="primary" icon={<Timer />} onClick={() => navigate('/pomodoro')}>
+            {focusLabel}
+          </Button>
+          <Button variant="secondary" onClick={() => navigate(`/plans?date=${data.today}`)}>
+            安排今天
+          </Button>
+        </div>
+      </section>
+    )
+  }
+
+  const index = pick % candidates.length
   return (
     <section className={s.next} aria-labelledby="next-title">
       <div className={s.nextHead}>
         <Compass aria-hidden />
-        下一步
-        {plan.steps.length > 0 && (
+        今天这一件事
+        {candidates.length > 1 && (
           <span className={s.nextHeadMuted}>
-            {plan.totalMinutes > 0 && (
-              <>
-                约 <span className="mx-num">{plan.totalMinutes}</span> 分钟 ·{' '}
-              </>
-            )}
-            {plan.steps.length} 步
+            <span className="mx-num">{index + 1}</span> / <span className="mx-num">{candidates.length}</span>
           </span>
         )}
       </div>
       <h2 id="next-title" className={s.nextTitle}>
-        {plan.title}
+        {current.title}
       </h2>
 
-      {plan.steps.length > 0 && (
-        <ol className={s.steps}>
-          {plan.steps.map((st, i) => (
-            <li key={st.key} className={s.step}>
-              <span className={s.stepIdx}>{i + 1}</span>
-              <span className={s.stepText}>{st.label}</span>
-              <span className={s.stepCites}>
-                {st.cites.map(c => (
-                  <Cite key={c} n={c} active={activeCite === c} onClick={() => onCite(c)} />
-                ))}
-              </span>
-              <span className={s.stepMin}>{st.minutes ? `${st.minutes} 分钟` : ''}</span>
-            </li>
-          ))}
-        </ol>
-      )}
-
-      {plan.reason && (
+      {current.reason && (
         <div className={s.reason}>
           <span className={s.reasonLabel}>为什么</span>
           <span>
-            {plan.reason}{' '}
-            {plan.reasonCites.map(c => (
+            {current.reason}{' '}
+            {current.cites.map(c => (
               <Cite key={c} n={c} active={activeCite === c} onClick={() => onCite(c)} />
             ))}
           </span>
         </div>
       )}
 
-      {plan.recall && (
+      {current.recall && (
         <p className={s.recall}>
           <strong>开始前先想一想</strong>
-          {plan.recall}
+          {current.recall}
         </p>
       )}
 
       <div className={s.nextActions}>
-        <Button variant="primary" icon={<Play />} onClick={() => navigate(primaryRoute)}>
-          {primaryLabel}
+        <Button variant="primary" icon={<Play />} onClick={() => navigate(current.route)}>
+          {current.cta}
         </Button>
-        <Button variant="secondary" icon={<Timer />} onClick={() => navigate(`/pomodoro?quick=${Math.min(45, Math.max(15, plan.totalMinutes || 25))}`)}>
-          专注 {Math.min(45, Math.max(15, plan.totalMinutes || 25))} 分钟
-        </Button>
+        {current.kind !== 'review' && (
+          <Button variant="secondary" icon={<Timer />} onClick={() => navigate('/pomodoro')}>
+            {focusLabel}
+          </Button>
+        )}
         <span className={s.spacer} />
+        {candidates.length > 1 && (
+          <Button variant="ghost" size="sm" icon={<Shuffle />} onClick={onPick}>
+            换一件
+          </Button>
+        )}
         <Button variant="ghost" size="sm" icon={<Pencil />} onClick={() => navigate('/plans')}>
           调整计划
         </Button>
@@ -564,135 +604,6 @@ function Drafts({ data, onCite }: { data: Data; onCite: (n: number) => void }) {
 }
 
 /* ============================================================================
-   Rhythm — quiet inline stats + a 7-day strip
-   ========================================================================== */
-function Rhythm({ data }: { data: Data }) {
-  const navigate = useNavigate()
-  const d = data.dashboard.data
-  const days = (data.week.data ?? []).map(x => ({ ...x, total_minutes: x.total_minutes ?? 0 }))
-  const max = Math.max(1, ...days.map(x => x.total_minutes))
-  const activeDays = days.filter(x => x.total_minutes > 0).length
-  const weekMinutes = days.reduce((a, b) => a + b.total_minutes, 0)
-  return (
-    <Section title="今天的节奏" aside={<LinkButton onClick={() => navigate('/eda')}>学习报告</LinkButton>}>
-      <div className={s.stats}>
-        <StatGrid cols={3}>
-          <Stat label="今日专注" value={d ? <CountUp value={d.today_study_minutes} /> : '–'} unit="分钟" foot={`${d?.today_pomodoro_count ?? 0} 个番茄`} />
-          <Stat label="待复习" value={d ? <CountUp value={d.due_review_count} /> : '–'} unit="项" foot={d && d.due_review_count > 0 ? '先做主动回忆' : '已清空'} />
-          <Stat label="本周学习" value={<CountUp value={activeDays} />} unit="/ 7 天" foot={`${Math.round(weekMinutes)} 分钟`} />
-        </StatGrid>
-        {days.length > 0 && (
-          <div className={s.week} role="img" aria-label={`近 7 天专注分钟：${days.map(x => Math.round(x.total_minutes)).join('、')}`}>
-            {days.map((x, i) => (
-              <span
-                key={x.date}
-                className={s.weekBar}
-                data-on={x.total_minutes > 0 || undefined}
-                data-today={i === days.length - 1 && x.total_minutes > 0 ? true : undefined}
-                title={`${x.date.slice(5)} · ${Math.round(x.total_minutes)} 分钟`}
-                style={{ height: `${Math.max(8, (x.total_minutes / max) * 100)}%`, '--i': i } as CSSProperties}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-    </Section>
-  )
-}
-
-/* ============================================================================
-   Mastery — chapter bars from the mastery map
-   ========================================================================== */
-function Mastery({ data }: { data: Data }) {
-  const navigate = useNavigate()
-  const map = data.mastery.data
-  const material = map?.materials?.[0]
-  const weakest = new Set((map?.weak_points ?? []).map(w => w.chapter_title))
-  if (data.mastery.isLoading) return <Skeleton height={140} radius={12} />
-  if (!material) return null
-  const level = (v: number) => (v >= 85 ? 5 : v >= 70 ? 4 : v >= 55 ? 3 : v >= 35 ? 2 : 1)
-  return (
-    <Section title="掌握度" aside={<LinkButton onClick={() => navigate('/mastery')}>全部</LinkButton>}>
-      <div className={s.mastery}>
-        <div className={s.mMaterial} title={material.material_title}>
-          {material.material_title} · 平均 {Math.round(material.average_mastery)}%
-        </div>
-        {material.chapters.slice(0, 6).map((c, i) => (
-          <div key={c.chapter_id} className={s.mRow} data-weak={weakest.has(c.chapter_title) || undefined}>
-            <span className={s.mName} title={c.chapter_title}>
-              {c.chapter_title}
-            </span>
-            <span className={s.mTrack} role="img" aria-label={`${c.chapter_title} 掌握度 ${Math.round(c.mastery_level)}%`}>
-              <span
-                className={s.mFill}
-                style={{ width: `${Math.max(4, c.mastery_level)}%`, '--m-color': `var(--mx-m${level(c.mastery_level)})`, '--i': i } as CSSProperties}
-              />
-            </span>
-            <span className={s.mPct}>{Math.round(c.mastery_level)}%</span>
-          </div>
-        ))}
-        <div className={s.legend} aria-hidden>
-          薄弱
-          {[1, 2, 3, 4, 5].map(l => (
-            <span key={l} style={{ background: `var(--mx-m${l})` }} />
-          ))}
-          牢固
-        </div>
-      </div>
-    </Section>
-  )
-}
-
-/* ============================================================================
-   Coach nudge — one inline suggestion, never a notification pile
-   ========================================================================== */
-function CoachNudge({ data }: { data: Data }) {
-  const navigate = useNavigate()
-  const qc = useQueryClient()
-  const nudge = (data.nudges.data ?? []).find(n => ['pending', 'shown'].includes(n.status)) as CoachNudge | undefined
-  const [hidden, setHidden] = useState(false)
-  if (!nudge || hidden) return null
-  const route = safeInternalRoute(nudge.route || nudge.suggested_action?.route)
-  const start = async () => {
-    const started = await startCoachNudgeAction(nudge.id)
-    if (!started) {
-      toast.error('暂时无法开始这条建议')
-      return
-    }
-    void qc.invalidateQueries({ queryKey: qk.coachNudges })
-    if (route) navigate(routeWithCoachAttempt(route, started.attempt, nudge.id))
-  }
-  const later = async () => {
-    setHidden(true)
-    await recordCoachNudgeFeedback(nudge.id, { outcome: 'later' })
-    void qc.invalidateQueries({ queryKey: qk.coachNudges })
-  }
-  return (
-    <Section title="教练想提醒你">
-      <div className={s.nudge}>
-        <span className={s.nudgeIcon} aria-hidden>
-          <Lightbulb />
-        </span>
-        <div className={s.nudgeBody}>
-          <p className={s.nudgeTitle}>{nudge.title}</p>
-          <p className={s.nudgeText}>{nudge.body}</p>
-          <div className={s.nudgeActions}>
-            {route && (
-              <Button size="sm" variant="soft" onClick={() => void start()}>
-                {nudge.suggested_action?.label || '去处理'}
-              </Button>
-            )}
-            <Button size="sm" variant="ghost" onClick={() => void later()}>
-              稍后
-            </Button>
-          </div>
-        </div>
-      </div>
-    </Section>
-  )
-}
-
-/* ============================================================================
    Quote — a single line, in the serif voice
    ========================================================================== */
 function DailyQuote({ data }: { data: Data }) {
@@ -709,12 +620,11 @@ function DailyQuote({ data }: { data: Data }) {
 /* ============================================================================
    Composer — ask the coach with today's context attached
    ========================================================================== */
-function Composer({ data }: { data: Data }) {
+function Composer({ context }: { context?: string }) {
   const navigate = useNavigate()
   const [text, setText] = useState('')
   const [withCtx, setWithCtx] = useState(true)
-  const focusStep = data.plan.steps[0]
-  const ctxLabel = focusStep?.label
+  const ctxLabel = context
   const send = () => {
     const q = text.trim()
     if (!q) return

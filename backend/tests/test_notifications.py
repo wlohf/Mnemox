@@ -83,9 +83,9 @@ class BellApiTests(NotificationCase):
         self.assertEqual([i["title"] for i in listing["items"]], ["第二条", "第一条"])
         self.assertEqual(listing["unread_count"], 2)
         first = listing["items"][1]
-        self.assertEqual({k: first[k] for k in ("kind", "priority", "body", "route", "action_label", "read")},
+        self.assertEqual({k: first[k] for k in ("kind", "priority", "body", "route", "action_label", "read", "source_type")},
                          {"kind": "progress", "priority": "normal", "body": "正文", "route": "/memory",
-                          "action_label": "去确认", "read": False})
+                          "action_label": "去确认", "read": False, "source_type": None})
         self.assertEqual(listing["items"][0]["priority"], "high")
         self.assertTrue(first["created_at"].endswith("Z"))
 
@@ -176,6 +176,8 @@ class ProducerTests(NotificationCase):
         (row,) = await self.rows(UserNotification.user_id == uid)
         self.assertEqual((row.kind, row.priority, row.title, row.route, row.action_label, row.source_id),
                          ("coach", "high", "先做 10 分钟", "/pomodoro", "开始专注", nudge["id"]))
+        (listed,) = (await self.client.get(URL, headers=headers)).json()["items"]
+        self.assertEqual((listed["source_type"], listed["source_id"]), ("coach_nudge", nudge["id"]))
 
         answered = await self.client.post(f"/api/coach/nudges/{nudge['id']}/feedback", headers=headers,
                                           json={"outcome": "later"})

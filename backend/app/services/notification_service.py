@@ -44,6 +44,9 @@ def notification_to_dict(row: UserNotification) -> dict[str, Any]:
         "body": row.body,
         "route": row.route,
         "action_label": row.action_label,
+        # Lets the bell act on the thing itself, e.g. start a coach nudge's suggested action.
+        "source_type": row.source_type,
+        "source_id": row.source_id,
         "created_at": to_utc_iso(row.created_at),
         "read": row.read_at is not None,
     }

@@ -20,8 +20,9 @@ import {
 } from '../../services/desktopCoach'
 import { getDailyIntervention } from '../../services/interventionApi'
 import { dismissOnboarding, getOnboardingStatus, checkSystemUpdate } from '../../services/systemApi'
-import { qk } from '../queryClient'
+import { qk, queryClient } from '../queryClient'
 import { routeWithCoachAttempt, safeInternalRoute } from '../coachRoutes'
+import { refreshNotifications } from '../../features/notifications/NotificationBell'
 import { useShell } from './shellStore'
 
 /*
@@ -30,6 +31,22 @@ import { useShell } from './shellStore'
  */
 
 const LEGACY_ONBOARDING_DISMISSED_PREFIX = 'mnemox_onboarding_dismissed_'
+const QUIET_FIRST_DAYS = 7
+
+/** Account creation times come back as UTC, sometimes without a zone ("2026-10-07 01:25:30"). */
+export function accountAgeDays(createdAt: string | null | undefined, now = Date.now()): number | null {
+  if (!createdAt) return null
+  const iso = /[zZ]$|[+-]\d\d:?\d\d$/.test(createdAt) ? createdAt : `${createdAt.trim().replace(' ', 'T')}Z`
+  const created = Date.parse(iso)
+  return Number.isFinite(created) ? (now - created) / 86_400_000 : null
+}
+
+/** Only an important notification may interrupt, and a new account gets a quiet first week. */
+export function shouldInterrupt(priority: string | undefined, createdAt: string | null | undefined, now = Date.now()): boolean {
+  if (priority !== 'high') return false
+  const age = accountAgeDays(createdAt, now)
+  return age === null || age >= QUIET_FIRST_DAYS
+}
 
 /* ---------------------------------------------------------------------------
    Coach nudges
@@ -38,6 +55,7 @@ export function useCoachNudges(ready: boolean) {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const qc = useQueryClient()
+  const accountCreatedAt = useAuthStore(st => st.user?.created_at)
   const shown = useRef(new Set<string>())
   const prefs = useQuery({ queryKey: qk.coachPreferences, queryFn: getCoachPreferences, enabled: ready, staleTime: 5 * 60_000 })
 
@@ -71,6 +89,9 @@ export function useCoachNudges(ready: boolean) {
   const present = useCallback((nudge: CoachNudge | null) => {
     if (!nudge || shown.current.has(nudge.id)) return
     shown.current.add(nudge.id)
+    // Every nudge is already in the bell; only an important one interrupts, and never in a new account's first week.
+    refreshNotifications(qc)
+    if (!shouldInterrupt(nudge.priority, accountCreatedAt)) return
     void markCoachNudgeShown(nudge.id)
     const route = safeInternalRoute(nudge.route || nudge.suggested_action?.route)
     const inApp = () => {
@@ -78,7 +99,7 @@ export function useCoachNudges(ready: boolean) {
       toast.info(nudge.title, {
         id: `coach-${nudge.id}`,
         description: signals.length ? `${nudge.body}　依据：${signals.join('、')}` : nudge.body,
-        duration: nudge.priority === 'high' ? 0 : 10000,
+        duration: 0,
         actions: [
           ...(route ? [{ label: nudge.suggested_action?.label || '去处理', variant: 'primary' as const, onClick: () => void start(nudge) }] : []),
           { label: '稍后', variant: 'ghost', onClick: () => void feedback(nudge, 'later') },
@@ -93,7 +114,7 @@ export function useCoachNudges(ready: boolean) {
       return
     }
     inApp()
-  }, [feedback, prefs.data?.desktop_notifications_enabled, start])
+  }, [accountCreatedAt, feedback, prefs.data?.desktop_notifications_enabled, qc, start])
 
   const evaluate = useCallback(async (
     eventType: string,
@@ -165,10 +186,11 @@ export function useCoachNudges(ready: boolean) {
 }
 
 /* ---------------------------------------------------------------------------
-   Daily intervention reminder (in-app, rate-limited per 2h slot)
+   Daily progress reminder: the server records it in the bell (once per day and
+   risk level) when today's report asks for it; nothing pops up.
 --------------------------------------------------------------------------- */
 export function useDailyIntervention(ready: boolean) {
-  const navigate = useNavigate()
+  const qc = useQueryClient()
   useEffect(() => {
     if (!ready) return
     const enabled = () => localStorage.getItem('intervention_enabled') !== 'false'
@@ -177,17 +199,7 @@ export function useDailyIntervention(ready: boolean) {
       if (!enabled()) return
       try {
         const report = await getDailyIntervention()
-        if (!report?.should_push) return
-        const slot = Math.floor(new Date().getHours() / 2)
-        const key = `intervention_notified_${report.date}_slot${slot}`
-        if (localStorage.getItem(key)) return
-        localStorage.setItem(key, '1')
-        const show = report.risk_level === 'high' ? toast.warning : toast.info
-        show(report.push_title, {
-          description: [report.push_body, ...report.suggestions.slice(0, 1)].join('　'),
-          duration: report.risk_level === 'high' ? 0 : 9000,
-          actions: [{ label: '查看详情', variant: 'primary', onClick: () => navigate('/eda?tab=intervention') }],
-        })
+        if (report?.should_push) refreshNotifications(qc)
       } catch {
         // Non-critical: a missing report never interrupts the learner.
       }
@@ -205,7 +217,7 @@ export function useDailyIntervention(ready: boolean) {
       window.clearInterval(timer)
       window.removeEventListener('storage', onStorage)
     }
-  }, [navigate, ready])
+  }, [qc, ready])
 }
 
 /* ---------------------------------------------------------------------------
@@ -243,6 +255,8 @@ const UPDATE_LAST_RESULT_KEY = 'sys_update_last'
 const UPDATE_NOTIFIED_VERSION_KEY = 'sys_update_notified_version'
 
 export function useUpdateCheck(authenticated: boolean) {
+  // Runs in App, above the query provider, so it uses the app's client directly.
+  const qc = queryClient
   useEffect(() => {
     if (!authenticated) return
     let destroyed = false
@@ -262,11 +276,8 @@ export function useUpdateCheck(authenticated: boolean) {
       if (!result.has_update || !result.latest_version) return
       if (localStorage.getItem(UPDATE_NOTIFIED_VERSION_KEY) === result.latest_version) return
       localStorage.setItem(UPDATE_NOTIFIED_VERSION_KEY, result.latest_version)
-      toast.info(`Mnemox v${result.latest_version} 已发布`, {
-        description: '可以在「设置 · 系统」中查看更新说明并安装。',
-        duration: 12000,
-        actions: [{ label: '查看', variant: 'primary', onClick: () => useShell.getState().openSettings('system') }],
-      })
+      // The server put the release in the bell; only the system notification the user granted still fires.
+      refreshNotifications(qc)
       if (localStorage.getItem('sys_notif') !== 'false' && 'Notification' in window && Notification.permission === 'granted') {
         const n = new Notification('Mnemox 发现新版本', { body: `v${result.latest_version} 已发布，可在系统设置中更新。` })
         n.onclick = () => window.focus()
@@ -297,5 +308,5 @@ export function useUpdateCheck(authenticated: boolean) {
       window.clearTimeout(timer)
       window.removeEventListener('storage', onStorage)
     }
-  }, [authenticated])
+  }, [authenticated, qc])
 }

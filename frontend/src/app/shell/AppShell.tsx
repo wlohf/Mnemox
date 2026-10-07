@@ -12,6 +12,7 @@ import { Sidebar } from './Sidebar'
 import { CommandPalette } from './CommandPalette'
 import { BackendWaiting } from './BackendWaiting'
 import { useCoachNudges, useDailyIntervention, useOnboardingAutoShow } from './globalBehaviours'
+import { NotificationBell } from '../../features/notifications/NotificationBell'
 import s from './shell.module.css'
 
 const SettingsDialog = lazy(() => import('../../features/settings/SettingsDialog').then(m => ({ default: m.SettingsDialog })))
@@ -80,7 +81,7 @@ function OfflinePill() {
   )
 }
 
-function ChromeTopbar() {
+function ChromeTopbar({ ready }: { ready: boolean }) {
   const chrome = useChrome()
   const { sidebarCollapsed, setSidebarCollapsed, setMobileNav, asideOpen, toggleAside, immersive, setImmersive } = useShell()
   const dark = useThemeStore(st => st.resolvedTheme === 'dark')
@@ -105,6 +106,7 @@ function ChromeTopbar() {
       {chrome.titleActions && <div className={s.titleActions}>{chrome.titleActions}</div>}
       <div className={s.topbarEnd}>
         <OfflinePill />
+        <NotificationBell ready={ready} />
         {chrome.actions && <div className={s.topbarSlot}>{chrome.actions}</div>}
         <Button
           size="sm"
@@ -193,7 +195,7 @@ export function AppShell() {
       <Sidebar ready={ready} inert={immersive} />
 
       <main className={s.main} id="mx-main">
-        <ChromeTopbar />
+        <ChromeTopbar ready={ready} />
         <div className={s.scroll} data-bare={chrome.bare || undefined} id="mx-scroll">
           {ready ? (
             <Suspense fallback={<RouteFallback />}>

@@ -10,10 +10,8 @@ import {
   type AgentAction,
   type AgentActionDraftResponse,
 } from '../../services/agentApi'
-import { getMasteryMap } from '../../services/learningApi'
 import { getDailyStats } from '../../services/pomodoroApi'
 import { getCurrentQuote } from '../../services/motivationApi'
-import { listCoachNudges } from '../../services/coachApi'
 import { listDailyTasks, type GoalTaskItem } from '../../services/goalApi'
 import { listReviewTasks, type ReviewTaskItem } from '../../services/reviewApi'
 import { qk } from '../../app/queryClient'
@@ -26,12 +24,16 @@ export function localDay(d = new Date()): string {
   return `${y}-${m}-${day}`
 }
 
-export interface PlanStep {
+/** One thing the learner could do now. Title, reason, button and destination always come from the same source. */
+export interface Candidate {
   key: string
-  label: string
-  minutes?: number
+  kind: 'review' | 'task' | 'drill' | 'focus' | 'mission'
+  title: string
+  reason: string
+  cta: string
+  route: string
   cites: number[]
-  route?: string
+  recall?: string
 }
 
 export interface QueueItem {
@@ -73,12 +75,10 @@ export function useTodayData() {
   const brief = useQuery({ queryKey: qk.brief(false), queryFn: () => getAgentBrief(false), staleTime: 60_000 })
   const tasks = useQuery({ queryKey: qk.dailyTasks(today), queryFn: () => listDailyTasks(today) })
   const reviews = useQuery({ queryKey: qk.reviewTasks('due', 'all'), queryFn: () => listReviewTasks('due', 'all') })
-  const mastery = useQuery({ queryKey: qk.masteryMap, queryFn: getMasteryMap, staleTime: 5 * 60_000 })
   const week = useQuery({ queryKey: qk.pomodoroDaily(7), queryFn: () => getDailyStats(7), staleTime: 60_000 })
   const quote = useQuery({ queryKey: qk.motivation, queryFn: () => getCurrentQuote(), staleTime: 30 * 60_000 })
   const core = useQuery({ queryKey: qk.coreProfile, queryFn: getAgentCoreProfile, staleTime: 5 * 60_000 })
   const candidates = useQuery({ queryKey: qk.memoryCandidates, queryFn: listAgentMemoryCandidates, staleTime: 60_000 })
-  const nudges = useQuery({ queryKey: qk.coachNudges, queryFn: () => listCoachNudges(undefined, 10), staleTime: 60_000 })
 
   const writeActions = useMemo(
     () => (brief.data?.next_actions ?? []).filter(a => WRITE_ACTIONS.includes(a.id)).slice(0, 2),
@@ -97,13 +97,10 @@ export function useTodayData() {
     [ctx.data, brief.data, core.data],
   )
 
-  const plan = useMemo(() => buildPlan(dashboard.data, ctx.data, brief.data?.next_actions ?? [], reviews.data ?? [], sources), [
-    dashboard.data,
-    ctx.data,
-    brief.data,
-    reviews.data,
-    sources,
-  ])
+  const plan = useMemo(
+    () => buildToday(dashboard.data, ctx.data, brief.data?.next_actions ?? [], reviews.data ?? [], tasks.data ?? [], sources),
+    [dashboard.data, ctx.data, brief.data, reviews.data, tasks.data, sources],
+  )
 
   const queue: QueueItem[] = useMemo(() => buildQueue(tasks.data ?? [], reviews.data ?? []), [tasks.data, reviews.data])
 
@@ -146,11 +143,9 @@ export function useTodayData() {
     brief,
     tasks,
     reviews,
-    mastery,
     week,
     quote,
     candidates,
-    nudges,
     sources,
     plan,
     queue,
@@ -170,81 +165,86 @@ export function useTodayData() {
 }
 
 /* ---------------------------------------------------------------------------
-   Plan: the one thing to do next, as up to three concrete steps.
+   Today: ONE thing to do now, picked from what actually applies right now.
+
+   Order: due reviews (only when something is due) → today's unfinished plan
+   tasks → a weak spot worth drilling → the goal's next focus → the coach's
+   mission. Things already done drop out. Once today's minimum is done, the rest
+   become optional extras ("想多做一点"). No durations are invented here: focus
+   uses the learner's own pomodoro setting.
 --------------------------------------------------------------------------- */
-function buildPlan(
+const MAX_CANDIDATES = 3
+
+export function buildToday(
   dash: Awaited<ReturnType<typeof getDashboard>> | undefined,
   ctx: Awaited<ReturnType<typeof getAgentGoalContext>> | undefined,
   actions: AgentAction[],
   reviews: ReviewTaskItem[],
+  tasks: GoalTaskItem[],
   sources: EvidenceSource[],
 ) {
   const mission = dash?.today_mission
   const focus = ctx?.today_focus
-  const steps: PlanStep[] = []
+  const all: Candidate[] = []
+  const add = (c: Candidate) => {
+    if (c.title && !all.some(x => x.title === c.title)) all.push(c)
+  }
 
   if (reviews.length > 0) {
-    const q = reviews.filter(r => r.item_type === 'question').length
-    steps.push({
-      key: 'review',
-      label: q ? `主动回忆 ${reviews.length} 项到期复习（含 ${q} 道题）` : `复习 ${reviews.length} 个到期章节`,
-      minutes: reviews.length <= 1 ? 10 : 15,
-      cites: citeFor(sources, ['复习 到期']),
-      route: '/review',
+    const questions = reviews.filter(r => r.item_type === 'question').length
+    add({
+      key: 'review', kind: 'review',
+      title: questions ? `复习 ${reviews.length} 项到期内容（含 ${questions} 道题）` : `复习 ${reviews.length} 项到期内容`,
+      reason: '这些今天到期，趁还记得一点时回忆一遍，比过几天再看省力得多。',
+      cta: '开始复习', route: '/review', cites: citeFor(sources, ['复习 到期']),
+    })
+  }
+  const pendingTasks = tasks.filter(t => t.status !== 'completed')
+  for (const t of pendingTasks.slice(0, 2)) {
+    add({
+      key: `task-${t.id}`, kind: 'task', title: t.title,
+      reason: sentence(['这是你今天计划里还没完成的事', t.chapter_title ? `对应「${t.chapter_title}」` : '']),
+      cta: '去完成', route: '/goals', cites: citeFor(sources, [t.title]),
     })
   }
   const drill = actions.find(a => a.id === 'weakness_drill')
   if (drill) {
-    steps.push({
-      key: 'drill',
-      label: drill.title.replace(/^针对薄弱点专项练习：/, '专项补缺：'),
-      minutes: drill.estimated_minutes,
+    add({
+      key: 'drill', kind: 'drill',
+      title: drill.title.replace(/^针对薄弱点专项练习：/, '补一补：'),
+      reason: drill.reason, cta: '开始练习', route: safeRoute(drill.route, '/wrong-questions'),
       cites: citeFor(sources, [drill.reason, ...(drill.explainability?.data_signals ?? [])]),
-      route: drill.route,
     })
   }
-  if (focus && !steps.some(st => st.label.includes(focus.title))) {
-    steps.push({
-      key: 'focus',
-      label: focus.title,
-      minutes: focus.estimated_minutes,
-      cites: citeFor(sources, [focus.reason, '专注 番茄']),
-      route: focus.route,
+  if (focus) {
+    add({
+      key: 'focus', kind: 'focus', title: focus.title, reason: focus.reason,
+      cta: '开始', route: safeRoute(focus.route, '/goals'), cites: citeFor(sources, [focus.reason]),
     })
   }
-  const pending = dash?.today_tasks.filter(t => t.status !== 'completed') ?? []
-  if (steps.length < 3 && pending[0] && !steps.some(st => st.label === pending[0].title)) {
-    steps.push({ key: `task-${pending[0].id}`, label: pending[0].title, minutes: 25, cites: citeFor(sources, ['笔记 复盘']), route: '/goals' })
+  if (mission && mission.kind !== 'setup') {
+    add({
+      key: 'mission', kind: 'mission', title: mission.title, reason: mission.reason,
+      cta: mission.cta || '开始', route: safeRoute(mission.route, '/pomodoro'),
+      cites: citeFor(sources, [mission.reason]), recall: mission.active_recall_prompt || undefined,
+    })
   }
 
-  const title = composeTitle(steps, mission?.title)
-  const signals = Array.from(
-    new Set(
-      [drill, actions.find(a => a.id === 'reduce_distraction')]
-        .flatMap(a => a?.explainability?.data_signals ?? [])
-        .map(sig => sig.replace(/^错题薄弱点：/, '反复出错的「').replace(/^(反复出错的「.+)$/, '$1」')),
-    ),
-  )
-  const base = (focus?.reason || mission?.reason || '').trim()
-  const reason = signals.length ? `${base.replace(/[。.]$/, '')}。参考了${signals.join('、')}。` : base
+  const completedToday = tasks.filter(t => t.status === 'completed').length
+  const studiedToday = (dash?.today_study_minutes ?? 0) > 0
+  // Today's minimum is done once something got done and nothing is due or still planned.
+  const minimumDone = (completedToday > 0 || studiedToday) && reviews.length === 0 && pendingTasks.length === 0
+  const candidates = all.slice(0, MAX_CANDIDATES)
   return {
-    title,
-    steps: steps.slice(0, 3),
-    totalMinutes: steps.slice(0, 3).reduce((a, b) => a + (b.minutes ?? 0), 0),
-    reason,
-    reasonCites: citeFor(sources, [reason, '走神 专注', '错题']),
-    recall: mission?.active_recall_prompt,
-    cta: mission,
+    candidates: minimumDone ? [] : candidates,
+    extras: minimumDone ? candidates : [],
+    minimumDone,
+    setup: !minimumDone && candidates.length === 0 && mission?.kind === 'setup' ? mission : null,
   }
 }
 
-function composeTitle(steps: PlanStep[], fallback?: string): string {
-  const hasReview = steps[0]?.key === 'review'
-  const drill = steps.find(s => s.key === 'drill')
-  if (drill && hasReview) return `先清掉到期复习，再补稳「${drill.label.replace(/^专项补缺：/, '')}」`
-  if (hasReview && steps.length > 1) return `先清掉到期复习，再推进「${steps[1].label}」`
-  if (drill) return `今天先补稳「${drill.label.replace(/^专项补缺：/, '')}」`
-  return fallback || steps[0]?.label || '今天从一个最小行动开始'
+function safeRoute(route: string | undefined, fallback: string): string {
+  return route && route.startsWith('/') && !route.startsWith('//') ? route : fallback
 }
 
 /** Join clauses into one Chinese sentence without doubled punctuation. */
