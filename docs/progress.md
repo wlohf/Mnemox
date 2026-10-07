@@ -2,12 +2,29 @@
 
 > 状态：维护中
 >
-> 更新日期：2026-10-06
+> 更新日期：2026-10-07
 >
 > 当前发布版本：v1.3.0
-> 当前阶段：正式发布候选验收准备 + Phase 2 受控纵向切片 + **Mnemox V2 Stage 7 工程收口完成**。Stage 6 的 Neo4j / Graphiti 默认 Runtime NO-GO 继续成立；Stage 7 在不改变 PostgreSQL / SQLite Canonical 的前提下完成 Optional Neo4j selector/readiness/fallback/rollout、Knowledge/Learning Path V1、Explainable Multi-hop Association V1 和 Graphiti Temporal/Episodic Slice。最终 Stage 0～7 Knowledge/Temporal 宽回归为 `149 passed, 1 warning`，真实 Neo4j/Graphiti 专项另有 `6 passed` 且显式真机运行，前端 `27 files / 93 tests`、production build 和 lint 全过；默认 Compose 不启动 Neo4j，`--profile graph` 才启用可选图服务。Graphiti 60/300 temporal declarations correctness 均 `1.0` 但显著慢于 SQL，继续 Experimental/default-off。后续按 2026-09-28 动态用户理解方向推进（见下方更新与路线图）；WebUI dogfooding 继续承担真实技术笔记的中文/双语产品人评。
+> 当前阶段：Web 版小范围内测收口。功能已经较完整；当前重点是记忆事务/并发、反馈重评、真实前后端流程及源码与部署一致性。最终验收与部署结果见本页最新记录。
 
 需求范围见 [需求基线](requirements.md)，工程实现见 [技术基线](technical.md)，执行顺序以 [路线图](roadmap.md) 为唯一权威来源。
+
+## 2026-10-07：最终发布结果
+
+**已部署，可进入小范围 Web 内测。** 以[最终发布记录](updates/2026/2026-10-07_core-beta-release.md)和 `core-beta-20261007` 标签为准：真实浏览器 9 项、前端 386 项、核心后端及两库回归通过，线上源码/资源哈希一致。发布分支与主工作区正在进行的通知功能分开。下方执行记录保留历史时点。
+
+## 2026-10-07：当前状态与内测放行标准
+
+本节是当前状态；下方日期记录描述各次实现时点，不能把历史“未开始/未部署”直接当作今天的状态。详见[核心闭环交付记录](updates/2026/2026-10-07_core-loop-closure.md)。
+
+- **用户已实测**：ChatGPT MCP 短对话可以正常同步；OAuth 确认页与已连接应用入口已经存在。长对话补齐、真实 checkpoint 及上下文完整性仍需客户端实测。
+- **本轮实现**：设置页可选记忆来源并展示 checkpoint 来源；SQL 建议依据→行动→反馈→重评→回放；反馈全类型去重与锁顺序；独立记忆事务、声明一致性；UTC 上下文；RAG 评测隔离；镜像版本与前后端文件哈希核对。当前等待最终回归、浏览器与部署验收。
+- **内测门槛**：基础真实流程可用、数据隔离/幂等/冲突保护可验证、出错可重试。长期帮助程度、假设是否贴合个人和真实模型回答质量，随用户使用持续观察；不要求作者独自提前证明。
+- **暂不纳入本轮完成声明**：DI-2 真实 Graphiti 模型与费用验收、DI-3 全部 Neo4j 补弱/重测路径、DI-4 长期效果、Windows 桌面完整验收。图实验开关仍默认关闭。
+
+此前知识底座验收摘要（历史记录）：
+
+正式发布候选验收准备 + Phase 2 受控纵向切片 + **Mnemox V2 Stage 7 工程收口完成**。Stage 6 的 Neo4j / Graphiti 默认 Runtime NO-GO 继续成立；Stage 7 在不改变 PostgreSQL / SQLite Canonical 的前提下完成 Optional Neo4j selector/readiness/fallback/rollout、Knowledge/Learning Path V1、Explainable Multi-hop Association V1 和 Graphiti Temporal/Episodic Slice。最终 Stage 0～7 Knowledge/Temporal 宽回归为 `149 passed, 1 warning`，真实 Neo4j/Graphiti 专项另有 `6 passed` 且显式真机运行，前端 `27 files / 93 tests`、production build 和 lint 全过；默认 Compose 不启动 Neo4j，`--profile graph` 才启用可选图服务。Graphiti 60/300 temporal declarations correctness 均 `1.0` 但显著慢于 SQL，继续 Experimental/default-off。后续按 2026-09-28 动态用户理解方向推进（见下方更新与路线图）；WebUI dogfooding 继续承担真实技术笔记的中文/双语产品人评。
 
 ## 2026-10-04：ChatGPT MCP 的 OAuth 与用户隔离（M2，仅后端）
 
@@ -26,6 +43,10 @@
 ## 2026-10-02：ChatGPT MCP 聊天同步改为“接触时补齐”
 
 诊断：ChatGPT 只在 @Mnemox 的那条消息里调用 Mnemox，没有 @ 的追问一次请求都没有，所以“每轮自动 commit_turn”在普通聊天里无法成立。MCP 桥改为 3 个工具（`search_context`、`get_learning_state`、`sync_conversation`），每个工具的返回都带已保存轮数和锚点，一次 @ 即可补齐之前缺的聊天；合并对“从锚点起发”“只发新增”“整段历史”“文字轻微改写”都宽容，已保存文字不被覆盖；每次调用写一行不含聊天内容的审计日志。服务端与自动化测试已通过。**尚未在真实 ChatGPT 上验证“收尾 @ 一次”是否真的补齐，也未部署到正式环境**；该实验不通过时，改走官方数据导出导入或浏览器扩展（后者与规格书“不依赖浏览器脚本”的决定冲突，需另行确认）。操作与判定标准见[真机实验](evaluation/chatgpt-mcp-live-poc.md)，验证说明见[PoC 指南](evaluation/chatgpt-mcp-poc.md)，方案见[规格书](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md)。
+
+## 2026-09-30：AI 初评与人工抽检
+
+RAG 评测增加独立 AI 评审、逐字证据校验、实际输入上下文快照、风险筛查与正常结果随机抽样。离线 HTML 页面可查看依据、记录同意/分歧并导出；人工检查绑定具体答案和初评，不把 AI 评分计为人工评分。附带 6 题项目资料 AI 草稿，标注与题目来源分别记录。当前仅工作区实现及受控测试，无真实付费模型调用，未部署，DI-2 最终验收状态不变。操作见[验收指南](evaluation/context-rag-acceptance.md)，边界与验证见[交付记录](updates/2026/2026-09-30_ai-assisted-evaluation.md)。
 
 ## 2026-09-29：上下文、派生记忆与评测入口
 
