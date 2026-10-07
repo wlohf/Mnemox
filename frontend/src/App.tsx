@@ -5,6 +5,7 @@ import { Toaster, TooltipProvider, toast } from './ui'
 import { queryClient } from './app/queryClient'
 import { AppShell } from './app/shell/AppShell'
 import { useUpdateCheck } from './app/shell/globalBehaviours'
+import { useNewVersionPrompt } from './app/useNewVersionPrompt'
 import { setNotifySink } from './services/notify'
 import { syncEngine } from './sync/SyncEngine'
 import { notesSyncAdapter } from './sync/adapters/notesSyncAdapter'
@@ -80,6 +81,7 @@ function App() {
   }, [isAuthenticated, userId, refreshPomodoroRecords])
 
   useUpdateCheck(isAuthenticated)
+  useNewVersionPrompt()
 
   return (
     <QueryClientProvider client={queryClient}>

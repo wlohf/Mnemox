@@ -16,6 +16,7 @@ from app.services.behavior_evidence_service import valid_duration_minutes
 from app.services.agent_long_memory_service import (
     CONFIRMED,
     STAGED,
+    keep_single_system_memory,
     rebuild_core_profile,
     upsert_agent_memory,
 )
@@ -80,8 +81,12 @@ def _event_to_evidence(event: LearningEvent, *, include_payload_title: bool = Tr
 
 
 async def get_learning_checkpoint(db: AsyncSession, user_id: int) -> dict[str, Any]:
+    # Newest copy wins: an older duplicate must not stop learning (the next write removes it).
     result = await db.execute(
-        select(UserMemory).where(UserMemory.user_id == user_id, UserMemory.memory_key == CHECKPOINT_KEY)
+        select(UserMemory)
+        .where(UserMemory.user_id == user_id, UserMemory.memory_key == CHECKPOINT_KEY)
+        .order_by(UserMemory.updated_at.desc(), UserMemory.id.desc())
+        .limit(1)
     )
     row = result.scalar_one_or_none()
     if not row:
@@ -106,6 +111,7 @@ async def _set_learning_checkpoint(
         "last_event_at": last_event_at,
         "updated_at": to_utc_iso(_now()),
     }
+    await keep_single_system_memory(db, user_id, CHECKPOINT_KEY)
     return await upsert_agent_memory(
         db,
         user_id,

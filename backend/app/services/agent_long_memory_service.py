@@ -440,6 +440,26 @@ async def get_core_profile(db: AsyncSession, user_id: int) -> dict[str, Any]:
     return {"memory": memory_to_dict(row), "profile": _json_loads(row.memory_value, {})}
 
 
+async def keep_single_system_memory(db: AsyncSession, user_id: int, memory_key: str) -> None:
+    """A per-user system row (core profile, learning checkpoint) must exist at most once.
+
+    Two first requests racing each other once created a second copy, which made
+    the single-row lookups fail on every later run. Keep the newest copy.
+    """
+
+    rows = (
+        await db.scalars(
+            select(UserMemory)
+            .where(UserMemory.user_id == user_id, UserMemory.memory_key == memory_key)
+            .order_by(UserMemory.updated_at.desc(), UserMemory.id.desc())
+        )
+    ).all()
+    for extra in rows[1:]:
+        await db.delete(extra)
+    if len(rows) > 1:
+        await db.flush()
+
+
 async def rebuild_core_profile(db: AsyncSession, user_id: int) -> dict[str, Any]:
     """Build a compact, sanitized profile from confirmed active memories."""
 
@@ -484,6 +504,7 @@ async def rebuild_core_profile(db: AsyncSession, user_id: int) -> dict[str, Any]
         "source_memory_ids": source_ids[:80],
         "safety": "sanitized_no_raw_note_bodies_or_secrets",
     }
+    await keep_single_system_memory(db, user_id, CORE_PROFILE_KEY)
     memory = await upsert_agent_memory(
         db,
         user_id,

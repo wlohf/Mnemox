@@ -13,8 +13,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.database import Base
 from app.models.memory import MemoryDeclaration, UserMemory
 from app.models.user import User
+from app.services.agent_long_memory_service import CORE_PROFILE_CATEGORY, CORE_PROFILE_KEY, CORE_PROFILE_TYPE
 from app.services.agent_memory_learning_service import (
     CHECKPOINT_KEY,
+    get_learning_checkpoint,
     run_agent_memory_learning,
     run_agent_memory_learning_if_due,
 )
@@ -238,6 +240,38 @@ class AgentMemoryLearningServiceTests(unittest.IsolatedAsyncioTestCase):
                     ran = await run_agent_memory_learning_if_due(session, user_id,
                         now=datetime(2026, 10, 7, 8, 0, 0, tzinfo=timezone.utc))
                     self.assertEqual(ran["processed_event_count"], 0)
+
+    async def test_duplicate_system_rows_from_a_racing_first_load_no_longer_block_learning(self):
+        # Two first requests once created every per-user system row twice; the
+        # single-row checkpoint lookup then failed on every later run.
+        user_id = await self._create_user("racing_first_load")
+        async with self.sessionmaker() as session:
+            for _ in range(2):
+                session.add(UserMemory(
+                    user_id=user_id, memory_key=CHECKPOINT_KEY, category="system", status="ignored",
+                    review_status="confirmed", source_type="agent_memory_learning", source_id=CHECKPOINT_KEY,
+                    memory_value=json.dumps({"last_event_id": 0, "last_event_at": None}),
+                ))
+                session.add(UserMemory(
+                    user_id=user_id, memory_key=CORE_PROFILE_KEY, category=CORE_PROFILE_CATEGORY,
+                    memory_type=CORE_PROFILE_TYPE, status="active", review_status="confirmed",
+                    source_type="agent_memory", source_id=CORE_PROFILE_KEY, memory_value=json.dumps({"summary": []}),
+                ))
+            await record_learning_event(session, user_id, "pomodoro.completed", source="test", payload={"title": "专注学习"}, duration=1500)
+            await session.commit()
+
+        async with self.sessionmaker() as session:
+            self.assertEqual((await get_learning_checkpoint(session, user_id))["last_event_id"], 0)
+            result = await run_agent_memory_learning(session, user_id)
+            await session.commit()
+        self.assertGreater(result["checkpoint"]["last_event_id"], 0)
+
+        async with self.sessionmaker() as session:
+            for key in (CHECKPOINT_KEY, CORE_PROFILE_KEY):
+                rows = (await session.scalars(select(UserMemory).where(
+                    UserMemory.user_id == user_id, UserMemory.memory_key == key))).all()
+                self.assertEqual(len(rows), 1, key)
+            self.assertEqual((await get_learning_checkpoint(session, user_id))["last_event_id"], result["checkpoint"]["last_event_id"])
 
 if __name__ == "__main__":
     unittest.main()
