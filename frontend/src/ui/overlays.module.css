@@ -356,7 +356,8 @@
 .toastViewport {
   position: fixed;
   right: 1rem;
-  bottom: 1rem;
+  /* Above the coach orb's default bottom-right spot (3.5rem orb + 1.25rem margin), never on top of it. */
+  bottom: 5.5rem;
   z-index: var(--mx-z-toast);
   display: flex;
   flex-direction: column-reverse;
@@ -366,6 +367,11 @@
   padding: 0;
   outline: none;
   list-style: none;
+}
+@media (max-width: 640px) {
+  .toastViewport {
+    bottom: 4.75rem; /* the phone orb is 3rem with a 1rem margin */
+  }
 }
 .toast {
   display: flex;
