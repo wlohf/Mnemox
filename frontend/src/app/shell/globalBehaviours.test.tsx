@@ -2,7 +2,7 @@ import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { Dialog } from '../../ui'
+import { Dialog, Menu } from '../../ui'
 import type { OnboardingStatus } from '../../services/systemApi'
 import { useOnboardingAutoShow } from './globalBehaviours'
 import { useShell } from './shellStore'
@@ -43,6 +43,9 @@ function Harness() {
   return <>
     <button onClick={() => useShell.getState().openSettings('connections')}>Open settings</button>
     <button onClick={() => setLocalOpen(true)}>Open local dialog</button>
+    <Menu trigger={<button>Open account menu</button>} items={[
+      { key: 'settings', label: 'Account settings', onSelect: () => useShell.getState().openSettings('account') },
+    ]} />
     <Dialog open={settingsOpen} onOpenChange={open => !open && useShell.getState().closeSettings()} title="Settings">
       <button>Continue configuring</button>
     </Dialog>
@@ -62,6 +65,7 @@ let response: ReturnType<typeof deferred<OnboardingStatus>>
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   localStorage.clear()
   useShell.setState({
     settingsOpen: false, settingsSection: 'appearance', settingsArg: null,
@@ -81,6 +85,7 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
   client.clear()
+  vi.unstubAllGlobals()
   useShell.setState({ settingsOpen: false, onboardingOpen: false })
   localStorage.clear()
 })
@@ -175,4 +180,30 @@ it('opening settings closes an onboarding guide that was already requested', asy
   expect(useShell.getState().onboardingOpen).toBe(false)
   expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Settings')
+})
+
+it('does not steal focus from an open account menu when onboarding status arrives', async () => {
+  await renderPending()
+  await act(async () => {
+    button('Open account menu').dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'ArrowDown', bubbles: true, cancelable: true,
+    }))
+  })
+  await settle()
+  const menu = document.querySelector<HTMLElement>('[role="menu"]')!
+  expect(menu).not.toBeNull()
+  expect(menu.textContent).toContain('Account settings')
+  expect(menu.contains(document.activeElement)).toBe(true)
+  const focusedItem = document.activeElement
+  expect(useShell.getState().settingsOpen).toBe(false)
+  expect(useShell.getState().onboardingOpen).toBe(false)
+
+  await resolveStatus()
+
+  expect(useShell.getState().onboardingOpen).toBe(false)
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(document.querySelector('[role="menu"]')).toBe(menu)
+  expect(menu.getAttribute('aria-hidden')).not.toBe('true')
+  expect(document.activeElement).toBe(focusedItem)
+  expect(api.dismissOnboarding).toHaveBeenCalledTimes(1)
 })

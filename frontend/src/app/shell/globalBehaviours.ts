@@ -229,7 +229,7 @@ export function useOnboardingAutoShow(ready: boolean) {
     const shell = useShell.getState()
     const busy = shell.settingsOpen || shell.commandOpen || shell.conflictsOpen
       || shell.onboardingOpen || shell.mobileNavOpen
-      || document.querySelector('[role="dialog"], [role="alertdialog"]') !== null
+      || document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]') !== null
     if (!legacyDismissed && st.stage !== 'loop_ready' && !busy) setOpen(true)
   }, [setOpen, status.data, userId])
 }

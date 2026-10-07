@@ -237,7 +237,7 @@ async def complete_pomodoro(
     pomodoro_id: int,
     data: PomodoroUpdate,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_user),
 ):
     """
@@ -326,6 +326,8 @@ async def complete_pomodoro(
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=redact_sensitive_text(exc)) from exc
+    # Function-scoped get_db commits the domain/event/feedback unit before the
+    # response and its BackgroundTasks; request scope would run this too early.
     background_tasks.add_task(_refresh_profile_after_commit, _uid)
 
     return _response(pomodoro)
@@ -429,7 +431,7 @@ class BatchCreateResponse(BaseModel):
 @router.post("/batch", response_model=BatchCreateResponse)
 async def batch_create_pomodoros(
     data: PomodorosBatchCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_user),
     background_tasks: BackgroundTasks = None,
 ):
