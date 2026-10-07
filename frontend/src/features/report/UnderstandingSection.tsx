@@ -29,7 +29,7 @@ const RECALL_REASONS: Record<string, string> = {
   graph_sources_changed: '图对应的依据已变化，使用当前仍有效的记录',
   preferences_changed_during_retrieval: '设置已变化，本次使用原始记录',
 }
-const usageText = (u: Usage) => `模型调用 ${u.model_calls} 次；${u.actual_tokens == null ? `已报告 ${u.reported_tokens} Token，另有 ${u.usage_missing_calls} 次用量未知` : `${u.actual_tokens} Token`}；${u.configured_cost_usd == null ? '费用未知（缺少单价或用量）' : `按配置单价估算 $${u.configured_cost_usd.toFixed(6)}`}`
+const usageText = (u: Usage) => `模型调用 ${u.model_calls} 次；${u.actual_tokens == null ? `已报告 ${u.reported_tokens} Token，另有 ${u.usage_missing_calls} 次用量未知` : `${u.actual_tokens} Token`}`
 const experienceText = (e: Experience) => e.text || e.note || e.suggestion || '行动记录'
 type Revision = { version: number; reason: string; snapshot: { redacted?: boolean; statement?: string; details?: Hypothesis['details'] } }
 type Detail = { kind: 'evidence'; value: Experience } | { kind: 'recall'; value: MemoryRecall } | { kind: 'history'; value: Revision[] }
@@ -80,7 +80,7 @@ export function UnderstandingSection() {
           </label>)}
         </div>
         {data.preferences.graph_enabled && <p className={s.meta}>新复盘、带备注的专注记录及 Coach 结果会在后台抽取，使用你的 AI 配置和每日预算。</p>}
-        {!data.capabilities.graphiti_episodes && <p className={s.meta}>当前部署使用 SQL；Graphiti 经历增强尚未开启。</p>}
+        {!data.capabilities.graphiti_episodes && <p className={s.meta}>Graphiti 经历增强是实验功能，需要在服务器配置中开启；当前部署未开启，所以这个开关暂时不能打开。</p>}
         {data.graph_projection && <p className={s.meta}>可抽取经历 {data.graph_projection.eligible} 条，已保存抽取 {data.graph_projection.saved} 条，待处理 {data.graph_projection.pending} 条。</p>}
         {data.daily_usage && <p className={s.meta}>今日用量（UTC {data.daily_usage.date_utc}）：{usageText(data.daily_usage)}。调用上限 {data.daily_usage.call_limit} 次。</p>}
         <div className={s.actions}>

@@ -424,6 +424,7 @@
   "待展示": "Pending display",
   "当前背景": "Current background",
   "当前部署使用 SQL；Graphiti 经历增强尚未开启。": "This deployment currently uses SQL; Graphiti experience enhancement is not enabled.",
+  "Graphiti 经历增强是实验功能，需要在服务器配置中开启；当前部署未开启，所以这个开关暂时不能打开。": "Graphiti experience enhancement is an experimental feature that must be enabled in the server configuration. It is not enabled on this deployment, so this switch is unavailable for now.",
   "当前没有找到满足证据和来源约束的关联。": "No associations currently satisfy the evidence and provenance constraints.",
   "当前模式仅页面内评估": "Current mode evaluates only in-app",
   "当前目标": "Current goal",

@@ -74,6 +74,16 @@ it('opens evidence and submits a correction with the current hypothesis version'
   const call = fetch.mock.calls.find(([url]) => String(url).endsWith('/h1/review'))!
   expect(JSON.parse(String(call[1]?.body))).toEqual({ version: 3, action: 'correct', correction: '只对这次作业有效' })
 })
+it('shows model usage without a price estimate and says why Graphiti is unavailable', async () => {
+  const usage = { model_calls: 2, usage_missing_calls: 0, reported_tokens: 1200, actual_tokens: 1200, reserved_tokens: 0, configured_cost_usd: 0.0042 }
+  vi.stubGlobal('fetch', vi.fn(async () => json({ ...overview, daily_usage: { ...usage, date_utc: '2026-10-07', call_limit: 40 },
+    jobs: [{ id: 'j1', status: 'succeeded', task: 'analyze', usage, calls: [] }] })))
+  await render(<UnderstandingSection />)
+  expect(host.textContent).toContain('模型调用 2 次；1200 Token')
+  expect(host.textContent).not.toContain('$')
+  expect(host.textContent).not.toContain('估算')
+  expect(host.textContent).toContain('需要在服务器配置中开启')
+})
 it('retrieves episodes and exposes original evidence in the new panel', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => String(url).includes('/memory?') ? json({ backend: 'sql', reason: 'graphiti_unavailable',
     experiences: [{ id: 'e1', version: 'v1', source: 'reflection', kind: 'reflection', text: '上次卡在证明中' }], timeline: [{ id: 'e1' }], connections: [] }) : json(overview)))
