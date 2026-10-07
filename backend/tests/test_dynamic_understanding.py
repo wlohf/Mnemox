@@ -250,10 +250,13 @@ class DynamicUnderstandingTests(unittest.IsolatedAsyncioTestCase):
         async with self.factory() as db:
             db.add(self.focus())
             await enqueue_understanding(db, self.uid, task='refresh', run_key='auto')
-            await enqueue_understanding(db, self.uid, task='analyze', run_key='no-key')
             await db.commit()
         self.assertEqual(await run_understanding_once(self.factory), 1)
         self.assertEqual(await self.bell(), [])
+        # Queued separately: jobs created in the same instant run in id order, which is random.
+        async with self.factory() as db:
+            await enqueue_understanding(db, self.uid, task='analyze', run_key='no-key')
+            await db.commit()
         with patch('app.ai.factory.AIProviderFactory.create_provider', side_effect=ValueError('API Key 未配置')):
             await run_understanding_once(self.factory)
         async with self.factory() as db:
