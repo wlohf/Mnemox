@@ -63,7 +63,7 @@
 - 后端：`mnemox-backend:rollback-core-20261007`，ID `sha256:996a100c204a3e075c71766f95a7ea4e6e6edb5d880d1b34538e23a476b2e8b8`。
 - 前端：`mnemox-frontend:rollback-core-20261007`，ID `sha256:c4d847aa9c5dcf22894ea69bcca48637714af0099de8bc610445ce0d9f84bb8d`。
 
-生成仅覆盖这两个服务 image 的临时 Compose override（放入被忽略的 `output/core-20261007/`），叠加原来的 `docker-compose.yml` 与 `docker-compose.public.yml`，执行 `up -d --no-build --no-deps backend frontend`。不要执行 `down -v`。回滚后再检查 `/api/health`、首页与 OAuth 发现文档。
+生成仅覆盖这两个服务 image 的临时 Compose override（放入被忽略的 `output/core-20261007/`），叠加原来的 `docker-compose.yml` 与 `docker-compose.public.yml`，执行 `up -d --no-build --no-deps backend frontend`。不要执行 `down -v`。回滚后再检查 `/health`、首页与 OAuth 发现文档。
 
 
 ### 评测入口实际执行
@@ -111,3 +111,8 @@
 验收夹具仅将两天前指定的专注记录作为发现依据，未把今天计划测试已产生的任务/复盘放进历史发现集；严格保留独立后续证据与版本变化断言。本次最终提交相对通过验收的生产业务源码无变化，只收口夹具与交付记录；最终镜像重新写入精确提交标签。
 
 截图与日志：`output/core-20261007/release/output/core-20261007/browser-T1K34U/`；登录和学习数据均为测试合成，测试结束清理数据库/数据目录和临时服务。
+
+
+### 生产代理核对补充
+
+生产核对发现旧 nginx 没有转发后端实际的 `/health`，会被 SPA fallback 返回 HTML 200，而前端 `useBackendReady` 正在访问这个路径。补上精确 `/health` 代理，让页面和运维探测收到后端真实状态。`/api/health` 不是本项目健康端点。此变更只影响健康探测路径，学习 API 与其它前端路由不变；镜像重建后复核 nginx 配置、真实 JSON 状态及全量资源哈希。
