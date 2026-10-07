@@ -46,7 +46,8 @@ class LearningPrioritySkill(CoachSkill):
 
         label, fixed_route = _LABELS.get(task_type, ("查看学习证据", None))
         route = fixed_route or (
-            f"/mastery?view=concepts&concept={concept_id}" if concept_id > 0 else "/mastery"
+            f"/mastery?view=concepts&concept={concept_id}&practice={task_type}&coach_concept={concept_id}"
+            if concept_id > 0 else "/mastery"
         )
         body = f"{reason} {action}".strip()
         signals = [
@@ -85,7 +86,13 @@ class LearningPrioritySkill(CoachSkill):
         return CoachSkillResult(
             title=title,
             body=body,
-            suggested_action={"type": "open_route", "label": label, "route": route},
+            suggested_action={
+                "type": "open_route",
+                "label": label,
+                "route": route,
+                "concept_id": concept_id or None,
+                "task_type": task_type or None,
+            },
             route=route,
             explainability=explainability,
         )

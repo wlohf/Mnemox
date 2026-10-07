@@ -47,7 +47,11 @@ def coach_action_attempt_to_dict(row: CoachActionAttempt) -> dict[str, Any]:
     }
 
 
-def _attempt_accepts_domain_event(attempt: CoachActionAttempt, event_type: str) -> bool:
+def _attempt_accepts_domain_event(
+    attempt: CoachActionAttempt,
+    event_type: str,
+    event_payload: dict[str, Any] | None = None,
+) -> bool:
     """Keep an attribution token scoped to the action the learner selected."""
 
     route = str(attempt.route or "")
@@ -58,6 +62,29 @@ def _attempt_accepts_domain_event(attempt: CoachActionAttempt, event_type: str) 
         return route == "/review"
     if event_type.startswith("daily_plan."):
         return route == "/plans" and action_type == "create_daily_plan_draft"
+    if event_type in {
+        "practice.answer",
+        "practice.recall",
+        "practice.explanation",
+        "practice.application",
+    }:
+        action = attempt.action_payload or {}
+        if action_type != "open_route" or not route.startswith("/mastery"):
+            return False
+        task_type = str(action.get("task_type") or "")
+        expected_event_type = {
+            "prerequisite_gap": "practice.explanation",
+            "targeted_practice": "practice.application",
+            "retrieval_practice": "practice.recall",
+        }.get(task_type)
+        if expected_event_type != event_type:
+            return False
+        try:
+            expected_concept_id = int(action.get("concept_id") or 0)
+            event_concept_id = int((event_payload or {}).get("concept_id") or 0)
+        except (TypeError, ValueError):
+            return False
+        return expected_concept_id > 0 and event_concept_id == expected_concept_id
     return False
 
 
@@ -319,7 +346,7 @@ async def bind_coach_attempt_to_domain_event(
         LearningEvent.event_type == str(event_type)))
     if event is None:
         raise ValueError("学习事件不存在、类型不匹配或无权访问")
-    if not _attempt_accepts_domain_event(attempt, str(event_type)):
+    if not _attempt_accepts_domain_event(attempt, str(event_type), dict(event.event_data or {})):
         raise ValueError("该 Coach 建议不能归因到此学习行为")
 
     if attempt.status in TERMINAL_ATTEMPT_STATUSES:

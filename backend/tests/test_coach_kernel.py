@@ -257,7 +257,12 @@ class CoachKernelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(created["candidate_type"], "prerequisite_gap")
         self.assertEqual(created["nudge"]["skill_id"], "learning_priority")
         self.assertEqual(created["nudge"]["channel"], "agent_panel")
-        self.assertEqual(created["nudge"]["route"], "/mastery?view=concepts&concept=17")
+        self.assertEqual(
+            created["nudge"]["route"],
+            "/mastery?view=concepts&concept=17&practice=prerequisite_gap&coach_concept=17",
+        )
+        self.assertEqual(created["nudge"]["suggested_action"]["concept_id"], 17)
+        self.assertEqual(created["nudge"]["suggested_action"]["task_type"], "prerequisite_gap")
         self.assertIn("先补", created["nudge"]["title"])
         self.assertEqual(repeated["status"], "skipped")
         self.assertEqual(repeated["reason"], "event_already_nudged")

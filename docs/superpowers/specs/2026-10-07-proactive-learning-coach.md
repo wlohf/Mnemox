@@ -125,8 +125,9 @@ V1 永远只创建一条 `CoachNudge`，不自动修改计划、复习结果、�
 - 到期复习 → `/review`；
 - 其他认知补弱 → 对应概念详情；
 - 用户点击后复用 `CoachActionAttempt` 记录开始；
-- `review_due` 进入 `/review` 后可由真实 `review.*` 领域事件自动完成归因；
-- 其余认知补弱动作 V1 先依赖 Agent 面板里的“确认已完成 / 放弃”收口，直到结构化练习链路能够携带 `coach_attempt` 并用真实 `practice.*` 事件自动关闭；
+- `review_due` 进入 `/review` 后由真实 `review.*` 领域事件自动完成归因；
+- `prerequisite_gap` / `targeted_practice` / `retrieval_practice` 进入对应概念的结构化小练习，必须留下实际文字作答，再做三档自评；该证据按 0.60 可靠度写入 `explanation` / `application` / `recall`；
+- 学习事件携带 `coach_action_attempt_id`，只有事件类型、concept_id 与服务端保存的 Coach action payload 同时匹配，才允许自动关闭 attempt；跨概念/跨练习类型不会误归因，但真实学习证据仍保留；
 - “稍后 / 太打扰 / 无关 / 太难”等反馈继续写入 Coach 学习统计。
 
 ## 4. 打扰控制
@@ -158,7 +159,7 @@ V1 永远只创建一条 `CoachNudge`，不自动修改计划、复习结果、�
 | 同技能多次被标记太打扰 | Policy 学习后阻止触达 |
 | 用户点击行动 | 建立 CoachActionAttempt，不直接假定完成 |
 | 用户完成真实复习 | `/review` 携带 attempt token，由真实 `review.*` LearningEvent 自动关闭尝试 |
-| 用户完成非复习类认知补弱 | V1 由用户在 Coach 面板明确确认完成/放弃；结构化 `practice.*` 自动归因列入后续 |
+| 用户完成非复习类认知补弱 | 结构化小练习写入真实 `practice.recall/explanation/application` + LearnerEvidence，并自动关闭匹配的 CoachActionAttempt |
 | worker 异常/超时 | 回滚本轮、安排有界重试，不写错误正文给用户 |
 | 跨用户 | 候选、事件、nudge、反馈、通知完全隔离 |
 

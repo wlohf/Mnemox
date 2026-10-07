@@ -47,7 +47,7 @@ Skill 按候选类型生成确定性标题、理由和行动：
 
 不新增 LLM 调用。创建的 `CoachNudge` 继续复用现有 NotificationBell、ActionAttempt 和反馈归因链路。
 
-归因边界：`review_due` 进入 `/review` 后可由真实 review 领域事件自动关闭 attempt；前置补弱/针对性练习/无提示回忆当前先通过 Coach 面板的“确认已完成 / 放弃”显式收口。把 `coach_attempt` 继续传入结构化 `practice.*` 证据并自动关闭 attempt，列入下一阶段，不在本次实现里假装已经完成。
+归因闭环已在后续补齐：`review_due` 仍由真实 review 领域事件关闭 attempt；前置补弱/针对性练习/无提示回忆现在进入概念页的结构化小练习。用户必须留下实际文字作答，再做“基本没想起来 / 想起一部分 / 能独立讲清”三档自评；系统以 0.60 可靠度记录 `explanation` / `application` / `recall` LearnerEvidence，并把 `coach_action_attempt_id` 写入对应 `practice.*` LearningEvent。只有服务端 action payload 中的 task_type + concept_id 与事件完全匹配时，attempt 才自动完成；错误概念的练习仍作为真实证据保存，但不会误关原 Coach 建议。
 
 ### 4. 幂等与低打扰
 
@@ -80,7 +80,16 @@ cd backend && PYTHONPATH=. venv/bin/python -m pytest -q tests/test_coach_kernel.
 31 passed, 4 subtests passed
 
 cd backend && PYTHONPATH=. venv/bin/python -m pytest -q tests/test_learning_recommendations.py
-5 passed, 1 warning
+7 passed, 1 warning
+
+cd backend && PYTHONPATH=. venv/bin/python -m pytest -q tests/test_learner_model_api.py
+7 passed
+
+cd backend && PYTHONPATH=. venv/bin/python -m pytest -q tests/test_learner_model_service.py
+12 passed
+
+cd backend && PYTHONPATH=. venv/bin/python -m pytest -q tests/test_projection_outbox.py
+13 passed
 
 cd backend && PYTHONPATH=. venv/bin/python -m pytest -q \
   tests/test_coach_behavior_user_profiles.py \
@@ -93,6 +102,24 @@ passed
 
 git diff --check
 passed
+
+# 结构化练习闭环补齐后的组合回归
+cd backend && PYTHONPATH=. venv/bin/python -m pytest -q \
+  tests/test_coach_kernel.py \
+  tests/test_learning_recommendations.py \
+  tests/test_learner_model_api.py \
+  tests/test_learner_model_service.py \
+  tests/test_projection_outbox.py
+70 passed, 1 warning, 4 subtests passed
+
+cd frontend && npx tsc --noEmit
+passed
+
+cd frontend && npm run lint
+passed
+
+cd frontend && npm run i18n:audit
+i18n audit ok
 ```
 
 额外验证结果：

@@ -631,3 +631,44 @@ button.plot:hover {
     transition: none;
   }
 }
+
+/* Coach structured practice — shown only when a proactive nudge carries an attempt token. */
+.practiceCard {
+  padding: 1rem 1.125rem 1.125rem;
+  border-color: color-mix(in oklab, var(--mx-m4) 28%, var(--mx-border));
+}
+.practiceHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.625rem;
+}
+.practiceHead h3 {
+  margin: 0.125rem 0 0;
+  color: var(--mx-text);
+  font-size: var(--mx-type-ui);
+  font-weight: 650;
+}
+.practiceEyebrow {
+  color: var(--mx-text-3);
+  font-size: var(--mx-type-caption);
+}
+.practicePrompt {
+  margin: 0 0 0.75rem;
+  color: var(--mx-text-2);
+  font-size: var(--mx-type-meta);
+  line-height: 1.65;
+}
+.practiceHint {
+  margin: 0.625rem 0 0;
+  color: var(--mx-text-3);
+  font-size: var(--mx-type-caption);
+  line-height: 1.55;
+}
+.practiceActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.875rem;
+}

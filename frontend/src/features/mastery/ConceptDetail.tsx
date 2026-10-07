@@ -1,10 +1,11 @@
 import { useEffect, useState, type CSSProperties } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, MoreHorizontal, RefreshCw, SlidersHorizontal, Undo2, Waypoints } from 'lucide-react'
 import { Badge, Button, Confirm, Dialog, Field, IconButton, Input, Menu, Notice, ProgressBar, Segmented, Skeleton, Slider, Textarea, toast } from '../../ui'
 import {
   addConceptAlias,
+  addConceptEvidence,
   applyConceptOverride,
   clearConceptOverride,
   deleteConcept,
@@ -29,6 +30,30 @@ import s from './mastery.module.css'
 const PAGE = 8
 const RAMP = [1, 2, 3, 4, 5] as const
 
+type CoachPracticeKind = 'prerequisite_gap' | 'targeted_practice' | 'retrieval_practice'
+
+const COACH_PRACTICE: Record<CoachPracticeKind, { title: string; prompt: string; evidenceType: 'explanation' | 'application' | 'recall' }> = {
+  prerequisite_gap: {
+    title: '先把这个前置概念讲清楚',
+    prompt: '先别看资料，用自己的话解释它是什么、为什么有用，再写一个具体例子。',
+    evidenceType: 'explanation',
+  },
+  targeted_practice: {
+    title: '针对易错点做一次小练习',
+    prompt: '写下你最容易判断错的地方，再写正确规则，并给一个你能实际应用它的例子。',
+    evidenceType: 'application',
+  },
+  retrieval_practice: {
+    title: '先做一次无提示回忆',
+    prompt: '不要翻资料，写下你现在能回忆出的定义、关键步骤、边界条件或例子。',
+    evidenceType: 'recall',
+  },
+}
+
+function coachPracticeKind(value: string | null): CoachPracticeKind | null {
+  return value && value in COACH_PRACTICE ? value as CoachPracticeKind : null
+}
+
 export function ConceptDetail({
   concept,
   concepts,
@@ -44,17 +69,25 @@ export function ConceptDetail({
 }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const coachAttemptId = params.get('coach_attempt')?.trim() || null
+  const practiceKind = coachPracticeKind(params.get('practice'))
+  const coachConceptId = Number(params.get('coach_concept')) || null
+  const activeCoachPractice = coachAttemptId && practiceKind && coachConceptId === concept.id ? practiceKind : null
   const [category, setCategory] = useState<'all' | EvidenceCategory>('all')
   const [page, setPage] = useState(0)
   const [overrideOpen, setOverrideOpen] = useState(false)
   const [identity, setIdentity] = useState<'rename' | 'alias' | 'merge' | null>(null)
   const [removing, setRemoving] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [practiceBusy, setPracticeBusy] = useState(false)
+  const [practiceText, setPracticeText] = useState('')
 
   useEffect(() => {
     setCategory('all')
     setPage(0)
-  }, [concept.id])
+    setPracticeText('')
+  }, [concept.id, coachAttemptId, activeCoachPractice])
 
   const stateKey = ['learner', 'state', concept.id] as const
   const state = useQuery({ queryKey: stateKey, queryFn: () => getConceptState(concept.id), retry: false })
@@ -79,6 +112,50 @@ export function ConceptDetail({
       toast.error(getApiErrorMessage(error, fail))
     } finally {
       setBusy(false)
+    }
+  }
+
+  const submitCoachPractice = async (score: number, label: string, minChars: number) => {
+    if (!coachAttemptId || !activeCoachPractice) return
+    const text = practiceText.trim()
+    if (text.length < minChars) {
+      toast.error(minChars > 0 ? `先写下至少 ${minChars} 个字，再判断自己掌握到什么程度。` : '请先完成这次回忆。')
+      return
+    }
+    setPracticeBusy(true)
+    try {
+      const spec = COACH_PRACTICE[activeCoachPractice]
+      const result = await addConceptEvidence(concept.id, {
+        evidence_type: spec.evidenceType,
+        score,
+        reliability: 0.6,
+        source_type: 'coach_practice',
+        source_id: coachAttemptId,
+        dedupe_key: `coach-practice:${coachAttemptId}`,
+        coach_action_attempt_id: coachAttemptId,
+        payload: {
+          response_text: text.slice(0, 2000),
+          self_assessment: label,
+          assessment_source: 'self_rated_structured_practice',
+          coach_task_type: activeCoachPractice,
+        },
+      })
+      if (result.coach_attribution?.ok === false) {
+        toast.success('练习证据已记录', { description: '这次练习有效，但原来的 Coach 建议已经无法继续归因。' })
+      } else {
+        toast.success('这次练习已记录', { description: '学习证据已更新，这条 Coach 建议也已按真实练习行为完成。' })
+      }
+      refresh()
+      const next = new URLSearchParams(params)
+      next.delete('coach_attempt')
+      next.delete('coach_nudge')
+      next.delete('practice')
+      next.delete('coach_concept')
+      setParams(next, { replace: true })
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, '记录练习失败'))
+    } finally {
+      setPracticeBusy(false)
     }
   }
 
@@ -137,6 +214,41 @@ export function ConceptDetail({
           />
         </span>
       </header>
+
+      {coachAttemptId && activeCoachPractice && (
+        <section className={`${s.panel} ${s.practiceCard}`} aria-labelledby="coach-practice-title">
+          <div className={s.practiceHead}>
+            <div>
+              <span className={s.practiceEyebrow}>Coach 小练习</span>
+              <h3 id="coach-practice-title">{COACH_PRACTICE[activeCoachPractice].title}</h3>
+            </div>
+            <Badge tone="evidence">约 2 分钟</Badge>
+          </div>
+          <p className={s.practicePrompt}>{COACH_PRACTICE[activeCoachPractice].prompt}</p>
+          <Textarea
+            value={practiceText}
+            onChange={e => setPracticeText(e.target.value)}
+            placeholder={`写下你现在对「${concept.name}」的理解……`}
+            rows={5}
+            maxLength={2000}
+            disabled={practiceBusy}
+          />
+          <p className={s.practiceHint}>
+            这是一条带实际作答内容的自评证据，可靠度按 60% 记录；一次自评不会直接把你判定为“完全掌握”。
+          </p>
+          <div className={s.practiceActions}>
+            <Button size="sm" variant="ghost" loading={practiceBusy} onClick={() => void submitCoachPractice(0.15, '基本没想起来', 2)}>
+              基本没想起来
+            </Button>
+            <Button size="sm" variant="secondary" disabled={practiceBusy} onClick={() => void submitCoachPractice(0.55, '想起一部分', 10)}>
+              想起一部分
+            </Button>
+            <Button size="sm" variant="primary" disabled={practiceBusy} onClick={() => void submitCoachPractice(0.9, '能独立讲清', 20)}>
+              能独立讲清
+            </Button>
+          </div>
+        </section>
+      )}
 
       {st?.manual_override?.active && (
         <Notice

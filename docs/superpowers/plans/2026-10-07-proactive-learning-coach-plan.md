@@ -57,7 +57,7 @@
 
 所有正文直接来自已有确定性推荐 reason/action，不额外调用 LLM。
 
-归因边界：`review_due` 进入 `/review` 后可由真实 `review.*` 领域事件自动关闭 attempt；前置缺口、重复错误和低置信度验证当前先复用 Coach 面板的“确认已完成 / 放弃”显式收口。把 `coach_attempt` 继续传入结构化 `practice.*` 学习证据并自动关闭 attempt，放到后续事件驱动阶段。
+归因闭环已经补齐：`review_due` 继续由真实 `review.*` 事件关闭 attempt；前置缺口、重复错误和低置信度验证进入概念页结构化练习，实际作答 + 三档自评写成 0.60 可靠度的 `practice.explanation` / `practice.application` / `practice.recall` 证据，并携带 `coach_action_attempt_id` 自动关闭匹配 attempt。后端同时校验 task_type、concept_id 和事件类型，避免跨概念误归因。
 
 ### P3：AgentRuntime 从单场景升级为学习主动扫描
 

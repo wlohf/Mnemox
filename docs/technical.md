@@ -181,6 +181,7 @@ AI 设置支持 OpenAI、Claude、Gemini、DeepSeek/Qwen 及 OpenAI-compatible �
 - 长期记忆分为可审核候选、已确认、锁定、忽略等状态；敏感或主观推断应进入用户审核。
 - 人工创建/修订和聊天提炼、会话反思、Agent 学习等自动路径都会写入 `MemoryDeclaration` 审计历史，保留来源、有效时间、置信度、审核状态、规则/模型版本和替代关系；`UserMemory` 继续承载当前产品投影。
 - Coach 使用事件、用户偏好、每日上限、冷却和反馈统计选择是否触达及以何种渠道触达；`coach_action_attempts` 将一条建议和用户明确开始的行动关联起来。番茄钟开始/完成/中断、复习完成和已确认的日计划草案会写入真实领域事件并关闭该尝试；不能自动观察的动作只能由用户明确确认完成或放弃。建议回放返回触发、尝试和经过最小化的领域/Coach 事件时间线。
+- 认知主动建议中的非复习类动作通过 `/mastery` 结构化小练习形成真实学习闭环：前端保留 `coach_attempt` 与目标 concept，用户提交实际文字作答和三档自评后，`/api/learner-model/concepts/{id}/evidence` 写入 `practice.recall/explanation/application` LearningEvent 与 0.60 可靠度 LearnerEvidence；服务端只在 CoachActionAttempt 的 action payload task_type、concept_id 和事件类型全部匹配时做 domain-event completion。归因 token 失效或目标不匹配不会丢弃已经发生的真实学习证据。
 - Agent/Coach 的推荐必须能给出证据和风险理由；写入类操作必须走草案确认。
 
 ### 5.5 Mnemox V2 Stage 0～3：Canonical Claim、抽取、Entity Resolution 与知识投影

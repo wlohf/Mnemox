@@ -56,6 +56,7 @@ EVENT_CATEGORY_BY_PREFIX = {
     "wrong_question": EventCategory.PRACTICE,
     "review": EventCategory.REVIEW,
     "pomodoro": EventCategory.PRACTICE,
+    "practice": EventCategory.PRACTICE,
     "chat": EventCategory.INTERACTION,
     "agent": EventCategory.INTERACTION,
     "coach": EventCategory.INTERACTION,
