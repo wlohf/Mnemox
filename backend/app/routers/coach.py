@@ -33,6 +33,7 @@ from app.services.coach_workflow_service import advance_coach_workflow, list_coa
 from app.services.learning_event_service import record_learning_event
 from app.services.agent_service import execute_agent_write_draft
 from app.services.note_quote_service import attach_note_quote_feedback
+from app.services.notification_service import mark_source_read
 from app.utils.error_safety import redact_sensitive_text, safe_exception_summary
 
 router = APIRouter()
@@ -231,9 +232,11 @@ async def start_nudge_action(
     """Record intent to act, then let the target domain confirm the outcome."""
 
     try:
-        return await start_coach_action_attempt(db, int(current_user.id), nudge_id)
+        started = await start_coach_action_attempt(db, int(current_user.id), nudge_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=redact_sensitive_text(exc)) from exc
+    await mark_source_read(db, int(current_user.id), source_type="coach_nudge", source_id=nudge_id)
+    return started
 
 
 @router.get("/nudges/{nudge_id}/attempts")
@@ -358,6 +361,7 @@ async def feedback_nudge(
         feedback = await record_coach_feedback(db, int(current_user.id), nudge_id, body.outcome, body.notes)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=redact_sensitive_text(exc)) from exc
+    await mark_source_read(db, int(current_user.id), source_type="coach_nudge", source_id=nudge_id)
 
     try:
         await attach_note_quote_feedback(db, int(current_user.id), nudge_id, body.outcome)

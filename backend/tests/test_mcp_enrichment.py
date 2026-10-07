@@ -18,6 +18,7 @@ from app.models.chat import ChatConversation
 from app.models.external_chat import ExternalChatSession
 from app.models.learning_event import LearningEvent
 from app.models.memory import ConversationSummary, UserMemory
+from app.models.notification import UserNotification
 from app.models.user import User
 from app.services.external_chat_service import sync_external_conversation
 from app.services.external_chat_settings_service import set_memory_source
@@ -130,7 +131,7 @@ class InternalPassTests(EnrichmentCase):
 
         result = await self.run_pass()
 
-        self.assertEqual(result, {"memory": "ok", "reflection": "ok", "activity": "ok"})
+        self.assertEqual(result, {"memory": "ok", "reflection": "ok", "activity": "ok", "notification": "ok"})
         self.assertEqual(self.model.requests and [(s, u) for s, u, _ in self.model.requests],
                          [("memory_extract", 1), ("reflection", 1)])
         self.assertIn(LAST_USER, self.model.prompt("memory_extract"))
@@ -145,12 +146,18 @@ class InternalPassTests(EnrichmentCase):
         (summary,) = await self.rows(ConversationSummary, ConversationSummary.conversation_id == conversation_id)
         self.assertEqual(summary.summary, "Bond duration and rate sensitivity.")
 
+        (bell,) = await self.rows(UserNotification, UserNotification.user_id == 1)
+        self.assertEqual((bell.kind, bell.title, bell.route), ("memory", "从 ChatGPT 对话里整理出 2 条待确认记忆", "/memory"))
+        again = await self.run_pass()  # the same memories again: nothing newly waits, so no second entry
+        self.assertNotIn("notification", again)
+        self.assertEqual(len(await self.rows(UserNotification)), 1)
+
     async def test_a_short_chat_stays_below_the_reflection_gate(self):
         await self.sync(exchanges(2))
 
         result = await self.run_pass()
 
-        self.assertEqual(result, {"memory": "ok", "reflection": "ok", "activity": "ok"})
+        self.assertEqual(result, {"memory": "ok", "reflection": "ok", "activity": "ok", "notification": "ok"})
         self.assertEqual(self.model.scenarios, ["memory_extract"])
 
     async def test_one_aggregated_activity_event_per_chat_state(self):
@@ -187,7 +194,7 @@ class InternalPassTests(EnrichmentCase):
 
         result = await self.run_pass()
 
-        self.assertEqual(result, {"memory": "ok", "reflection": "ok", "activity": "ok"})
+        self.assertEqual(result, {"memory": "ok", "reflection": "ok", "activity": "ok", "notification": "ok"})
         (memory,) = await self.rows(UserMemory, UserMemory.user_id == 1)
         self.assertEqual((memory.memory_key, memory.memory_value, memory.source_type, memory.status),
                          ("preference_like_0", "用例子来学习债券", "chat_turn", "staged"))
@@ -203,7 +210,7 @@ class InternalPassTests(EnrichmentCase):
                 self.assertLogs("app.mcp.enrichment", "WARNING") as logged:
             result = await self.run_pass()
 
-        self.assertEqual(result, {"memory": "failed", "reflection": "ok", "activity": "ok"})
+        self.assertEqual(result, {"memory": "failed", "reflection": "ok", "activity": "ok", "notification": "ok"})
         (line,) = logged.output
         self.assertIn("step=memory", line)
         self.assertIn("RuntimeError", line)

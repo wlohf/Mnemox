@@ -12,6 +12,7 @@ from app.models.understanding import UnderstandingPreference, Experience, Behavi
 from app.services.agent_budget_service import reserve_understanding_call, settle_understanding_call
 from app.services.experience_service import refresh_experiences, live_experiences, public_experience
 from app.services.hypothesis_service import SYSTEM_PROMPT, evaluate_all, save_candidates, hypothesis_dto
+from app.services.notification_service import record_notification
 from app.schemas.understanding import CandidateBatch
 from app.utils.mutation_lock import lock_user_mutation
 from app.utils.utc import utc_now_db
@@ -123,6 +124,26 @@ async def load_understanding_provider(db, user_id):
         raise ValueError('understanding_ai_configuration_required') from exc
 
 
+ANALYSIS_ERRORS = {
+    'understanding_ai_configuration_required': '请在 AI 设置中配置 Coach 提供商和密钥，再重试。',
+    'understanding_call_exceeds_daily_budget': '单次请求超过每日预算，请减少输入或调整预算后再试。',
+    'source_changed_before_reextraction': '依据已变化，请重新查看原始记录后再试。',
+}
+
+
+async def notify_analysis_finished(db, uid, job_id, *, outcome=None, error=None):
+    """Bell entry for an analysis the user started; automatic refreshes stay silent."""
+    if error is not None:
+        title, body = '阶段性分析没有完成', ANALYSIS_ERRORS.get(error, '可以稍后在学习报告里重试。')
+    else:
+        accepted = len((outcome or {}).get('accepted') or [])
+        title = '阶段性分析完成'
+        body = (f'提出了 {accepted} 条新观察，可以去学习报告里查看依据。' if accepted
+                else (outcome or {}).get('abstention_reason') or '这次没有足够依据提出新观察。')
+    await record_notification(db, uid, kind='analysis', title=title, body=body, route='/eda#report-understanding',
+                              action_label='查看', dedupe_key=f'analysis:{job_id}')
+
+
 async def run_understanding_once(factory):
     """One bounded job, called by the existing recovery lifecycle worker."""
     now = utc_now_db()
@@ -159,6 +180,8 @@ async def run_understanding_once(factory):
             candidate.result = {'error': 'retry_limit_reached'}
             if candidate.task != 'graph_cleanup' and (candidate.checkpoint or {}).get('graph_groups'):
                 await enqueue_understanding(db, uid, task='graph_cleanup', run_key='cleanup:' + candidate.id)
+            if candidate.task == 'analyze':
+                await notify_analysis_finished(db, uid, job_id, error='retry_limit_reached')
             return 1
         candidate.status = 'running'
         candidate.attempt_count += 1
@@ -235,6 +258,8 @@ async def run_understanding_once(factory):
             job = await meter.owned(db)
             job.status, job.result, job.finished_at = 'completed', outcome, utc_now_db()
             job.lease_owner, job.lease_expires_at = None, None
+            if task == 'analyze':
+                await notify_analysis_finished(db, uid, job_id, outcome=outcome)
     except Exception as exc:
         async with transaction(factory) as db:
             await lock_user_mutation(db, uid)
@@ -258,6 +283,8 @@ async def run_understanding_once(factory):
                     job.finished_at = None
                 if job.status == 'failed' and task != 'graph_cleanup' and (job.checkpoint or {}).get('graph_groups'):
                     await enqueue_understanding(db, uid, task='graph_cleanup', run_key='cleanup:' + job.id)
+                if job.status == 'failed' and task == 'analyze':
+                    await notify_analysis_finished(db, uid, job_id, error=reason)
     finally:
         if provider:
             await provider.close_extraction()

@@ -13,6 +13,7 @@ from app.services.coach_experiment_service import build_coach_experiment_assignm
 from app.services.coach_learning_service import record_skill_shown
 from app.services.coach_skills.base import CoachSkillResult
 from app.services.learning_event_service import CanonicalEventType, record_coach_nudge_event
+from app.services.notification_service import record_notification
 from app.utils.utc import to_utc_iso, utc_now_db
 
 
@@ -89,6 +90,19 @@ async def create_coach_nudge(
         user_id,
         nudge,
         CanonicalEventType.COACH_NUDGE_CREATED,
+    )
+    await record_notification(
+        db,
+        user_id,
+        kind="coach",
+        title=nudge.title,
+        body=nudge.body,
+        route=nudge.route,
+        priority="high" if nudge.priority == "high" else "normal",
+        action_label=(nudge.suggested_action or {}).get("label"),
+        source_type="coach_nudge",
+        source_id=nudge.id,
+        dedupe_key=f"coach:{nudge.id}",
     )
     return coach_nudge_to_dict(nudge)
 

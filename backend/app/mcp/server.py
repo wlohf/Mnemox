@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from app.mcp.auth import MCPIdentityMiddleware, validate_development_identity
 from app.mcp.enrichment import schedule_internal_memory_pass
+from app.mcp.notify import notify_chat_synced, notify_memories_staged
 from app.mcp.oauth import challenge, oauth_urls
 from app.mcp.schemas import Checkpoint, ConversationTurns, Query, Sources, TopK
 from app.services.oauth_service import SCOPE_READ, SCOPE_SYNC
@@ -255,6 +256,11 @@ def create_mcp_bridge(config, session_factory):
                     outcome = await apply_checkpoint(
                         db, user_id=user_id, external_session_id=session_id, checkpoint=checkpoint,
                     )
+                    if outcome["status"] == "applied":
+                        await notify_memories_staged(
+                            db, user_id, count=int(outcome.get("memories_staged") or 0),
+                            dedupe_key=f"memory_staged:checkpoint:{result['conversation_id']}:{outcome.get('covered_turns')}",
+                        )
         except Exception as exc:
             audit_log.warning("checkpoint_failed user=%s err=%s", user_id, type(exc).__name__)
             return {"status": "error", "message": SAVE_FAILED}
@@ -280,6 +286,7 @@ def create_mcp_bridge(config, session_factory):
                     )
                 except SyncRejected as exc:
                     raise ToolError(str(exc)) from exc
+                await notify_chat_synced(db, user_id, result)
         changed = result["status"] == "ok" and (result["appended_turns"] or result["confirmed_turns"])
         if changed and result["conversation_sync"].get("memory_source") == "internal":
             schedule_internal_memory_pass(session_factory, user_id=user_id, conversation_id=result["conversation_id"])

@@ -17,6 +17,7 @@ from app.models.question import ReviewSchedule
 from app.models.user import User
 from app.ai.factory import AIProviderFactory
 from app.services.learning_snapshot_service import build_learning_snapshot
+from app.services.notification_service import record_notification
 
 router = APIRouter()
 
@@ -212,7 +213,7 @@ async def get_daily_intervention(
         completion_rate,
     )
 
-    return _build_template_report(
+    report = _build_template_report(
         target_date=target_date,
         today_minutes=stats["today_minutes"],
         pomodoro_count=stats["pomodoro_count"],
@@ -222,6 +223,14 @@ async def get_daily_intervention(
         due_review_count=stats["due_review_count"],
         risk_level=risk,
     )
+    if days_offset == 0 and report.should_push:
+        # One bell entry per day and risk level, however often the app checks.
+        await record_notification(
+            db, user_id, kind="progress", title=report.push_title, body=report.push_body,
+            route="/eda?tab=intervention", action_label="查看详情",
+            dedupe_key=f"progress:{report.date}:{report.risk_level}",
+        )
+    return report
 
 
 @router.post("/daily/generate", response_model=DailyInterventionReport)

@@ -22,6 +22,7 @@ from app.models.chat import ChatMessage
 from app.models.external_chat import ExternalChatCheckpoint, ExternalChatSession
 from app.models.learning_event import LearningEvent
 from app.models.memory import UserMemory
+from app.models.notification import UserNotification
 from app.models.question import ReviewSchedule
 from app.models.user import User
 from app.services import external_chat_service
@@ -234,6 +235,32 @@ class MCPTransportTests(TransportCase):
             self.assertEqual(await db.scalar(select(func.count()).select_from(ExternalChatSession)), 1)
             self.assertEqual(await db.scalar(select(func.count()).select_from(ChatMessage)), 4)
 
+    async def test_each_chat_keeps_one_bell_entry_that_a_sync_with_new_turns_refreshes(self):
+        first, second = ("What is a bond?", "A loan."), ("And a stock?", "A share of ownership.")
+
+        async def bell():
+            async with self.sessions() as db:
+                return (await db.scalars(select(UserNotification).where(UserNotification.kind == "chatgpt_sync"))).all()
+
+        async with self.client() as http:
+            await self.call(http, "sync_conversation", self.window(first, second), session="chat-1")
+            (entry,) = await bell()
+            async with self.sessions() as db:
+                conversation_id = await db.scalar(select(ExternalChatSession.conversation_id))
+            self.assertEqual((entry.body, entry.route, entry.read_at),
+                             ("本次新增 2 轮，现在共 2 轮。", f"/conversations/{conversation_id}", None))
+            self.assertTrue(entry.title.startswith("ChatGPT 对话已同步："))
+            async with self.sessions.begin() as db:
+                await db.execute(update(UserNotification).values(read_at=entry.created_at))
+
+            await self.call(http, "sync_conversation", self.window(first, second), session="chat-1")
+            (unchanged,) = await bell()
+            self.assertIsNotNone(unchanged.read_at)  # nothing new: the read entry stays read
+
+            await self.call(http, "sync_conversation", self.window(second, ("And a fund?", "A pool.")), session="chat-1")
+            (refreshed,) = await bell()
+            self.assertEqual((refreshed.id, refreshed.body, refreshed.read_at), (entry.id, "本次新增 1 轮，现在共 3 轮。", None))
+
     async def test_sync_conversation_outside_a_chatgpt_chat_explains_itself(self):
         async with self.client() as http:
             error, text = await self.call(http, "sync_conversation", self.window(("q", "a")))
@@ -414,6 +441,9 @@ class CheckpointToolTests(TransportCase):
         self.assertEqual(len(await self.rows(ExternalChatCheckpoint)), 1)
         events = await self.rows(LearningEvent, LearningEvent.event_type == "ai.question.asked")
         self.assertEqual([event.source for event in events], ["chatgpt_checkpoint"])
+        bells = {bell.kind: bell for bell in await self.rows(UserNotification)}
+        self.assertEqual(set(bells), {"chatgpt_sync", "memory"})
+        self.assertEqual((bells["memory"].title, bells["memory"].route), ("从 ChatGPT 对话里整理出 2 条待确认记忆", "/memory"))
         await chat_turn_enrichment_runner.drain(10)
         self.assertEqual(self.provider_calls, [])
 

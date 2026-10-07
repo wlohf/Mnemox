@@ -8,6 +8,7 @@ from app.models.external_chat import (  # noqa: F401
     ExternalChatTurn,
 )
 from app.models.oauth import OAuthAuthorization, OAuthGrant, OAuthToken  # noqa: F401
+from app.models.notification import UserNotification  # noqa: F401
 from app.models.material import Material, Chapter  # noqa: F401
 from app.models.goal import Goal, Task  # noqa: F401
 from app.models.session import StudySession, Conversation  # noqa: F401

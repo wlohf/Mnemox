@@ -28,6 +28,7 @@ from app.models.pomodoro import Pomodoro
 from app.models.question import Question, ReviewSchedule, WrongQuestion
 from app.models.user import User
 from app.services.knowledge_source_service import register_material_source, register_note_source
+from app.services.notification_service import record_notification
 from app.utils.utc import to_utc_iso, utc_now_db
 
 router = APIRouter()
@@ -576,7 +577,7 @@ async def get_version(_current_user: User = Depends(get_current_user)):
 
 
 @router.get("/update-check", response_model=UpdateInfoOut)
-async def check_update(_current_user: User = Depends(get_current_user)):
+async def check_update(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
     """
     检查是否有新版本。
     需要配置 APP_UPDATE_MANIFEST_URL 指向 JSON 清单，例如：
@@ -620,6 +621,12 @@ async def check_update(_current_user: User = Depends(get_current_user)):
         payload.get("download_url")
     )
     has_update = _is_newer(latest_version, settings.APP_VERSION)
+    if has_update:
+        await record_notification(
+            db, int(current_user.id), kind="app_update", title=f"Mnemox v{latest_version[:40]} 已发布",
+            body="可以在「设置 · 系统与更新」中查看更新说明并安装。", action_label="查看",
+            dedupe_key=f"app_update:{latest_version[:60]}",
+        )
 
     return UpdateInfoOut(
         has_update=has_update,

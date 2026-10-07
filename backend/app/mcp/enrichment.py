@@ -13,11 +13,17 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.chat import ChatConversation, ChatMessage
+from app.mcp.notify import notify_memories_staged
 from app.models.learning_event import EventType
+from app.models.memory import UserMemory
 from app.services.background_runner import chat_turn_enrichment_runner
 from app.services.event_tracker import EventTracker
 from app.services.external_chat_settings_service import get_memory_source
-from app.services.memory_service import run_conversation_reflection, upsert_user_memories_from_turn
+from app.services.memory_service import (
+    STAGED_REVIEW_STATUS,
+    run_conversation_reflection,
+    upsert_user_memories_from_turn,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +63,16 @@ async def _step(db: AsyncSession, name: str, work: Callable[[], Awaitable[object
         return "failed"
 
 
+async def _staged_memories(db: AsyncSession, user_id: int) -> tuple[int, int]:
+    """How many memories wait for the user's confirmation, and the newest such row (a per-pass identity)."""
+    count, newest = (await db.execute(
+        select(func.count(), func.max(UserMemory.id)).where(
+            UserMemory.user_id == user_id, UserMemory.review_status == STAGED_REVIEW_STATUS,
+        )
+    )).one()
+    return int(count or 0), int(newest or 0)
+
+
 async def _record_activity(db: AsyncSession, user_id: int, conversation_id: int) -> None:
     stored_turns = await db.scalar(
         select(func.count()).select_from(ChatMessage).where(
@@ -84,13 +100,20 @@ async def run_internal_memory_pass(session_factory, *, user_id: int, conversatio
         if exchange is None:
             return {"skipped": "no_exchange"}
         user_message, assistant_reply = exchange
-        return {
+        staged_before, _ = await _staged_memories(db, user_id)
+        outcome = {
             "memory": await _step(db, "memory", lambda: upsert_user_memories_from_turn(
                 conversation_id, user_message, assistant_reply, db, user_id=user_id)),
             "reflection": await _step(db, "reflection", lambda: run_conversation_reflection(
                 conversation_id, db, user_id=user_id)),
             "activity": await _step(db, "activity", lambda: _record_activity(db, user_id, conversation_id)),
         }
+        staged_after, newest = await _staged_memories(db, user_id)
+        if staged_after > staged_before:
+            outcome["notification"] = await _step(db, "notification", lambda: notify_memories_staged(
+                db, user_id, count=staged_after - staged_before,
+                dedupe_key=f"memory_staged:chatgpt:{conversation_id}:{newest}"))
+        return outcome
 
 
 def schedule_internal_memory_pass(session_factory, *, user_id: int, conversation_id: int) -> asyncio.Task[None]:
