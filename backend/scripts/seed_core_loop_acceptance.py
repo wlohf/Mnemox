@@ -51,13 +51,16 @@ async def seed(username: str, run_dir: Path) -> dict:
                 db.add(pref)
             pref.analysis_enabled, pref.graph_enabled, pref.consume_enabled = True, False, True
             cutoff = utc_now_db() - timedelta(days=2)
-            db.add(Pomodoro(user_id=user.id, time_basis='utc', record_origin='recorded',
+            historical_focus = Pomodoro(user_id=user.id, time_basis='utc', record_origin='recorded',
                 started_at=cutoff-timedelta(minutes=25), ended_at=cutoff,
                 created_at=cutoff-timedelta(minutes=25), duration=25, planned_duration=25,
-                actual_duration=25, completed=True, note='验收夹具：先画图再学习矩阵'))
+                actual_duration=25, completed=True, note='验收夹具：先画图再学习矩阵')
+            db.add(historical_focus)
             await db.flush()
             live, _ = await refresh_experiences(db, user.id, now=cutoff)
-            evidence = live[0]
+            # The plan flow already created today's task/reflection. They were not
+            # known at this deliberately historical discovery cutoff.
+            evidence = next(row for row in live if row.source_key == f'pomodoro:{historical_focus.id}')
             candidate = Candidate(statement='验收夹具：画图后可能更容易完成矩阵任务',
                 context='受控的矩阵学习情境',
                 support=[{'id': evidence.id, 'version': evidence.source_version, 'quote': 'completed'}],
@@ -65,7 +68,7 @@ async def seed(username: str, run_dir: Path) -> dict:
                 prospective_test={'scope': [], 'outcome': {'field': 'outcome', 'op': 'eq', 'value': 'completed'},
                                   'description': '未来完成记录'})
             saved = await save_candidates(db, user.id, CandidateBatch(candidates=[candidate]),
-                live, cutoff=cutoff, model='controlled-browser-fixture')
+                [evidence], cutoff=cutoff, model='controlled-browser-fixture')
             hypothesis = await db.get(BehavioralHypothesis, saved['accepted'][0])
             nudge = await create_coach_nudge(db, user.id, event_id=None,
                 skill_id='restart_after_interruption', policy={},
