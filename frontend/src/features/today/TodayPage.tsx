@@ -131,9 +131,11 @@ export function TodayPage() {
     <div className={s.page}>
       <Greeting data={data} />
       <OneThing data={data} current={current} pick={pick} onPick={() => setPick(p => p + 1)} activeCite={activeCite} onCite={openCite} />
-      <Queue data={data} />
-      <Drafts data={data} onCite={openCite} />
-      <DailyQuote data={data} />
+      <div className={s.below}>
+        <Queue data={data} />
+        <Drafts data={data} onCite={openCite} />
+        <DailyQuote data={data} />
+      </div>
       <Composer context={current?.title} />
     </div>
   )

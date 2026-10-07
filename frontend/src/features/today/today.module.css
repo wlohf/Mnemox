@@ -259,6 +259,18 @@
   flex: 1;
 }
 
+/* ---------------- Below the one thing: one column, same rhythm as the old grid ---------------- */
+.below {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  margin-top: 2.25rem;
+  min-width: 0;
+}
+.below > * {
+  margin-top: 0 !important;
+}
+
 /* ---------------- Grid below ---------------- */
 .grid {
   display: grid;
