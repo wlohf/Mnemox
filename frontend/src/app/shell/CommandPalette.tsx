@@ -20,7 +20,7 @@ import { Kbd } from '../../ui'
 import { useThemeStore } from '../../stores/themeStore'
 import type { Conversation } from '../../services/conversationApi'
 import { getConversationPath } from '../../services/conversationRoute'
-import { ALL_NAV, EXTRA_DESTINATIONS } from '../nav'
+import { EXTRA_DESTINATIONS, PAGE_DESTINATIONS } from '../nav'
 import { useShell } from './shellStore'
 import s from './command.module.css'
 
@@ -72,7 +72,7 @@ export function CommandPalette() {
       { id: 'a-ai', group: '操作', label: 'AI 模型与联网搜索', icon: <Settings />, keywords: 'provider model 模型 api key 搜索', run: () => shell.openSettings('ai') },
       { id: 'a-prompts', group: '操作', label: '编辑提示词', icon: <Settings />, keywords: 'prompt 提示词 模板', run: () => shell.openSettings('prompts') },
     ]
-    const pages: Cmd[] = [...ALL_NAV.map(n => ({ path: n.path, label: n.label, icon: n.icon, keywords: '' })), ...EXTRA_DESTINATIONS].map(
+    const pages: Cmd[] = [...PAGE_DESTINATIONS, ...EXTRA_DESTINATIONS].map(
       d => ({ id: `p-${d.path}`, group: '前往', label: d.label, icon: d.icon, keywords: d.keywords, run: go(d.path) }),
     )
     const convs = (qc.getQueryData<Conversation[]>(['conversations', '', 'all']) ?? []).slice(0, 8).map(c => ({

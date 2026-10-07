@@ -474,6 +474,64 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.hubTabs {
+  display: flex;
+  align-items: center;
+  gap: 0.125rem;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.hubTabs::-webkit-scrollbar {
+  display: none;
+}
+.hubLabel {
+  flex: none;
+  color: var(--mx-text-3);
+  font-size: var(--mx-type-meta);
+}
+.hubChevron {
+  flex: none;
+  width: 0.875rem;
+  height: 0.875rem;
+  margin-right: 0.25rem;
+  color: var(--mx-text-4);
+}
+.hubTab {
+  flex: none;
+  height: 1.875rem;
+  padding: 0 0.625rem;
+  border: 0;
+  border-radius: var(--mx-r-control, 8px);
+  background: transparent;
+  color: var(--mx-text-2);
+  font: inherit;
+  font-size: var(--mx-type-meta);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hubTab:hover {
+  background: var(--mx-hover);
+  color: var(--mx-text);
+}
+.hubTab[aria-current='page'] {
+  background: var(--mx-surface);
+  color: var(--mx-text);
+  font-weight: 600;
+  box-shadow:
+    var(--mx-shadow-xs),
+    inset 0 0 0 1px var(--mx-border);
+}
+.hubTab:focus-visible {
+  outline: 2px solid var(--mx-ink);
+  outline-offset: 1px;
+}
+@media (max-width: 540px) {
+  .hubLabel,
+  .hubChevron {
+    display: none;
+  }
+}
 .titleActions,
 .topbarSlot {
   display: flex;

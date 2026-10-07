@@ -11,7 +11,9 @@ import { getDueReviewCount } from '../../services/reviewApi'
 import { listAgentMemoryCandidates } from '../../services/agentApi'
 import { listConversations } from '../../services/conversationApi'
 import { getConversationPath } from '../../services/conversationRoute'
-import { NAV_GROUPS, PRIMARY_NAV, isEntryActive, type NavEntry } from '../nav'
+import { HUB_NAV, PRIMARY_NAV, isEntryActive, type NavEntry } from '../nav'
+import { getDailyStats } from '../../services/pomodoroApi'
+import { accountAgeDays } from './globalBehaviours'
 import { qk } from '../queryClient'
 import { useShell } from './shellStore'
 import s from './shell.module.css'
@@ -22,13 +24,20 @@ function formatClock(seconds: number) {
   return `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
 }
 
-function useNavBadges(enabled: boolean) {
+function useNavBadges(enabled: boolean, createdAt: string | undefined) {
   const review = useQuery({ queryKey: qk.reviewDue, queryFn: getDueReviewCount, enabled, refetchInterval: 5 * 60_000 })
   const memory = useQuery({ queryKey: qk.memoryCandidates, queryFn: listAgentMemoryCandidates, enabled, staleTime: 60_000 })
+  const week = useQuery({ queryKey: qk.pomodoroDaily(7), queryFn: () => getDailyStats(7), enabled, staleTime: 60_000 })
+  const reviewDue = review.data ?? 0
+  const memories = memory.data ?? []
+  // Insights stay out of a newcomer's way until there is something to look at.
+  const hasData = reviewDue > 0 || memories.length > 0
+    || (week.data ?? []).some(day => (day.total_minutes ?? 0) > 0)
+    || (accountAgeDays(createdAt) ?? 0) >= 7
   return {
-    reviewDue: review.data ?? 0,
-    wrongDue: 0,
-    memoryPending: (memory.data ?? []).filter(c => (c.review_status ?? c.status) === 'staged').length,
+    reviewDue,
+    memoryPending: memories.filter(c => (c.review_status ?? c.status) === 'staged').length,
+    hasData,
   }
 }
 
@@ -39,7 +48,7 @@ export function Sidebar({ ready, inert }: { ready: boolean; inert?: boolean }) {
   const logout = useAuthStore(st => st.logout)
   const collapsed = useShell(st => st.sidebarCollapsed)
   const { toggleSidebar, setCommandOpen, setMobileNav, openSettings, setOnboardingOpen, setConflictsOpen } = useShell()
-  const badges = useNavBadges(ready)
+  const badges = useNavBadges(ready, user?.created_at)
   const recents = useQuery({
     queryKey: qk.conversations(),
     queryFn: () => listConversations(),
@@ -134,12 +143,9 @@ export function Sidebar({ ready, inert }: { ready: boolean; inert?: boolean }) {
             </div>
           )}
         </div>
-        {NAV_GROUPS.map(g => (
-          <div key={g.key} className={s.navGroup}>
-            <div className={s.navLabel}>{g.label}</div>
-            {g.items.map(item)}
-          </div>
-        ))}
+        <div className={s.navGroup}>
+          {HUB_NAV.filter(hub => !hub.needsData || badges.hasData || isEntryActive(pathname, hub)).map(item)}
+        </div>
       </nav>
 
       <FocusDock onOpen={() => go('/pomodoro')} />

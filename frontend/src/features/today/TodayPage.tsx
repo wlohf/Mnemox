@@ -210,7 +210,7 @@ function TodayStatus({ data }: { data: Data }) {
   if (data.plan.minimumDone) return <>今天的最小一步已经完成。</>
   if (total === 0) return <>今天还没有安排。</>
   if (done === total) return <>今天的安排都完成了。</>
-  return <>今天完成 <b>{done} / {total}</b> 件。</>
+  return <>{`今天完成 ${done} / ${total} 件。`}</>
 }
 
 function RhythmLine({ data }: { data: Data }) {
@@ -218,11 +218,12 @@ function RhythmLine({ data }: { data: Data }) {
   if (!d) return null
   const days = data.week.data ?? []
   const activeDays = days.filter(x => (x.total_minutes ?? 0) > 0).length
+  const minutes = Math.round(d.today_study_minutes)
   return (
     <p className={s.rhythmLine}>
-      今日专注 <span className="mx-num">{Math.round(d.today_study_minutes)}</span> 分钟 · 待复习{' '}
-      <span className="mx-num">{d.due_review_count}</span> 项
-      {days.length > 0 && <> · 本周学习 <span className="mx-num">{activeDays}</span> / 7 天</>}
+      {days.length > 0
+        ? `今日专注 ${minutes} 分钟 · 待复习 ${d.due_review_count} 项 · 本周学习 ${activeDays} / 7 天`
+        : `今日专注 ${minutes} 分钟 · 待复习 ${d.due_review_count} 项`}
     </p>
   )
 }
@@ -298,7 +299,7 @@ function OneThing({ data, current, pick, onPick, activeCite, onCite }: {
             </Button>
           ))}
           <Button size="sm" variant="ghost" icon={<Timer />} onClick={() => navigate('/pomodoro')}>
-            再{focusLabel}
+            {`再专注 ${focusMinutes} 分钟`}
           </Button>
         </div>
       </section>

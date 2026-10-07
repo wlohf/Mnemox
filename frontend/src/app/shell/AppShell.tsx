@@ -1,11 +1,11 @@
 import { Suspense, lazy, useEffect, type ReactNode } from 'react'
-import { Outlet, useLocation } from 'react-router-dom'
+import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { ChevronRight, CloudOff, Maximize2, Menu, Minimize2, Moon, PanelLeft, PanelRight, Sun } from 'lucide-react'
 import { Button, IconButton, Skeleton } from '../../ui'
 import { useThemeStore } from '../../stores/themeStore'
 import { tr, useLocaleStore } from '../../i18n'
 import { useSyncStatus } from '../../sync/useSyncStatus'
-import { findActiveEntry, groupOf } from '../nav'
+import { findActiveEntry, findActiveTab } from '../nav'
 import { useBackendReady } from '../useBackendReady'
 import { useChrome, useShell } from './shellStore'
 import { Sidebar } from './Sidebar'
@@ -53,18 +53,27 @@ function useShellShortcuts() {
   }, [])
 }
 
+/** On a hub page (复习 / 资料 / 计划 / 洞察) the top bar shows its tabs; elsewhere the page title. */
 function Breadcrumbs({ title }: { title?: ReactNode }) {
   const { pathname } = useLocation()
+  const navigate = useNavigate()
   const entry = findActiveEntry(pathname)
-  const group = entry ? groupOf(entry) : undefined
+  const tab = findActiveTab(pathname, entry)
+  if (entry?.tabs && tab) {
+    return (
+      <nav className={s.hubTabs} aria-label={entry.label}>
+        <span className={s.hubLabel}>{entry.label}</span>
+        <ChevronRight aria-hidden className={s.hubChevron} />
+        {entry.tabs.map(t => (
+          <button key={t.path} type="button" className={s.hubTab} aria-current={t === tab ? 'page' : undefined} onClick={() => navigate(t.path)}>
+            {t.label}
+          </button>
+        ))}
+      </nav>
+    )
+  }
   return (
     <nav className={s.crumbs} aria-label="位置">
-      {group && (
-        <>
-          <span>{group.label}</span>
-          <ChevronRight aria-hidden />
-        </>
-      )}
       <strong>{title ?? entry?.label ?? 'Mnemox'}</strong>
     </nav>
   )
