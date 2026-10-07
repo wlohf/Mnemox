@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.coach import CoachActionAttempt, CoachNudge
@@ -132,20 +132,24 @@ async def get_coach_nudge_replay(
         if item.get("linked_event_id") is not None
     }
 
-    # Coach lifecycle rows carry the nudge/attempt ID in a compact payload.
-    # JSON filtering differs between SQLite and PostgreSQL, so keep the query
-    # portable and bound the scan to the post-nudge window for this beta API.
+    # Filter before limiting: unrelated events must not hide a later result.
+    # SQLAlchemy JSON string access works on SQLite and PostgreSQL alike.
+    related_conditions = [LearningEvent.event_data["nudge_id"].as_string() == nudge.id]
+    if attempt_ids:
+        related_conditions.extend([
+            LearningEvent.event_data["coach_action_attempt_id"].as_string().in_(attempt_ids),
+            LearningEvent.event_data["attribution"]["attempt_id"].as_string().in_(attempt_ids),
+        ])
+    if linked_event_ids:
+        related_conditions.append(LearningEvent.id.in_(linked_event_ids))
     result = await db.execute(
         select(LearningEvent)
-        .where(
-            LearningEvent.user_id == int(user_id),
-            LearningEvent.timestamp >= (nudge.created_at or datetime.min),
-        )
-        .order_by(LearningEvent.timestamp.asc(), LearningEvent.id.asc())
+        .where(LearningEvent.user_id == int(user_id), or_(*related_conditions))
+        .order_by(LearningEvent.timestamp.desc(), LearningEvent.id.desc())
         .limit(500)
     )
     timeline: list[dict[str, Any]] = []
-    for event in result.scalars().all():
+    for event in reversed(result.scalars().all()):
         payload = event.event_data if isinstance(event.event_data, dict) else {}
         attribution = payload.get("attribution") if isinstance(payload.get("attribution"), dict) else {}
         related = (
@@ -156,7 +160,11 @@ async def get_coach_nudge_replay(
         )
         if related:
             timeline.append(learning_event_to_dict(event))
+    from app.services.coach_understanding_service import coach_understanding_replay
+
+    understanding = await coach_understanding_replay(db, user_id, nudge, timeline, attempts)
     return {
+        "understanding": understanding,
         "nudge": _nudge_summary(nudge),
         "trigger_event_id": nudge.event_id,
         "attempts": attempts,
@@ -198,6 +206,9 @@ async def start_coach_action_attempt(
     never treats navigation alone as a completed learning action.
     """
 
+    from app.utils.mutation_lock import lock_user_mutation
+
+    await lock_user_mutation(db, user_id)
     nudge = await db.scalar(
         select(CoachNudge).where(
             CoachNudge.id == str(nudge_id),
@@ -289,6 +300,9 @@ async def bind_coach_attempt_to_domain_event(
     clean_id = str(attempt_id or "").strip()
     if not clean_id:
         return None
+    from app.utils.mutation_lock import lock_user_mutation
+
+    await lock_user_mutation(db, int(user_id))
     attempt = await get_coach_action_attempt(db, int(user_id), clean_id)
     if not attempt:
         raise ValueError("Coach 行动尝试不存在或无权访问")
@@ -300,6 +314,11 @@ async def bind_coach_attempt_to_domain_event(
     )
     if not nudge:
         raise ValueError("关联的 Coach nudge 不存在")
+    event = await db.scalar(select(LearningEvent).where(
+        LearningEvent.id == int(event_id), LearningEvent.user_id == int(user_id),
+        LearningEvent.event_type == str(event_type)))
+    if event is None:
+        raise ValueError("学习事件不存在、类型不匹配或无权访问")
     if not _attempt_accepts_domain_event(attempt, str(event_type)):
         raise ValueError("该 Coach 建议不能归因到此学习行为")
 
@@ -413,6 +432,9 @@ async def sync_attempt_from_feedback(
 async def expire_due_coach_nudges(db: AsyncSession, user_id: int, *, now: datetime | None = None) -> int:
     """Close stale nudges without pretending that silence is negative feedback."""
 
+    from app.utils.mutation_lock import lock_user_mutation
+
+    await lock_user_mutation(db, user_id)
     current = to_db_utc(now) if now is not None else utc_now_db()
     result = await db.execute(
         select(CoachNudge).where(

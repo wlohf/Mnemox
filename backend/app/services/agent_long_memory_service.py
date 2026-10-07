@@ -294,7 +294,7 @@ async def upsert_agent_memory(
     await db.flush()
     await db.refresh(row)
     if record_declaration:
-        await record_automatic_memory_declaration(
+        declaration = await record_automatic_memory_declaration(
             db,
             memory=row,
             user_id=user_id,
@@ -302,6 +302,10 @@ async def upsert_agent_memory(
             model_version=declaration_model_version,
             observed_at=now,
         )
+        if declaration.memory_id != row.id:
+            current_row = await db.get(UserMemory, int(declaration.memory_id))
+            if current_row is not None:
+                return current_row
     return row
 
 

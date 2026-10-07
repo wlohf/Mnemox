@@ -51,6 +51,10 @@ async def create_coach_nudge(
     result: CoachSkillResult,
     nudge_id: str | None = None,
 ) -> dict[str, Any]:
+    from app.services.coach_understanding_service import snapshot_coach_understanding
+
+    understanding_snapshot = await snapshot_coach_understanding(
+        db, user_id, (result.explainability or {}).get("sources") or [])
     experiment = build_coach_experiment_assignment(user_id)
     nudge = CoachNudge(
         id=str(nudge_id or f"cn_{uuid4().hex[:24]}")[:40],
@@ -67,6 +71,7 @@ async def create_coach_nudge(
         draft=result.draft,
         explainability={
             **(result.explainability or {}),
+            "understanding_snapshot": understanding_snapshot,
             "policy": {
                 "reason": policy.get("reason"),
                 "evidence": policy.get("evidence") or [],

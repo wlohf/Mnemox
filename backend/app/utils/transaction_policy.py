@@ -26,6 +26,10 @@ class TransactionOwner:
 
 
 TRANSACTION_OWNERS: dict[str, TransactionOwner] = {
+    "app.services.agent_memory_learning_service.run_agent_memory_learning_if_due": TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        "Owns a separate short session for scheduled learning and commits its checkpoint before releasing the per-user lock; never commits the caller session.",
+    ),
     "app.services.understanding_runtime.transaction": TransactionOwner(
         TransactionOwnerKind.INDEPENDENT_WORKER,
         "Owns short AgentJob leases, reservations and source-fenced results; external model/graph I/O is outside transactions.",

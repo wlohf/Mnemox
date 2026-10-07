@@ -20,6 +20,7 @@ from app.services.note_retriever import NoteRetriever
 from app.services.agent_long_memory_service import get_core_profile
 from app.services.agent_memory_learning_service import run_agent_memory_learning_if_due
 from app.utils.error_safety import safe_exception_summary
+from app.utils.utc import to_db_utc, utc_now_db
 
 logger = logging.getLogger(__name__)
 CONFIRMED_REVIEW_STATUS = "confirmed"
@@ -165,7 +166,7 @@ async def _agent_feedback_scores(db: AsyncSession, user_id: int, goal_ids: list[
             UserMemory.user_id == user_id,
             UserMemory.status == "active",
             UserMemory.review_status == CONFIRMED_REVIEW_STATUS,
-            or_(UserMemory.expires_at.is_(None), UserMemory.expires_at > datetime.now()),
+            or_(UserMemory.expires_at.is_(None), UserMemory.expires_at > utc_now_db()),
             UserMemory.category == "agent_feedback",
         )
         .order_by(UserMemory.last_seen_at.desc(), UserMemory.id.desc())
@@ -386,7 +387,7 @@ async def build_goal_context(
 ) -> dict[str, Any]:
     """Build the user-scoped Agent home context around one selected goal."""
 
-    current = now or datetime.now()
+    current = to_db_utc(now) if now is not None else utc_now_db()
     try:
         await run_agent_memory_learning_if_due(db, user_id, now=current, interval_hours=6)
     except Exception as exc:

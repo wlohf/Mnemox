@@ -1,12 +1,14 @@
 import tempfile
 import unittest
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.database import Base
 from app.models.goal import Goal, Task
+from app.models.memory import UserMemory
 from app.models.note import Note, NoteLink
 from app.models.user import User
 from app.services.goal_context_service import build_goal_context
@@ -104,6 +106,50 @@ class GoalContextServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(context["today_focus"]["title"], "Owner task")
         note_titles = {item["title"] for item in context["supporting_context"]["notes"]}
         self.assertNotIn("Other note", note_titles)
+
+
+    async def test_aware_now_uses_utc_day_and_naive_database_timestamps(self):
+        user_id = await self._create_user("aware_clock")
+        async with self.sessionmaker() as session:
+            goal = Goal(user_id=user_id, title="UTC boundary", status="active",
+                        updated_at=datetime(2030, 1, 1, 12))
+            session.add(goal)
+            await session.flush()
+            goal_id = int(goal.id)
+            session.add(Task(goal_id=goal_id, title="UTC today task", status="pending",
+                             planned_date=date(2030, 1, 1)))
+            await session.commit()
+        # Local January 2 is still January 1 in the canonical database clock.
+        local_now = datetime(2030, 1, 2, 0, 30, tzinfo=timezone(timedelta(hours=8)))
+        async with self.sessionmaker() as session:
+            context = await build_goal_context(session, user_id, goal_id=goal_id, now=local_now)
+        self.assertEqual(context["date"], "2030-01-01")
+        self.assertEqual(context["active_goal"]["progress"]["today_task_count"], 1)
+        self.assertEqual(context["today_focus"]["title"], "UTC today task")
+        self.assertFalse(context["risk_flags"]["goal_stale"])
+
+    async def test_host_local_clock_does_not_expire_utc_feedback_early(self):
+        user_id = await self._create_user("local_clock")
+        utc_now = datetime(2030, 1, 1, 23, 30)
+        async with self.sessionmaker() as session:
+            first = Goal(user_id=user_id, title="Earlier fallback goal", status="active", updated_at=utc_now)
+            preferred = Goal(user_id=user_id, title="Preferred UTC goal", status="active", updated_at=utc_now)
+            session.add_all([first, preferred])
+            await session.flush()
+            preferred_id = int(preferred.id)
+            session.add(UserMemory(user_id=user_id, memory_key="utc_goal_feedback",
+                memory_value="Preferred UTC goal", category="agent_feedback", status="active",
+                review_status="confirmed", expires_at=utc_now + timedelta(hours=1)))
+            await session.commit()
+        # Simulate a UTC+8 host while preserving the actual UTC instant.
+        with patch("app.services.goal_context_service.datetime") as local_datetime, patch(
+            "app.services.goal_context_service.utc_now_db", return_value=utc_now
+        ):
+            local_datetime.now.return_value = utc_now + timedelta(hours=8)
+            async with self.sessionmaker() as session:
+                context = await build_goal_context(session, user_id)
+        self.assertEqual(context["date"], "2030-01-01")
+        self.assertEqual(context["active_goal"]["id"], preferred_id)
 
 
 if __name__ == "__main__":

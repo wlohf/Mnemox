@@ -15,6 +15,7 @@ from app.models.coach import CoachNudge
 from app.models.learning_event import LearningEvent
 from app.services.coach_learning_service import record_skill_feedback
 from app.services.learning_event_service import CanonicalEventType, record_coach_nudge_event
+from app.utils.mutation_lock import lock_user_mutation
 from app.utils.utc import to_utc_iso, utc_now_db
 
 
@@ -93,6 +94,27 @@ async def record_coach_feedback(
     if outcome not in COACH_FEEDBACK_OUTCOMES:
         raise ValueError("不支持的反馈类型")
 
+    # Match start_action's lock order before touching a nudge or its stats.
+    # The event ledger dedupes every outcome, including snoozes and ratings.
+    await lock_user_mutation(db, user_id)
+    event_type = _feedback_event_type(outcome)
+    existing_event = await db.scalar(select(LearningEvent).where(
+        LearningEvent.user_id == user_id,
+        LearningEvent.source == "coach",
+        LearningEvent.event_type == event_type,
+        LearningEvent.dedupe_key == f"{event_type}:{nudge_id}:{outcome}",
+    ))
+    if existing_event is not None:
+        nudge = await db.scalar(select(CoachNudge).where(
+            CoachNudge.id == nudge_id, CoachNudge.user_id == user_id))
+        if nudge is None:
+            raise ValueError("Coach nudge 不存在或无权访问")
+        return {
+            "ok": True, "nudge_id": nudge.id, "status": nudge.status,
+            "idempotent": True, "learning_stats": None,
+            "understanding_reassessment": (existing_event.event_data or {}).get("understanding_reassessment"),
+        }
+
     now = utc_now_db()
     target_status = _feedback_status(outcome)
     if outcome in IDEMPOTENT_FEEDBACK_OUTCOMES:
@@ -141,7 +163,7 @@ async def record_coach_feedback(
     # UserMemory: that would make a transient "later"/"dismissed" action look
     # like a durable fact about the learner.
     learning_stats = await record_skill_feedback(db, user_id, nudge, outcome)
-    await record_coach_nudge_event(
+    feedback_event = await record_coach_nudge_event(
         db,
         user_id,
         nudge,
@@ -175,7 +197,14 @@ async def record_coach_feedback(
             attribution=attribution,
         )
     await db.flush()
+    reassessment = None
+    if outcome not in {"accepted", "started", "later", "snoozed"}:
+        from app.services.coach_understanding_service import reassess_coach_feedback
+
+        reassessment = await reassess_coach_feedback(
+            db, user_id, nudge, int(feedback_event["id"]), outcome, attribution)
     return {
+        "understanding_reassessment": reassessment,
         "ok": True,
         "nudge_id": nudge.id,
         "status": nudge.status,
