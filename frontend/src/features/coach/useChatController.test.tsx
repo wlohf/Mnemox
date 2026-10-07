@@ -117,3 +117,25 @@ it('keeps the active stream when creating and routing to a new conversation', as
   expect(chat.messages.map(m => m.content)).toEqual(['新的问题', '完整回答'])
   expect(chat.messages[1].status).toBe('completed')
 })
+
+it('embedded (the orb quick chat): creates its conversation in place, never navigating', async () => {
+  const created = vi.fn()
+  const missing = vi.fn()
+  let embedded!: ReturnType<typeof useChatController>
+  function Embedded({ id }: { id: number | null }) {
+    embedded = useChatController(id, { embedded: true, newTitle: '随手问 · 10月7日', onConversationCreated: created, onConversationMissing: missing })
+    return null
+  }
+  router = createMemoryRouter([{ path: '/today', element: <Embedded id={null} /> }, { path: '/missing', element: <Embedded id={9} /> }],
+    { initialEntries: ['/today'] })
+  await act(async () => root.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>))
+  await act(async () => { await embedded.send('什么是导数？') })
+  expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ title: '随手问 · 10月7日' }))
+  expect(created).toHaveBeenCalledWith(2)
+  expect(router.state.location.pathname).toBe('/today')
+
+  api.get.mockRejectedValueOnce(new Error('对话不存在'))
+  await act(async () => { await router.navigate('/missing') })
+  expect(missing).toHaveBeenCalledTimes(1)
+  expect(router.state.location.pathname).toBe('/missing')
+})

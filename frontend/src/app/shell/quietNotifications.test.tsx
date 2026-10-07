@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { toast } from '../../ui'
 import type { CoachNudge } from '../../services/coachApi'
+import { useCompanion } from '../../features/companion/companionStore'
 import { accountAgeDays, shouldInterrupt, useCoachNudges, useDailyIntervention } from './globalBehaviours'
 
 const coach = vi.hoisted(() => ({
@@ -89,14 +90,26 @@ it('keeps an ordinary coach nudge in the bell without a popup or a "shown" mark'
   expect(refresh).toHaveBeenCalledWith({ queryKey: ['notifications'] })
 })
 
-it('pops an important nudge once with its actions for an established account', async () => {
+it('lets the coach orb say an important nudge once instead of popping it up', async () => {
   const info = vi.spyOn(toast, 'info').mockReturnValue('t')
+  useCompanion.setState({ enabled: true, speech: null, said: [] })
   await mount(<Coach />)
   await act(async () => { present(nudge('high')); present(nudge('high')) })
+  expect(info).not.toHaveBeenCalled()
+  expect(useCompanion.getState().speech).toMatchObject({ nudgeId: 'cn_1', title: '先做 10 分钟', actionLabel: '开始专注', route: '/pomodoro' })
+  expect(coach.markCoachNudgeShown).toHaveBeenCalledTimes(1)
+})
+
+it('falls back to a popup with its actions when the orb is switched off', async () => {
+  const info = vi.spyOn(toast, 'info').mockReturnValue('t')
+  useCompanion.setState({ enabled: false, speech: null, said: [] })
+  await mount(<Coach />)
+  await act(async () => present(nudge('high', 'cn_off')))
   expect(info).toHaveBeenCalledTimes(1)
   const [, options] = info.mock.calls[0]
   expect(options?.actions?.map(a => a.label)).toEqual(['开始专注', '稍后', '太打扰'])
-  expect(coach.markCoachNudgeShown).toHaveBeenCalledWith('cn_1')
+  expect(useCompanion.getState().speech).toBeNull()
+  useCompanion.setState({ enabled: true })
 })
 
 it('keeps even an important nudge quiet during a new account’s first week', async () => {

@@ -5,6 +5,7 @@ import { getCoachPreferences, updateCoachPreferences, type CoachPreferences } fr
 import { isDesktopCoachNotificationAvailable } from '../../../services/desktopCoach'
 import { qk } from '../../../app/queryClient'
 import { Group, Row, Rows, settingsStyles as s } from '../SettingsDialog'
+import { useCompanion } from '../../companion/companionStore'
 
 const CHANNELS = [
   { value: 'chat_inline', label: '对话里' },
@@ -23,6 +24,8 @@ function deviceZone(): string {
 
 export function CoachSection() {
   const qc = useQueryClient()
+  const orbEnabled = useCompanion(st => st.enabled)
+  const setOrbEnabled = useCompanion(st => st.setEnabled)
   const q = useQuery({ queryKey: qk.coachPreferences, queryFn: getCoachPreferences })
   const [draft, setDraft] = useState<Partial<CoachPreferences>>({})
   const [saving, setSaving] = useState(false)
@@ -68,6 +71,21 @@ export function CoachSection() {
 
   return (
     <>
+      <Group title="教练悬浮球" desc="页面角落那个会眨眼的小球。重要的提醒由它来说，点它可以随时提问。">
+        <Rows>
+          <div className={s.row}>
+            <div style={{ flex: 1 }}>
+              <SwitchField
+                label="显示教练悬浮球"
+                description="可以拖到屏幕任意一边。关掉后，重要提醒改为普通弹窗，所有提醒仍在铃铛里。"
+                checked={orbEnabled}
+                onCheckedChange={setOrbEnabled}
+              />
+            </div>
+          </div>
+        </Rows>
+      </Group>
+
       <Group title="主动提醒">
         <Rows>
           <div className={s.row}>

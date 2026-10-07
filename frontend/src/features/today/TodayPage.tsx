@@ -1,10 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
-  ArrowUp,
-  AtSign,
   BookOpenCheck,
   Check,
   CircleX,
@@ -13,7 +11,6 @@ import {
   Play,
   RefreshCw,
   Shuffle,
-  Sparkle,
   Target,
   Timer,
   X,
@@ -28,7 +25,6 @@ import {
   ProgressRing,
   Section,
   Skeleton,
-  cx,
   toast,
 } from '../../ui'
 import { useAuthStore } from '../../stores/authStore'
@@ -37,6 +33,7 @@ import { executeAgentAction, recordAgentActionFeedback } from '../../services/ag
 import { updateGoalTask } from '../../services/goalApi'
 import { usePageChrome, useShell } from '../../app/shell/shellStore'
 import { qk } from '../../app/queryClient'
+import { useCompanion } from '../companion/companionStore'
 import { EvidencePanel } from './EvidencePanel'
 import { useTodayData, type Candidate, type DraftCard, type QueueItem } from './useTodayData'
 import s from './today.module.css'
@@ -107,6 +104,11 @@ export function TodayPage() {
   })
 
   // The evidence rail stays closed until the learner asks "why" (a citation opens it).
+  const setCompanionContext = useCompanion(st => st.setContext)
+  useEffect(() => {
+    setCompanionContext(current?.title ?? null)
+    return () => setCompanionContext(null)
+  }, [current?.title, setCompanionContext])
 
   if (data.error) {
     return (
@@ -136,7 +138,6 @@ export function TodayPage() {
         <Drafts data={data} onCite={openCite} />
         <DailyQuote data={data} />
       </div>
-      <Composer context={current?.title} />
     </div>
   )
 }
@@ -617,65 +618,5 @@ function DailyQuote({ data }: { data: Data }) {
       {q.content}
       {q.author && <cite>— {q.author}</cite>}
     </blockquote>
-  )
-}
-
-/* ============================================================================
-   Composer — ask the coach with today's context attached
-   ========================================================================== */
-function Composer({ context }: { context?: string }) {
-  const navigate = useNavigate()
-  const [text, setText] = useState('')
-  const [withCtx, setWithCtx] = useState(true)
-  const ctxLabel = context
-  const send = () => {
-    const q = text.trim()
-    if (!q) return
-    const params = new URLSearchParams({ ask: q })
-    if (withCtx && ctxLabel) params.set('context', ctxLabel)
-    navigate(`/?${params.toString()}`)
-  }
-  return (
-    <div className={s.composerDock}>
-      <div className={s.composer}>
-        {withCtx && ctxLabel && (
-          <div className={s.composerCtx}>
-            <span className={s.ctxChip}>
-              <AtSign aria-hidden />
-              <span>{ctxLabel}</span>
-              <button type="button" aria-label="移除上下文" onClick={() => setWithCtx(false)}>
-                <X />
-              </button>
-            </span>
-            <span className={s.ctxHint}>已自动带上当前任务</span>
-          </div>
-        )}
-        <textarea
-          className={s.textarea}
-          rows={1}
-          aria-label="问教练"
-          placeholder={ctxLabel ? `问教练：关于「${ctxLabel.slice(0, 16)}」，我哪里还没想清楚？` : '问教练一个问题…'}
-          value={text}
-          onChange={e => setText(e.target.value)}
-          onKeyDown={e => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              send()
-            }
-          }}
-        />
-        <div className={s.composerBar}>
-          <button type="button" className={s.mode} onClick={() => navigate('/')}>
-            <Sparkle aria-hidden />
-            教练模式
-          </button>
-          <span className={s.spacer} />
-          <button type="button" className={cx(s.send)} disabled={!text.trim()} aria-label="发送" onClick={send}>
-            <ArrowUp />
-          </button>
-        </div>
-      </div>
-      <div className={s.composerFoot}>回答会标注来源；涉及写入的操作会先生成草案，由你确认。</div>
-    </div>
   )
 }

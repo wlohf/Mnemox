@@ -23,6 +23,7 @@ import { dismissOnboarding, getOnboardingStatus, checkSystemUpdate } from '../..
 import { qk, queryClient } from '../queryClient'
 import { routeWithCoachAttempt, safeInternalRoute } from '../coachRoutes'
 import { refreshNotifications } from '../../features/notifications/NotificationBell'
+import { useCompanion } from '../../features/companion/companionStore'
 import { useShell } from './shellStore'
 
 /*
@@ -95,6 +96,12 @@ export function useCoachNudges(ready: boolean) {
     void markCoachNudgeShown(nudge.id)
     const route = safeInternalRoute(nudge.route || nudge.suggested_action?.route)
     const inApp = () => {
+      // The coach orb says it in a speech bubble; a plain popup only when the orb is switched off.
+      const said = useCompanion.getState().say({
+        nudgeId: nudge.id, title: nudge.title, body: nudge.body,
+        route: route || null, actionLabel: nudge.suggested_action?.label || null,
+      })
+      if (said) return
       const signals = (nudge.explainability?.signals ?? []).slice(0, 2)
       toast.info(nudge.title, {
         id: `coach-${nudge.id}`,

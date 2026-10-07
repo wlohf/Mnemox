@@ -69,8 +69,20 @@ export interface SendOptions {
   projectId?: number | null
 }
 
-export function useChatController(conversationId: number | null) {
+/** Embedded use (the orb's quick chat): never navigates; reports the conversation it creates instead. */
+export interface ChatControllerOptions {
+  embedded?: boolean
+  /** Title for a conversation created on the first message. */
+  newTitle?: string
+  onConversationCreated?: (id: number) => void
+  /** The conversation could not be loaded (e.g. it was deleted). */
+  onConversationMissing?: () => void
+}
+
+export function useChatController(conversationId: number | null, options: ChatControllerOptions = {}) {
   const navigate = useNavigate()
+  const optionsRef = useRef(options)
+  optionsRef.current = options
   const qc = useQueryClient()
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [loadingConversation, setLoadingConversation] = useState(false)
@@ -121,6 +133,7 @@ export function useChatController(conversationId: number | null) {
       .then(detail => {
         if (cancelled || (abortRef.current && convRef.current === conversationId)) return
         setMessages(detail.messages.map(m => ({ role: m.role, content: m.content, image_data: m.image_data || undefined, status: m.status, turn_id: m.turn_id })))
+        if (optionsRef.current.embedded) return
         try {
           localStorage.setItem('chat_activeConversationId', String(conversationId))
         } catch {
@@ -129,6 +142,10 @@ export function useChatController(conversationId: number | null) {
       })
       .catch(err => {
         if (cancelled) return
+        if (optionsRef.current.embedded) {
+          optionsRef.current.onConversationMissing?.()
+          return
+        }
         toast.error(err instanceof Error ? err.message : '加载历史对话失败')
         navigate('/', { replace: true })
       })
@@ -147,11 +164,12 @@ export function useChatController(conversationId: number | null) {
     if (convRef.current) return convRef.current
     const scope = captureApiSession()
     const before = convRef.current
-    const conv = await createConversation({ title: '新对话', project_id: projectId ?? undefined })
+    const conv = await createConversation({ title: optionsRef.current.newTitle || '新对话', project_id: projectId ?? undefined })
     scope.assertActive()
     if (!mounted.current || convRef.current !== before || (controller && (abortRef.current !== controller || controller.signal.aborted))) throw new DOMException('会话已切换或生成已停止', 'AbortError')
     convRef.current = conv.id
-    navigate(getConversationPath(conv.id), { replace: true })
+    if (optionsRef.current.embedded) optionsRef.current.onConversationCreated?.(conv.id)
+    else navigate(getConversationPath(conv.id), { replace: true })
     void qc.invalidateQueries({ queryKey: ['conversations'] })
     return conv.id
   }, [navigate, qc])

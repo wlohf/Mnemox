@@ -2479,5 +2479,19 @@
   "这次练习有效，但原来的 Coach 建议已经无法继续归因。": "This practice still counts, but the original Coach suggestion can no longer be attributed.",
   "这是一条带实际作答内容的自评证据，可靠度按 60% 记录；一次自评不会直接把你判定为“完全掌握”。": "This is self-rated evidence with an actual response, recorded at 60% reliability; one self-rating will not mark you as fully mastered.",
   "针对易错点做一次小练习": "Do a quick drill on the common mistake",
-  "Coach 小练习": "Coach quick practice"
+  "Coach 小练习": "Coach quick practice",
+  "{0}（{1} 条未读通知）": "{0} ({1} unread notifications)",
+  "不带上这一条": "Don't include this",
+  "关于「{0}」，想问什么？": "What do you want to ask about \"{0}\"?",
+  "和教练聊天": "Chat with the coach",
+  "教练悬浮球": "Coach orb",
+  "可以拖到屏幕任意一边。关掉后，重要提醒改为普通弹窗，所有提醒仍在铃铛里。": "Drag it to either side of the screen. When it is off, important reminders appear as regular pop-ups, and every reminder stays in the bell.",
+  "随手问 · {0}月{1}日": "Quick question · {0}/{1}",
+  "随手问，记录会保存在“教练对话”里": "Quick questions, saved under Coach chat",
+  "问问教练": "Ask the coach",
+  "显示教练悬浮球": "Show the coach orb",
+  "想问什么都可以。我会结合你的资料、笔记和学习记录来回答。": "Ask anything. I'll answer using your materials, notes and learning history.",
+  "页面角落那个会眨眼的小球。重要的提醒由它来说，点它可以随时提问。": "The blinking orb in the corner of the page. It tells you important reminders, and you can tap it to ask a question any time.",
+  "在完整页面打开": "Open in full page",
+  "正在打开今天的对话…": "Opening today's chat…"
 }
