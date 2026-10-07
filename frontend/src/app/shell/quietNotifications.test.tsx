@@ -92,7 +92,7 @@ it('keeps an ordinary coach nudge in the bell without a popup or a "shown" mark'
 
 it('lets the coach orb say an important nudge once instead of popping it up', async () => {
   const info = vi.spyOn(toast, 'info').mockReturnValue('t')
-  useCompanion.setState({ enabled: true, speech: null, said: [] })
+  useCompanion.setState({ enabled: true, speech: null, queue: [], said: [] })
   await mount(<Coach />)
   await act(async () => { present(nudge('high')); present(nudge('high')) })
   expect(info).not.toHaveBeenCalled()
@@ -102,7 +102,7 @@ it('lets the coach orb say an important nudge once instead of popping it up', as
 
 it('falls back to a popup with its actions when the orb is switched off', async () => {
   const info = vi.spyOn(toast, 'info').mockReturnValue('t')
-  useCompanion.setState({ enabled: false, speech: null, said: [] })
+  useCompanion.setState({ enabled: false, speech: null, queue: [], said: [] })
   await mount(<Coach />)
   await act(async () => present(nudge('high', 'cn_off')))
   expect(info).toHaveBeenCalledTimes(1)

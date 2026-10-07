@@ -64,7 +64,7 @@ beforeEach(() => {
   auth.user = { id: 7, created_at: '2026-01-01 08:00:00' }
   setApiSessionUser(7)
   useShell.setState({ immersive: false })
-  useCompanion.setState({ enabled: true, open: false, speech: null, context: null, userId: null, said: [], position: { side: 'right', y: 1 } })
+  useCompanion.setState({ enabled: true, open: false, speech: null, queue: [], context: null, userId: null, said: [], position: { side: 'right', y: 1 } })
   feed = []
   notes.getNotificationUnreadCount.mockImplementation(async () => feed.filter(n => !n.read).length)
   notes.listNotifications.mockImplementation(async () => ({ items: feed, has_more: false, unread_count: feed.length }))
@@ -134,6 +134,52 @@ it('keeps a new account’s first week quiet even for important nudges', async (
   feed = [coachItem()]
   await render()
   expect(host.querySelector('[role="status"]')).toBeNull()
+})
+
+it('queues back-to-back important nudges instead of overwriting the current bubble', async () => {
+  await render()
+  await act(async () => {
+    useCompanion.getState().say({ nudgeId: 'cn_a', title: '第一条', body: '', route: null, actionLabel: null })
+    useCompanion.getState().say({ nudgeId: 'cn_b', title: '第二条', body: '', route: null, actionLabel: null })
+  })
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('第一条')
+  expect(useCompanion.getState().queue.map(item => item.nudgeId)).toEqual(['cn_b'])
+  await click(host.querySelector<HTMLButtonElement>('[role="status"] button[aria-label="收起"]')!)
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('第二条')
+  expect(useCompanion.getState().queue).toEqual([])
+  expect(useCompanion.getState().said.slice(0, 2)).toEqual(['cn_b', 'cn_a'])
+})
+
+it('holds queued nudges while quick chat is open and resumes them when chat closes', async () => {
+  await render()
+  await act(async () => {
+    useCompanion.getState().say({ nudgeId: 'cn_chat_a', title: '当前提醒', body: '', route: null, actionLabel: null })
+    useCompanion.getState().say({ nudgeId: 'cn_chat_b', title: '排队提醒', body: '', route: null, actionLabel: null })
+  })
+  await click(button('问问教练'))
+  expect(host.querySelector('[role="dialog"]')?.textContent).toContain('当前提醒')
+  expect(host.querySelector('[role="status"]')).toBeNull()
+  await click(button('收起聊天'))
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('排队提醒')
+})
+
+it('keeps a speech bubble inside a narrow viewport', async () => {
+  Object.assign(window, { innerWidth: 390, innerHeight: 844 })
+  await render()
+  await act(async () => useCompanion.getState().say({ nudgeId: 'cn_mobile', title: '手机提醒', body: '不会跑出屏幕', route: null, actionLabel: null }))
+  const bubble = host.querySelector<HTMLElement>('[role="status"]')!
+  expect(bubble.style.left).toBe('16px')
+  expect(bubble.style.right).toBe('16px')
+  expect(bubble.style.width).toBe('auto')
+})
+
+it('syncs orb position when another tab moves it', async () => {
+  await render()
+  await act(async () => window.dispatchEvent(new StorageEvent('storage', {
+    key: 'mx_orb_position', newValue: JSON.stringify({ side: 'left', y: 0.25 }),
+  })))
+  expect(useCompanion.getState().position).toEqual({ side: 'left', y: 0.25 })
+  expect(orb()!.style.left).toBe('20px')
 })
 
 it('starts the suggested action from the bubble, carrying the attempt into the page', async () => {

@@ -45,14 +45,25 @@ function writeSaid(userId: number, ids: string[]) {
   try { localStorage.setItem(SAID_KEY(userId), JSON.stringify(ids.slice(0, MAX_SAID))) } catch { /* memory only */ }
 }
 
-function readPosition(): OrbPosition {
+function rememberSaid(userId: number | null, said: string[], nudgeId: string): string[] {
+  if (said.includes(nudgeId)) return said
+  const next = [nudgeId, ...said].slice(0, MAX_SAID)
+  if (userId !== null) writeSaid(userId, next)
+  return next
+}
+
+function parsePosition(raw: string | null): OrbPosition | null {
   try {
-    const value = JSON.parse(localStorage.getItem(POSITION_KEY) || 'null') as Partial<OrbPosition> | null
+    const value = JSON.parse(raw || 'null') as Partial<OrbPosition> | null
     if (value && (value.side === 'left' || value.side === 'right') && typeof value.y === 'number' && value.y >= 0 && value.y <= 1) {
       return { side: value.side, y: value.y }
     }
-  } catch { /* fall back to the default corner */ }
-  return DEFAULT_POSITION
+  } catch { /* ignore a malformed value from an older build */ }
+  return null
+}
+
+function readPosition(): OrbPosition {
+  try { return parsePosition(localStorage.getItem(POSITION_KEY)) ?? DEFAULT_POSITION } catch { return DEFAULT_POSITION }
 }
 
 interface CompanionState {
@@ -60,9 +71,11 @@ interface CompanionState {
   open: boolean
   context: string | null
   speech: Utterance | null
+  /** Important nudges that arrived while another bubble/chat was already active. */
+  queue: Utterance[]
   /** The signed-in account; set by the orb. Nudges said to it are remembered across reloads. */
   userId: number | null
-  /** Already said (the live presenter and the bell feed both report the same nudge). */
+  /** Already accepted by the orb (the live presenter and bell feed can report the same nudge). */
   said: string[]
   position: OrbPosition
   setUser: (id: number | null) => void
@@ -71,6 +84,7 @@ interface CompanionState {
   setContext: (v: string | null) => void
   /** Returns false when the orb is switched off, so the caller can fall back to a plain popup. */
   say: (u: Utterance) => boolean
+  /** Consume the current bubble; the next queued nudge is shown immediately when chat is closed. */
   hush: () => void
   setPosition: (p: OrbPosition) => void
   /** Open the chat about something specific, e.g. the nudge in the bubble. */
@@ -82,41 +96,73 @@ export const useCompanion = create<CompanionState>((set, get) => ({
   open: false,
   context: null,
   speech: null,
+  queue: [],
   userId: null,
   said: [],
   position: readPosition(),
-  // Pages own the context, so switching accounts leaves it alone; the page that set it clears it.
+  // Pages own the context, so switching accounts leaves it alone; presentation state must never cross accounts.
   setUser: id => {
     if (get().userId === id) return
-    set({ userId: id, said: id === null ? [] : readSaid(id), speech: null, open: false })
+    set({ userId: id, said: id === null ? [] : readSaid(id), speech: null, queue: [], open: false })
   },
   setEnabled: v => {
     try { localStorage.setItem(ENABLED_KEY, String(v)) } catch { /* session only */ }
-    set({ enabled: v, ...(v ? {} : { open: false, speech: null }) })
+    set({ enabled: v, ...(v ? {} : { open: false, speech: null, queue: [] }) })
   },
-  setOpen: v => set({ open: v, ...(v ? { speech: null } : {}) }),
+  setOpen: v => {
+    const state = get()
+    if (v) {
+      // Clicking the orb while it is speaking counts as consuming that bubble. Queued nudges wait until chat closes.
+      set({ open: true, speech: null })
+      return
+    }
+    if (!state.open || state.speech || state.queue.length === 0) {
+      set({ open: false })
+      return
+    }
+    const [next, ...queue] = state.queue
+    set({ open: false, speech: next, queue, said: rememberSaid(state.userId, state.said, next.nudgeId) })
+  },
   setContext: v => set({ context: v }),
   say: u => {
-    const { enabled, said, userId } = get()
+    const { enabled, open, speech, queue, said, userId } = get()
     if (!enabled) return false
-    if (said.includes(u.nudgeId)) return true
-    const next = [u.nudgeId, ...said].slice(0, MAX_SAID)
-    if (userId !== null) writeSaid(userId, next)
-    set({ speech: u, said: next })
+    if (said.includes(u.nudgeId) || speech?.nudgeId === u.nudgeId || queue.some(item => item.nudgeId === u.nudgeId)) return true
+    if (open || speech) {
+      set({ queue: [...queue, u], said: rememberSaid(userId, said, u.nudgeId) })
+      return true
+    }
+    set({ speech: u, said: rememberSaid(userId, said, u.nudgeId) })
     return true
   },
-  hush: () => set({ speech: null }),
+  hush: () => {
+    const { open, queue, said, userId } = get()
+    if (open || queue.length === 0) {
+      set({ speech: null })
+      return
+    }
+    const [next, ...rest] = queue
+    set({ speech: next, queue: rest, said: rememberSaid(userId, said, next.nudgeId) })
+  },
   setPosition: p => {
     try { localStorage.setItem(POSITION_KEY, JSON.stringify(p)) } catch { /* session only */ }
     set({ position: p })
   },
+  // The current bubble is consumed by this explicit action. Other queued nudges wait until chat closes.
   askAbout: topic => set({ open: true, speech: null, context: topic }),
 }))
 
-/** Keep the orb in sync when the switch is flipped in another tab. */
+/** Keep simple device-level orb preferences in sync across tabs. */
 export function syncCompanionAcrossTabs(): () => void {
   const onStorage = (e: StorageEvent) => {
-    if (e.key === ENABLED_KEY) useCompanion.setState({ enabled: e.newValue !== 'false' })
+    if (e.key === ENABLED_KEY) {
+      const enabled = e.newValue !== 'false'
+      useCompanion.setState({ enabled, ...(enabled ? {} : { open: false, speech: null, queue: [] }) })
+    }
+    if (e.key === POSITION_KEY) {
+      const position = parsePosition(e.newValue)
+      if (position) useCompanion.setState({ position })
+    }
   }
   window.addEventListener('storage', onStorage)
   return () => window.removeEventListener('storage', onStorage)

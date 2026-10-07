@@ -144,7 +144,10 @@ function AccountOrb({ userId, ready }: { userId: number; ready: boolean }) {
   const beside: CSSProperties = position.side === 'right'
     ? { right: vp.w - left + 12 }
     : { left: left + box.size + 12 }
-  const bubbleStyle: CSSProperties = { ...beside, ...(lower ? { bottom: vp.h - top - box.size } : { top }) }
+  // On phones a side-by-side bubble can run beyond the viewport. Center it and place it above/below the orb instead.
+  const bubbleStyle: CSSProperties = box.narrow
+    ? { left: box.margin, right: box.margin, width: 'auto', ...(lower ? { bottom: vp.h - top + 8 } : { top: top + box.size + 8 }) }
+    : { ...beside, ...(lower ? { bottom: vp.h - top - box.size } : { top }) }
   const panelHeight = Math.min(544, vp.h - 32)
   const panelStyle: CSSProperties = {
     ...beside,
