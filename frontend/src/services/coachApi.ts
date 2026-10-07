@@ -9,6 +9,7 @@ export type CoachEventType =
   | 'pomodoro.distracted'
   | 'pomodoro.completed'
   | 'review.debt_high'
+  | 'learning.priority_detected'
   | 'app.inactive_returned'
   | 'app.evaluate'
 

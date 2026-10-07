@@ -4,6 +4,7 @@ from __future__ import annotations
 from app.services.coach_skills.base import CoachSkill
 from app.services.coach_skills.frustration_support import FrustrationSupportSkill
 from app.services.coach_skills.low_motivation import LowMotivationSkill
+from app.services.coach_skills.learning_priority import LearningPrioritySkill
 from app.services.coach_skills.minimum_next_step import MinimumNextStepSkill
 from app.services.coach_skills.planning_rescue import PlanningRescueSkill
 from app.services.coach_skills.reflection_prompt import ReflectionPromptSkill
@@ -18,6 +19,7 @@ class CoachSkillRegistry:
             FrustrationSupportSkill(),
             RestartAfterInterruptionSkill(),
             ReviewDebtRescueSkill(),
+            LearningPrioritySkill(),
             PlanningRescueSkill(),
             MinimumNextStepSkill(),
             ReflectionPromptSkill(),

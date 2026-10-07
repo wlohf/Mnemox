@@ -847,7 +847,7 @@ class PostgresReleaseGateTests(unittest.IsolatedAsyncioTestCase):
                 await session.scalars(
                     select(AgentJob).where(
                         AgentJob.user_id == user_id,
-                        AgentJob.scenario == "review_debt_rescue_v1",
+                        AgentJob.scenario == "proactive_learning_v1",
                     )
                 )
             ).all()

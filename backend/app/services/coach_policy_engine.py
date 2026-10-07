@@ -58,6 +58,8 @@ def _event_skill(event: dict[str, Any], snapshot: dict[str, Any]) -> tuple[str |
         return "minimum_next_step", "explicit_chat_overload"
     if event_type == "chat.low_motivation_detected":
         return "low_motivation", "explicit_chat_emotion"
+    if event_type == "learning.priority_detected":
+        return "learning_priority", "high_value_learning_candidate"
     if event_type in {"plan.day_started_without_plan", "plan.collapsed"} or (
         event_type in {"app.evaluate", "app.inactive_returned"} and risk_flags.get("no_daily_plan")
     ):
@@ -92,7 +94,7 @@ def _select_channel(event: dict[str, Any], preferences: dict[str, Any], skill_id
         channel = "chat_inline"
     elif source in {"agent", "agent_panel"}:
         channel = "agent_panel"
-    elif skill_id == "review_debt_rescue":
+    elif skill_id in {"review_debt_rescue", "learning_priority"}:
         channel = "agent_panel"
     else:
         channel = "in_app_nudge"
@@ -203,6 +205,19 @@ def evaluate_coach_policy(
             "requires_confirmation": False,
         }
 
+    if str(event.get("source") or "") == "agent_runtime" and not prefs.get("proactive_enabled", False):
+        return {
+            "should_intervene": False,
+            "intervention_type": "nudge",
+            "priority": "low",
+            "skill_id": None,
+            "channel": None,
+            "cooldown_until": None,
+            "reason": "proactive_disabled",
+            "evidence": ["用户未开启主动检查"],
+            "requires_confirmation": False,
+        }
+
     skill_id, match_reason = _event_skill(event, snapshot)
     if not skill_id:
         return {
@@ -272,6 +287,9 @@ def evaluate_coach_policy(
     priority = "high" if severity in {"warning", "high", "critical"} else "medium"
     if skill_id == "review_debt_rescue" and int((snapshot.get("review") or {}).get("due_review_count") or 0) >= 10:
         priority = "high"
+    elif skill_id == "learning_priority":
+        candidate_score = float((event.get("payload") or {}).get("score") or 0.0)
+        priority = "high" if candidate_score >= 0.55 else "medium"
     if channel == "agent_panel":
         priority = "low" if priority == "medium" else priority
 
@@ -348,6 +366,10 @@ def evaluate_coach_policy(
     evidence = [match_reason]
     if skill_id == "review_debt_rescue":
         evidence.append(f"due_review_count={int((snapshot.get('review') or {}).get('due_review_count') or 0)}")
+    if skill_id == "learning_priority":
+        payload = event.get("payload") or {}
+        evidence.append(f"task_type={str(payload.get('task_type') or 'unknown')}")
+        evidence.append(f"priority_score={float(payload.get('score') or 0.0):.3f}")
     if skill_id == "restart_after_interruption":
         evidence.append(f"recent_interrupted_count={int((snapshot.get('learning') or {}).get('recent_interrupted_count') or 0)}")
     if skill_id == "planning_rescue":

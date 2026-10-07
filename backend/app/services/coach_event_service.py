@@ -38,6 +38,7 @@ async def record_coach_event(
     dedupe_key: str | None = None,
     occurred_at: datetime | None = None,
     event_id: str | None = None,
+    dedupe_window_hours: float = 6.0,
 ) -> dict[str, Any]:
     """Record a normalized event, returning an existing recent one for a dedupe key."""
 
@@ -49,7 +50,8 @@ async def record_coach_event(
         raise ValueError("event_type 不能为空")
 
     if dedupe_key:
-        cutoff = now - timedelta(hours=6)
+        window_hours = max(0.1, min(float(dedupe_window_hours), 168.0))
+        cutoff = now - timedelta(hours=window_hours)
         result = await db.execute(
             select(CoachEvent)
             .where(

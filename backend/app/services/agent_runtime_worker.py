@@ -1,7 +1,7 @@
 """Low-frequency, opt-in AgentRuntime worker.
 
-This is intentionally smaller than a general task scheduler.  It runs one
-well-defined scenario (review debt), uses the existing Coach policy as its
+This is intentionally smaller than a general task scheduler. It runs one
+bounded proactive-learning scan, uses the existing Coach policy as its
 governor, and persists a bounded per-user schedule and replayable result.
 """
 from __future__ import annotations
@@ -17,12 +17,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.agents.base import new_job_id
 from app.models.agent import AgentExecutionLog, AgentJob
 from app.models.coach import CoachPreference
-from app.services.coach_runtime_service import run_proactive_review_debt_cycle
+from app.services.coach_runtime_service import run_proactive_learning_cycle
 from app.services.coach_time_service import quiet_hours_end_utc
 from app.utils.error_safety import safe_error_diagnostic, safe_exception_summary
 from app.utils.utc import to_db_utc, to_utc_iso, utc_now_db
 
 logger = logging.getLogger(__name__)
+
+PROACTIVE_RUNTIME_TASK = "proactive_learning"
+PROACTIVE_RUNTIME_SCENARIO = "proactive_learning_v1"
 
 
 class AgentRuntimeWorker:
@@ -223,10 +226,10 @@ class AgentRuntimeWorker:
                 id=job_id,
                 user_id=user_id,
                 agent="runtime",
-                task="review_debt_rescue",
+                task=PROACTIVE_RUNTIME_TASK,
                 status="running",
-                scenario="review_debt_rescue_v1",
-                run_key=f"review-debt:{bucket}",
+                scenario=PROACTIVE_RUNTIME_SCENARIO,
+                run_key=f"proactive-learning:{bucket}",
                 attempt_count=int(preference.proactive_failure_count or 0) + 1,
                 scheduled_for=now,
                 started_at=now,
@@ -235,20 +238,23 @@ class AgentRuntimeWorker:
             session.add(job)
             await session.flush()
 
-            cycle = await run_proactive_review_debt_cycle(session, user_id, now=now)
+            cycle = await run_proactive_learning_cycle(session, user_id, now=now)
             nudge = cycle.get("nudge") if isinstance(cycle, dict) else None
             created = isinstance(nudge, dict)
             reason = str(cycle.get("reason") or "unknown")
             job.status = "completed" if created else "skipped"
             job.finished_at = now
             job.summary = (
-                "已准备一条可确认的复习积压建议"
+                "已准备一条可自行决定是否执行的学习建议"
                 if created
                 else f"本轮未生成建议：{reason}"
             )
             job.result = {
-                "scenario": "review_debt_rescue_v1",
+                "scenario": PROACTIVE_RUNTIME_SCENARIO,
                 "due_review_count": cycle.get("due_review_count"),
+                "candidate_type": cycle.get("candidate_type"),
+                "concept_id": cycle.get("concept_id"),
+                "candidate_score": cycle.get("candidate_score"),
                 "nudge_id": nudge.get("id") if created else None,
                 "skill_id": nudge.get("skill_id") if created else None,
                 "policy_reason": reason,
@@ -265,10 +271,13 @@ class AgentRuntimeWorker:
                         job_id=job_id,
                         agent="runtime",
                         status="completed",
-                        message="后台评估已生成一条可自行决定是否执行的复习建议",
+                        message="后台评估已生成一条可自行决定是否执行的学习建议",
                         extra_metadata={
-                            "scenario": "review_debt_rescue_v1",
+                            "scenario": PROACTIVE_RUNTIME_SCENARIO,
                             "due_review_count": cycle.get("due_review_count"),
+                            "candidate_type": cycle.get("candidate_type"),
+                            "concept_id": cycle.get("concept_id"),
+                            "candidate_score": cycle.get("candidate_score"),
                             "automatic_write": False,
                         },
                     )
@@ -306,11 +315,11 @@ class AgentRuntimeWorker:
                         id=job_id,
                         user_id=user_id,
                         agent="runtime",
-                        task="review_debt_rescue",
+                        task=PROACTIVE_RUNTIME_TASK,
                         status="failed",
-                        scenario="review_debt_rescue_v1",
+                        scenario=PROACTIVE_RUNTIME_SCENARIO,
                         run_key=(
-                            "review-debt-failure:"
+                            "proactive-learning-failure:"
                             f"{int(now.replace(tzinfo=timezone.utc).timestamp())}:{job_id}"
                         ),
                         attempt_count=failure_count,
@@ -331,7 +340,7 @@ class AgentRuntimeWorker:
                         status="retrying",
                         message="后台评估暂未完成，稍后会再次检查；没有修改你的计划或任务。",
                         extra_metadata={
-                            "scenario": "review_debt_rescue_v1",
+                            "scenario": PROACTIVE_RUNTIME_SCENARIO,
                             "automatic_write": False,
                             "retry": "scheduled",
                             "retry_in_seconds": retry_seconds,

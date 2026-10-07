@@ -28,7 +28,10 @@ from app.services.coach_event_service import record_coach_event
 from app.services.coach_feedback_service import list_recent_coach_feedback, record_coach_feedback
 from app.services.coach_learning_service import get_policy_skill_stats, list_skill_stats
 from app.services.coach_policy_engine import default_coach_preferences, evaluate_coach_policy
-from app.services.coach_runtime_service import run_proactive_review_debt_cycle
+from app.services.coach_runtime_service import (
+    run_proactive_learning_cycle,
+    run_proactive_review_debt_cycle,
+)
 from app.services.agent_runtime_worker import AgentRuntimeWorker
 from app.services.coach_context_retriever import retrieve_coach_context
 from app.services.coach_preference_service import update_coach_preferences
@@ -192,6 +195,129 @@ class CoachKernelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(repeated["status"], "skipped")
         self.assertEqual(count, 1)
 
+    async def test_proactive_learning_cycle_surfaces_one_high_value_cognitive_nudge(self):
+        user_id = await self._create_user("runtime-learning-priority")
+        now = datetime(2026, 9, 1, 8, 0, 0)
+        async with self.sessionmaker() as session:
+            await update_coach_preferences(
+                session,
+                user_id,
+                {
+                    "enabled": True,
+                    "proactive_enabled": True,
+                    "allowed_channels": ["agent_panel"],
+                    "min_minutes_between_nudges": 60,
+                },
+            )
+            await session.commit()
+
+        recommendations = {
+            "items": [
+                {
+                    "task_type": "prerequisite_gap",
+                    "concept_id": 17,
+                    "concept_name": "混合检索",
+                    "score": 0.42,
+                    "score_components": {
+                        "goal_relevance": 0.20,
+                        "prerequisite_blockage": 0.18,
+                        "forgetting_risk": 0.04,
+                    },
+                    "reason": "学习 RRF 前，需要先补齐“混合检索”。",
+                    "suggested_action": "先用一个例子解释“混合检索”，再回到“RRF”。",
+                    "estimated_minutes": 10,
+                    "mastery_estimate": 35.0,
+                    "confidence": 0.60,
+                    "forgetting_risk": 0.50,
+                    "goal_id": 3,
+                    "goal_title": "掌握 RAG",
+                    "blocked_concept_id": 18,
+                    "blocked_concept_name": "RRF",
+                    "evidence_ids": [11, 12],
+                    "review_schedule_id": None,
+                }
+            ],
+            "total": 1,
+            "model_version": "explainable-learning-rules-v1",
+        }
+        with patch(
+            "app.services.coach_runtime_service.list_learning_recommendations",
+            new=AsyncMock(return_value=recommendations),
+        ):
+            async with self.sessionmaker() as session:
+                created = await run_proactive_learning_cycle(session, user_id, now=now)
+                await session.commit()
+            async with self.sessionmaker() as session:
+                repeated = await run_proactive_learning_cycle(
+                    session, user_id, now=now + timedelta(hours=7)
+                )
+                await session.commit()
+
+        self.assertEqual(created["status"], "nudge_created")
+        self.assertEqual(created["candidate_type"], "prerequisite_gap")
+        self.assertEqual(created["nudge"]["skill_id"], "learning_priority")
+        self.assertEqual(created["nudge"]["channel"], "agent_panel")
+        self.assertEqual(created["nudge"]["route"], "/mastery?view=concepts&concept=17")
+        self.assertIn("先补", created["nudge"]["title"])
+        self.assertEqual(repeated["status"], "skipped")
+        self.assertEqual(repeated["reason"], "event_already_nudged")
+        async with self.sessionmaker() as session:
+            rows = (
+                await session.scalars(select(CoachNudge).where(CoachNudge.user_id == user_id))
+            ).all()
+        self.assertEqual(len(rows), 1)
+
+    async def test_proactive_learning_cycle_ignores_non_proactive_and_low_score_candidates(self):
+        user_id = await self._create_user("runtime-learning-low-value")
+        now = datetime.now().replace(microsecond=0)
+        async with self.sessionmaker() as session:
+            await update_coach_preferences(
+                session,
+                user_id,
+                {"enabled": True, "proactive_enabled": True, "allowed_channels": ["agent_panel"]},
+            )
+            await session.commit()
+
+        recommendations = {
+            "items": [
+                {
+                    "task_type": "continue_goal",
+                    "concept_id": 22,
+                    "concept_name": "Agent Runtime",
+                    "score": 0.81,
+                    "score_components": {"goal_relevance": 0.20},
+                    "reason": "属于当前目标。",
+                    "suggested_action": "继续下一段学习。",
+                },
+                {
+                    "task_type": "retrieval_practice",
+                    "concept_id": 23,
+                    "concept_name": "Tool Calling",
+                    "score": 0.29,
+                    "score_components": {"forgetting_risk": 0.18},
+                    "reason": "直接证据仍不足。",
+                    "suggested_action": "做一次无提示回忆。",
+                },
+            ],
+            "total": 2,
+            "model_version": "explainable-learning-rules-v1",
+        }
+        with patch(
+            "app.services.coach_runtime_service.list_learning_recommendations",
+            new=AsyncMock(return_value=recommendations),
+        ):
+            async with self.sessionmaker() as session:
+                result = await run_proactive_learning_cycle(session, user_id, now=now)
+                await session.commit()
+
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(result["reason"], "no_high_value_learning_candidate")
+        async with self.sessionmaker() as session:
+            rows = (
+                await session.scalars(select(CoachNudge).where(CoachNudge.user_id == user_id))
+            ).all()
+        self.assertEqual(rows, [])
+
     async def test_weekly_report_stays_a_read_only_action_draft(self):
         user_id = await self._create_user("weekly-review")
         now = datetime.now().replace(microsecond=0)
@@ -252,12 +378,12 @@ class CoachKernelTests(unittest.IsolatedAsyncioTestCase):
             )
             log = logs.scalar_one()
         self.assertEqual(job.agent, "runtime")
-        self.assertEqual(job.task, "review_debt_rescue")
-        self.assertEqual(job.scenario, "review_debt_rescue_v1")
+        self.assertEqual(job.task, "proactive_learning")
+        self.assertEqual(job.scenario, "proactive_learning_v1")
         self.assertEqual(job.attempt_count, 1)
         self.assertIsNotNone(job.finished_at)
         self.assertEqual(log.status, "completed")
-        self.assertEqual(log.extra_metadata["scenario"], "review_debt_rescue_v1")
+        self.assertEqual(log.extra_metadata["scenario"], "proactive_learning_v1")
 
         # The poller may wake every 30 seconds, but the durable per-user
         # schedule prevents the same first batch of users from being scanned
@@ -280,7 +406,7 @@ class CoachKernelTests(unittest.IsolatedAsyncioTestCase):
 
         worker = AgentRuntimeWorker(self.sessionmaker, poll_interval_seconds=30, batch_size=10)
         with patch(
-            "app.services.agent_runtime_worker.run_proactive_review_debt_cycle",
+            "app.services.agent_runtime_worker.run_proactive_learning_cycle",
             new=AsyncMock(side_effect=RuntimeError("synthetic failure should not reach user history")),
         ):
             totals = await worker.run_once()
@@ -358,7 +484,7 @@ class CoachKernelTests(unittest.IsolatedAsyncioTestCase):
             user_timeout_seconds=0.02,
         )
         with patch(
-            "app.services.agent_runtime_worker.run_proactive_review_debt_cycle",
+            "app.services.agent_runtime_worker.run_proactive_learning_cycle",
             new=slow_cycle,
         ):
             totals = await worker.run_once(now=datetime(2026, 9, 1, 12, 0, 0))
@@ -427,6 +553,27 @@ class CoachKernelTests(unittest.IsolatedAsyncioTestCase):
         reactive = evaluate_coach_policy(chat_event, cap_snapshot, prefs, [])
         self.assertTrue(reactive["should_intervene"])
         self.assertEqual(reactive["channel"], "chat_inline")
+
+        learning_event = {
+            "event_type": "learning.priority_detected",
+            "source": "agent_runtime",
+            "severity": "info",
+            "payload": {"task_type": "prerequisite_gap", "score": 0.42},
+        }
+        proactive_blocked = evaluate_coach_policy(learning_event, snapshot, prefs, [])
+        self.assertFalse(proactive_blocked["should_intervene"])
+        self.assertEqual(proactive_blocked["reason"], "proactive_disabled")
+
+        proactive_allowed = evaluate_coach_policy(
+            learning_event,
+            snapshot,
+            {**prefs, "proactive_enabled": True, "allowed_channels": ["agent_panel"]},
+            [],
+        )
+        self.assertTrue(proactive_allowed["should_intervene"])
+        self.assertEqual(proactive_allowed["skill_id"], "learning_priority")
+        self.assertEqual(proactive_allowed["channel"], "agent_panel")
+        self.assertIn("priority_score=0.420", proactive_allowed["evidence"])
 
     def test_policy_respects_snooze_and_quiet_hours(self):
         now = datetime.now().replace(hour=22, minute=30, second=0, microsecond=0)
