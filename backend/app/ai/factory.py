@@ -77,6 +77,8 @@ class AIProviderFactory:
         api_protocol is authoritative when supplied. Legacy callers that omit
         it still receive conservative protocol inference.
         """
+        if not (model or "").strip():
+            raise ValueError("请先在 AI 设置中选择模型")
         protocol = AIProviderFactory._resolve_api_protocol(
             api_protocol,
             provider_name,

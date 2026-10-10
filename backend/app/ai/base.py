@@ -2,6 +2,7 @@
 from abc import ABC, abstractmethod
 from decimal import Decimal, InvalidOperation
 from typing import List, Dict, AsyncIterator, Optional, Any
+from app.ai.request_params import default_output_tokens
 
 
 class AIProvider(ABC):
@@ -21,7 +22,9 @@ class AIProvider(ABC):
         self.api_key = api_key
         self.model = model
         self.max_context_tokens = max_context_tokens
-        self.max_output_tokens = max_output_tokens or 4096
+        self.max_output_tokens = default_output_tokens(model, max_output_tokens)
+        self._explicit_output_limit = max_output_tokens is not None and max_output_tokens > 0
+        self.last_response_truncated = False
         self.provider_name = (provider_name or self.__class__.__name__).strip()
         self.api_protocol = (api_protocol or getattr(self, "api_protocol", "")).strip()
         self.input_price_per_million = self._price_decimal(input_price_per_million)
@@ -48,6 +51,7 @@ class AIProvider(ABC):
     def clear_last_usage(self) -> None:
         """Discard a previous response's accounting before a new request."""
         self._last_usage = {}
+        self.last_response_truncated = False
 
     def record_last_usage(
         self,

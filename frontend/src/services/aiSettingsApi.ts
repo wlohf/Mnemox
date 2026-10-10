@@ -41,6 +41,7 @@ export interface AIProvider {
 export interface ModelSearchResult {
   provider_name: string
   models: string[]
+  recommended_models?: string[]
 }
 
 export interface ProviderUpdate {

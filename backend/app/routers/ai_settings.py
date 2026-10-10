@@ -29,6 +29,7 @@ from app.services.search_settings_service import (
     update_search_settings,
 )
 from app.services.web_search import SearchProviderSettings, search_web
+from app.ai.recommended_models import recommended_in_catalog
 from app.ai.protocols import (
     CHAT_COMPLETIONS,
     RESPONSES,
@@ -155,6 +156,7 @@ class ModelSearchRequest(BaseModel):
 class ModelSearchResult(BaseModel):
     provider_name: str
     models: List[str]
+    recommended_models: List[str] = []
 
 
 class SearchSettingsOut(BaseModel):
@@ -482,35 +484,35 @@ DEFAULT_PROVIDERS = [
         "display_name": "DeepSeek",
         "api_protocol": CHAT_COMPLETIONS,
         "base_url": "https://api.deepseek.com/v1",
-        "model": "deepseek-chat",
+        "model": "",
     },
     {
         "provider_name": "openai",
         "display_name": "ChatGPT / OpenAI",
         "api_protocol": RESPONSES,
         "base_url": "https://api.openai.com/v1",
-        "model": "gpt-4",
+        "model": "",
     },
     {
         "provider_name": "claude",
         "display_name": "Claude",
         "api_protocol": MESSAGES,
         "base_url": "https://api.anthropic.com",
-        "model": "claude-sonnet-4-20250514",
+        "model": "",
     },
     {
         "provider_name": "gemini",
         "display_name": "Gemini",
         "api_protocol": GEMINI_GENERATE_CONTENT,
         "base_url": "",
-        "model": "gemini-1.5-flash",
+        "model": "",
     },
     {
         "provider_name": "qwen",
         "display_name": "通义千问 (Qwen)",
         "api_protocol": CHAT_COMPLETIONS,
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "model": "qwen-turbo",
+        "model": "",
     },
 ]
 
@@ -561,8 +563,8 @@ async def seed_user_providers(db: AsyncSession, user_id: int):
             api_key="",
             credential_source="user",
             base_url=base_url or prov["base_url"],
-            model=model or prov["model"],
-            available_models=_dump_available_models([model or prov["model"]], model or prov["model"]),
+            model=model,
+            available_models=_dump_available_models([], model),
             is_active=is_active,
             enabled=True,
         )
@@ -686,7 +688,8 @@ async def probe_provider_models(
         raise HTTPException(status_code=400, detail=f"搜索模型失败：{format_ai_provider_error(exc)}")
 
     cleaned = [str(model).strip() for model in models if str(model).strip()]
-    return ModelSearchResult(provider_name=provider_name, models=list(dict.fromkeys(cleaned)))
+    cleaned = list(dict.fromkeys(cleaned))
+    return ModelSearchResult(provider_name=provider_name, models=cleaned, recommended_models=recommended_in_catalog(cleaned))
 
 
 @router.post("/probe/test", response_model=TestResult)
@@ -712,7 +715,7 @@ async def probe_provider_connection(
     if not model:
         return TestResult(
             success=False,
-            message="请先填写默认模型，或搜索模型后选择一个",
+            message="请先在 AI 设置中选择模型（可搜索模型列表或手动输入）",
             capability="chat",
             provider_name=provider_name,
             model=model,
@@ -902,7 +905,7 @@ async def search_provider_models(
         raise HTTPException(status_code=400, detail=f"搜索模型失败：{format_ai_provider_error(e)}")
 
     models = list(dict.fromkeys(str(item).strip() for item in discovered if str(item).strip()))
-    return ModelSearchResult(provider_name=row.provider_name, models=models)
+    return ModelSearchResult(provider_name=row.provider_name, models=models, recommended_models=recommended_in_catalog(models))
 
 
 @router.delete("/{provider_name}")
@@ -1028,6 +1031,8 @@ async def test_provider(
 
     if not api_key:
         return TestResult(success=False, message="API Key 未配置", capability="chat", provider_name=row.provider_name, model=model)
+    if not (model or "").strip():
+        return TestResult(success=False, message="请先在 AI 设置中选择模型", capability="chat", provider_name=row.provider_name, model=model)
 
     try:
         base_url = await validate_ai_provider_url(base_url)

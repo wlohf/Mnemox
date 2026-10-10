@@ -174,7 +174,7 @@ export function CoachPage() {
                   />
                 ),
               )}
-              {chat.busy && <CoachTurn content={chat.streaming} streaming />}
+              {chat.busy && <CoachTurn content={chat.streaming || '思考中…'} streaming />}
             </div>
           )}
         </div>

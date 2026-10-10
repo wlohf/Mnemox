@@ -1,10 +1,13 @@
 """OpenAI 提供商实现"""
 import json
+from contextlib import aclosing
 from typing import List, Dict, AsyncIterator, Any, Optional, cast
 
 from openai import AsyncOpenAI
 from app.utils.outbound_transport import create_openai_http_client
 from app.ai.base import AIProvider
+from app.ai.protocols import CHAT_COMPLETIONS, RESPONSES
+from app.ai.request_params import request_with_parameter_retry, stream_with_parameter_retry
 from app.services.web_search import search_web
 
 
@@ -127,22 +130,17 @@ class OpenAIProvider(AIProvider):
             messages = [{"role": "system", "content": system_prompt}] + messages
         normalized_messages = self._normalize_messages(messages)
         schema = response_model.model_json_schema()
-        response = await self.client.chat.completions.create(
-            model=self.model,
-            messages=cast(Any, normalized_messages),
-            temperature=temperature,
-            max_tokens=self.max_output_tokens,
-            response_format=cast(
-                Any,
-                {
+        async def _send(params):
+            return await self.client.chat.completions.create(
+                model=self.model, messages=cast(Any, normalized_messages),
+                response_format=cast(Any, {
                     "type": "json_schema",
-                    "json_schema": {
-                        "name": "knowledge_extraction_result",
-                        "strict": True,
-                        "schema": schema,
-                    },
-                },
-            ),
+                    "json_schema": {"name": "knowledge_extraction_result", "strict": True, "schema": schema},
+                }),
+                **params,
+            )
+        response = await request_with_parameter_retry(
+            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _send,
         )
         usage = self._get_attr_or_key(response, "usage", {}) or {}
         self.record_last_usage(
@@ -225,6 +223,36 @@ class OpenAIProvider(AIProvider):
         if isinstance(value, dict):
             return value.get(key, default)
         return getattr(value, key, default)
+
+    async def _responses_events(self, temperature: float, **kwargs) -> AsyncIterator[Any]:
+        """Open one Responses stream and retry only before its first event."""
+        async def _events(params):
+            async with self.client.responses.stream(**kwargs, **params) as stream:
+                async for event in stream:
+                    yield event
+
+        async for event in stream_with_parameter_retry(
+            RESPONSES, self.model, self.base_url, temperature, self.max_output_tokens, _events,
+        ):
+            self._observe_response_event(event)
+            yield event
+
+    def _chat_finish_is_length(self, response: Any) -> bool:
+        choices = self._get_attr_or_key(response, "choices", []) or []
+        return bool(choices and self._get_attr_or_key(choices[0], "finish_reason") == "length")
+
+    def _observe_chat_chunk(self, chunk: Any) -> None:
+        if self._chat_finish_is_length(chunk):
+            self.last_response_truncated = True
+
+    def _observe_response_event(self, event: Any) -> None:
+        event_type = self._get_attr_or_key(event, "type", "") or ""
+        response = self._get_attr_or_key(event, "response", None)
+        status = self._get_attr_or_key(response, "status", "")
+        details = self._get_attr_or_key(response, "incomplete_details", None)
+        reason = self._get_attr_or_key(details, "reason", "")
+        if event_type == "response.incomplete" or status == "incomplete" or reason == "max_output_tokens":
+            self.last_response_truncated = True
 
     def _responses_instructions(self, instructions: Optional[str]) -> str:
         text = (instructions or "").strip()
@@ -541,15 +569,11 @@ class OpenAIProvider(AIProvider):
         function_calls: Dict[int, Dict[str, Any]] = {}
         content_parts: List[str] = []
 
-        async with self.client.responses.stream(
-            model=self.model,
-            input=cast(Any, input_items),
+        async with aclosing(self._responses_events(
+            temperature, model=self.model, input=cast(Any, input_items),
             instructions=self._responses_instructions(instructions),
-            temperature=temperature,
-            max_output_tokens=self.max_output_tokens,
-            tools=cast(Any, [LOCAL_WEB_SEARCH_RESPONSE_TOOL]),
-            tool_choice=tool_choice,
-        ) as stream:
+            tools=cast(Any, [LOCAL_WEB_SEARCH_RESPONSE_TOOL]), tool_choice=tool_choice,
+        )) as stream:
             async for event in stream:
                 event_type = getattr(event, "type", None)
                 if event_type == "response.output_text.delta":
@@ -611,13 +635,10 @@ class OpenAIProvider(AIProvider):
         instructions: Optional[str],
         temperature: float,
     ) -> AsyncIterator[str]:
-        async with self.client.responses.stream(
-            model=self.model,
-            input=cast(Any, input_items),
+        async with aclosing(self._responses_events(
+            temperature, model=self.model, input=cast(Any, input_items),
             instructions=self._responses_instructions(instructions),
-            temperature=temperature,
-            max_output_tokens=self.max_output_tokens,
-        ) as stream:
+        )) as stream:
             async for event in stream:
                 if getattr(event, "type", None) == "response.output_text.delta":
                     delta = getattr(event, "delta", "")
@@ -636,16 +657,12 @@ class OpenAIProvider(AIProvider):
             if self._should_force_local_web_search(messages)
             else "auto"
         )
-        async with self.client.responses.stream(
-            model=self.model,
-            input=cast(Any, input_items),
+        async with aclosing(self._responses_events(
+            temperature, model=self.model, input=cast(Any, input_items),
             instructions=self._responses_instructions(system_prompt),
-            temperature=temperature,
-            max_output_tokens=self.max_output_tokens,
-            tools=[{"type": "web_search"}],
-            tool_choice=tool_choice,
+            tools=[{"type": "web_search"}], tool_choice=tool_choice,
             include=["web_search_call.action.sources"],
-        ) as stream:
+        )) as stream:
             async for event in stream:
                 if getattr(event, "type", None) == "response.output_text.delta":
                     delta = getattr(event, "delta", "")
@@ -707,19 +724,21 @@ class OpenAIProvider(AIProvider):
         temperature: float,
         tool_choice: Any,
     ) -> tuple[str, List[Dict[str, Any]]]:
-        stream = await self.client.chat.completions.create(
-            model=self.model,
-            messages=cast(Any, conversation),
-            temperature=temperature,
-            max_tokens=self.max_output_tokens,
-            tools=cast(Any, [LOCAL_WEB_SEARCH_TOOL]),
-            tool_choice=tool_choice,
-            stream=True,
-        )
+        async def _chunks(params):
+            stream = await self.client.chat.completions.create(
+                model=self.model, messages=cast(Any, conversation),
+                tools=cast(Any, [LOCAL_WEB_SEARCH_TOOL]), tool_choice=tool_choice,
+                stream=True, **params,
+            )
+            async for chunk in stream:
+                yield chunk
 
         content_parts: List[str] = []
         tool_call_deltas: Dict[int, Dict[str, Any]] = {}
-        async for chunk in stream:
+        async for chunk in stream_with_parameter_retry(
+            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _chunks,
+        ):
+            self._observe_chat_chunk(chunk)
             choices = self._get_attr_or_key(chunk, "choices", []) or []
             if not choices:
                 continue
@@ -737,15 +756,17 @@ class OpenAIProvider(AIProvider):
         conversation: List[Dict[str, Any]],
         temperature: float,
     ) -> AsyncIterator[str]:
-        stream = await self.client.chat.completions.create(
-            model=self.model,
-            messages=cast(Any, conversation),
-            temperature=temperature,
-            max_tokens=self.max_output_tokens,
-            stream=True,
-        )
+        async def _chunks(params):
+            stream = await self.client.chat.completions.create(
+                model=self.model, messages=cast(Any, conversation), stream=True, **params,
+            )
+            async for chunk in stream:
+                yield chunk
 
-        async for chunk in stream:
+        async for chunk in stream_with_parameter_retry(
+            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _chunks,
+        ):
+            self._observe_chat_chunk(chunk)
             choices = self._get_attr_or_key(chunk, "choices", []) or []
             if not choices:
                 continue
@@ -768,12 +789,14 @@ class OpenAIProvider(AIProvider):
 
         normalized_messages = self._normalize_messages(messages)
         
-        response = await self.client.chat.completions.create(
-            model=self.model,
-            messages=cast(Any, normalized_messages),
-            temperature=temperature,
-            max_tokens=self.max_output_tokens,
+        async def _send(params):
+            return await self.client.chat.completions.create(
+                model=self.model, messages=cast(Any, normalized_messages), **params,
+            )
+        response = await request_with_parameter_retry(
+            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _send,
         )
+        self.last_response_truncated = self._chat_finish_is_length(response)
         usage = self._get_attr_or_key(response, "usage", {}) or {}
         self.record_last_usage(
             input_tokens=self._get_attr_or_key(
@@ -803,15 +826,19 @@ class OpenAIProvider(AIProvider):
 
         normalized_messages = self._normalize_messages(messages)
         
-        stream = await self.client.chat.completions.create(
-            model=self.model,
-            messages=cast(Any, normalized_messages),
-            temperature=temperature,
-            max_tokens=self.max_output_tokens,
-            stream=True
-        )
-        
-        async for chunk in stream:
+        self.last_response_truncated = False
+
+        async def _chunks(params):
+            stream = await self.client.chat.completions.create(
+                model=self.model, messages=cast(Any, normalized_messages), stream=True, **params,
+            )
+            async for chunk in stream:
+                yield chunk
+
+        async for chunk in stream_with_parameter_retry(
+            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _chunks,
+        ):
+            self._observe_chat_chunk(chunk)
             choices = self._get_attr_or_key(chunk, "choices", []) or []
             if not choices:
                 continue

@@ -37,9 +37,13 @@ def _extract_error_message(exc: Exception) -> str:
             if isinstance(message, str) and message.strip():
                 return message.strip()
         except Exception:
-            text = getattr(response, "text", "") or ""
-            if text.strip():
-                return text.strip()
+            # Unconsumed httpx streams raise ResponseNotRead even when accessing .text.
+            try:
+                text = getattr(response, "text", "") or ""
+                if isinstance(text, str) and text.strip():
+                    return text.strip()
+            except Exception:
+                pass
 
     text = str(exc).strip()
     if not text:

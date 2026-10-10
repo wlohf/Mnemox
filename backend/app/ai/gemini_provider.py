@@ -5,6 +5,8 @@ from google import genai
 from google.genai import types
 
 from app.ai.base import AIProvider
+from app.ai.protocols import GEMINI_GENERATE_CONTENT
+from app.ai.request_params import request_parameters, request_with_parameter_retry, stream_with_parameter_retry
 
 
 class GeminiProvider(AIProvider):
@@ -54,11 +56,12 @@ class GeminiProvider(AIProvider):
         """Close the async Gemini client used by this extraction run."""
         await self.client.aio.aclose()
 
-    def _chat_config(self, system_prompt: str, temperature: float):
+    def _chat_config(self, system_prompt: str, temperature: float, params=None):
         config_kwargs = {
             "system_instruction": system_prompt,
-            "temperature": temperature,
-            "max_output_tokens": self.max_output_tokens,
+            **(params if params is not None else request_parameters(
+                GEMINI_GENERATE_CONTENT, self.model, temperature, self.max_output_tokens,
+            )),
         }
         if hasattr(self, "_extraction_http_options"):
             config_kwargs["http_options"] = self._extraction_http_options
@@ -79,11 +82,17 @@ class GeminiProvider(AIProvider):
     ) -> str:
         """同步对话。"""
         self.clear_last_usage()
-        response = await self.client.aio.models.generate_content(
-            model=self.model,
-            contents=self._convert_messages(messages),
-            config=self._chat_config(system_prompt, temperature),
+        async def _send(params):
+            return await self.client.aio.models.generate_content(
+                model=self.model,
+                contents=self._convert_messages(messages),
+                config=self._chat_config(system_prompt, temperature, params),
+            )
+        response = await request_with_parameter_retry(
+            GEMINI_GENERATE_CONTENT, self.model, "https://generativelanguage.googleapis.com",
+            temperature, self.max_output_tokens, _send,
         )
+        self.last_response_truncated = self._is_truncated(response)
         usage = getattr(response, "usage_metadata", None)
         self.record_last_usage(
             input_tokens=getattr(usage, "prompt_token_count", 0),
@@ -92,6 +101,12 @@ class GeminiProvider(AIProvider):
         )
         return response.text or ""
 
+    @staticmethod
+    def _is_truncated(response) -> bool:
+        candidates = getattr(response, "candidates", None) or []
+        reason = getattr(candidates[0], "finish_reason", None) if candidates else None
+        return bool(reason is not None and "MAX_TOKENS" in str(reason).upper())
+
     async def chat_stream(
         self,
         messages: List[Dict[str, str]],
@@ -99,15 +114,22 @@ class GeminiProvider(AIProvider):
         temperature: float = 0.7,
     ) -> AsyncIterator[str]:
         """流式对话。"""
-        stream = await self.client.aio.models.generate_content_stream(
-            model=self.model,
-            contents=self._convert_messages(messages),
-            config=types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                temperature=temperature,
-                max_output_tokens=self.max_output_tokens,
-            ),
-        )
-        async for chunk in stream:
+        self.last_response_truncated = False
+
+        async def _chunks(params):
+            stream = await self.client.aio.models.generate_content_stream(
+                model=self.model,
+                contents=self._convert_messages(messages),
+                config=self._chat_config(system_prompt, temperature, params),
+            )
+            async for chunk in stream:
+                yield chunk
+
+        async for chunk in stream_with_parameter_retry(
+            GEMINI_GENERATE_CONTENT, self.model, "https://generativelanguage.googleapis.com",
+            temperature, self.max_output_tokens, _chunks,
+        ):
+            if self._is_truncated(chunk):
+                self.last_response_truncated = True
             if chunk.text:
                 yield chunk.text

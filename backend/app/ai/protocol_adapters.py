@@ -11,6 +11,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 from app.ai.claude_provider import ClaudeProvider
 from app.ai.gemini_provider import GeminiProvider
 from app.ai.openai_provider import OpenAIProvider
+from app.ai.request_params import request_with_parameter_retry
 from app.ai.protocols import (
     CHAT_COMPLETIONS,
     GEMINI_GENERATE_CONTENT,
@@ -90,13 +91,15 @@ class ResponsesAdapter(OpenAIProvider):
         temperature: float = 0.7,
     ) -> str:
         self.clear_last_usage()
-        response = await self.client.responses.create(
-            model=self.model,
-            input=self._responses_input(messages),
-            instructions=self._responses_instructions(system_prompt),
-            temperature=temperature,
-            max_output_tokens=self.max_output_tokens,
+        async def _send(params):
+            return await self.client.responses.create(
+                model=self.model, input=self._responses_input(messages),
+                instructions=self._responses_instructions(system_prompt), **params,
+            )
+        response = await request_with_parameter_retry(
+            RESPONSES, self.model, self.base_url, temperature, self.max_output_tokens, _send,
         )
+        self._observe_response_event({"type": "", "response": response})
         usage = self._get_attr_or_key(response, "usage", {}) or {}
         self.record_last_usage(
             input_tokens=self._get_attr_or_key(usage, "input_tokens", 0),

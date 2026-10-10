@@ -79,6 +79,7 @@ function ModelTools({
   value,
   onValueChange,
   catalog,
+  recommended,
   selected,
   onSelectedChange,
   open,
@@ -93,6 +94,7 @@ function ModelTools({
   value: string
   onValueChange: (value: string) => void
   catalog: string[]
+  recommended: string[]
   selected: string[]
   onSelectedChange: (models: string[]) => void
   open: boolean
@@ -170,7 +172,7 @@ function ModelTools({
                     key={item}
                     checked={selectedSet.has(item)}
                     onCheckedChange={checked => toggle(item, checked)}
-                    label={<span className={s.modelCatalogName}>{item}</span>}
+                    label={<span className={s.modelCatalogName}>{item}{recommended.includes(item) && <Badge>推荐</Badge>}</span>}
                   />
                 ))}
               </div>
@@ -346,6 +348,7 @@ function ProviderCard({
   const [deleting, setDeleting] = useState(false)
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [catalog, setCatalog] = useState<string[]>([])
+  const [recommendedCatalog, setRecommendedCatalog] = useState<string[]>([])
   const [selectedCatalog, setSelectedCatalog] = useState<string[]>(provider.available_models ?? [])
 
   useEffect(() => {
@@ -405,6 +408,7 @@ function ProviderCard({
       const found = Array.from(new Set(r.models.map(item => item.trim()).filter(Boolean)))
       const current = new Set(splitModels(models))
       setCatalog(found)
+      setRecommendedCatalog(r.recommended_models ?? [])
       setSelectedCatalog(found.filter(item => current.has(item)))
       setCatalogOpen(true)
       toast.success(`找到 ${found.length} 个模型`, { description: '请选择需要加入可选模型的项目，也可以使用“全选”。' })
@@ -487,6 +491,7 @@ function ProviderCard({
               value={models}
               onValueChange={setModels}
               catalog={catalog}
+              recommended={recommendedCatalog}
               selected={selectedCatalog}
               onSelectedChange={setSelectedCatalog}
               open={catalogOpen}
@@ -503,7 +508,7 @@ function ProviderCard({
               <Input id={`ctx-${provider.provider_name}`} inputMode="numeric" placeholder="32000" value={ctxTokens} onChange={e => setCtxTokens(e.target.value)} />
             </Field>
             <Field label="输出上限（tokens）" optional htmlFor={`out-${provider.provider_name}`}>
-              <Input id={`out-${provider.provider_name}`} inputMode="numeric" placeholder="4096" value={outTokens} onChange={e => setOutTokens(e.target.value)} />
+              <Input id={`out-${provider.provider_name}`} inputMode="numeric" placeholder="自动（推理模型 16000）" value={outTokens} onChange={e => setOutTokens(e.target.value)} />
             </Field>
             <Field label="输入价格（美元 / 百万 tokens）" optional htmlFor={`inp-${provider.provider_name}`}>
               <Input id={`inp-${provider.provider_name}`} inputMode="decimal" value={inPrice} onChange={e => setInPrice(e.target.value)} />
@@ -561,6 +566,7 @@ function AddProviderDialog({ open, onOpenChange, onCreated }: { open: boolean; o
   const [testResult, setTestResult] = useState<TestResult | null>(null)
   const [catalogOpen, setCatalogOpen] = useState(false)
   const [catalog, setCatalog] = useState<string[]>([])
+  const [recommendedCatalog, setRecommendedCatalog] = useState<string[]>([])
   const [selectedCatalog, setSelectedCatalog] = useState<string[]>([])
   const placeholder = form.api_protocol === 'messages'
     ? 'https://api.anthropic.com'
@@ -588,6 +594,7 @@ function AddProviderDialog({ open, onOpenChange, onCreated }: { open: boolean; o
       onOpenChange(false)
       setForm({ display_name: '', api_protocol: 'chat_completions', provider_name: '', api_key: '', base_url: '', model: '', models: '' })
       setCatalog([])
+      setRecommendedCatalog([])
       setSelectedCatalog([])
       setTestResult(null)
       await onCreated(p)
@@ -611,6 +618,7 @@ function AddProviderDialog({ open, onOpenChange, onCreated }: { open: boolean; o
       const found = Array.from(new Set(result.models.map(item => item.trim()).filter(Boolean)))
       const current = new Set(splitModels(form.models))
       setCatalog(found)
+      setRecommendedCatalog(result.recommended_models ?? [])
       setSelectedCatalog(found.filter(item => current.has(item)))
       setCatalogOpen(true)
       toast.success(`找到 ${found.length} 个模型`, { description: '请选择需要加入可选模型的项目，也可以使用“全选”。' })
@@ -691,6 +699,7 @@ function AddProviderDialog({ open, onOpenChange, onCreated }: { open: boolean; o
             value={form.models}
             onValueChange={value => setForm(current => ({ ...current, models: value }))}
             catalog={catalog}
+            recommended={recommendedCatalog}
             selected={selectedCatalog}
             onSelectedChange={setSelectedCatalog}
             open={catalogOpen}

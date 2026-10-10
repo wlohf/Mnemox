@@ -867,7 +867,8 @@ async def _enrich_streamed_chat_turn(
 
 def _is_ai_configuration_error(exc: Exception) -> bool:
     text = str(exc)
-    return "API Key 未配置" in text or "不支持的 AI 提供商" in text
+    return ("API Key 未配置" in text or "不支持的 AI 提供商" in text
+            or "请先在 AI 设置中选择模型" in text)
 
 
 def _ai_configuration_error(exc: Exception) -> HTTPException:
@@ -1572,6 +1573,15 @@ async def chat_send(
                     data = json.dumps({"content": chunk}, ensure_ascii=False)
                     yield f"data: {data}\n\n"
 
+            # F3: persist a visible completion notice, including reasoning-only truncation.
+            if getattr(provider, "last_response_truncated", False):
+                notice = "\n\n⚠️ 回答被截断，可以说「继续」。"
+                collected_reply.append(notice)
+                await save_chat_progress(
+                    body=body, user_id=user_id, content="".join(collected_reply), request_hash=request_hash,
+                )
+                yield f"data: {json.dumps({'type': 'response_truncated_notice', 'message': notice.strip(), 'content': notice}, ensure_ascii=False)}\n\n"
+
             # Detect progress feedback before persistence and final success.
             full_reply = "".join(collected_reply)
             if not full_reply.strip():
@@ -1737,6 +1747,8 @@ async def chat_send_sync(
             system_prompt=system_prompt,
             temperature=0.7,
         )
+        if getattr(provider, "last_response_truncated", False):
+            reply += "\n\n⚠️ 回答被截断，可以说「继续」。"
         merged_detected = []
         seen_ids = set()
         for item in detected + auto_selected:
