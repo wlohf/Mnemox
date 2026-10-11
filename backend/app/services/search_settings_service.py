@@ -32,7 +32,8 @@ def _clamp_float(value: Any, default: float, low: float, high: float) -> float:
 
 def default_search_settings() -> dict[str, Any]:
     return {
-        "enabled": False,
+        "enabled": False,  # Legacy: Tavily availability, not the coach master switch.
+        "coach_web_search_enabled": True,
         "default_mode": "auto",
         "provider": "auto",
         "tavily_api_key": "",
@@ -73,6 +74,7 @@ def normalize_search_settings(data: dict[str, Any]) -> dict[str, Any]:
         **base,
         **merged,
         "enabled": bool(merged.get("enabled")),
+        "coach_web_search_enabled": bool(merged.get("coach_web_search_enabled", True)),
         "default_mode": mode,
         "provider": provider,
         "tavily_api_key": key,
@@ -94,6 +96,7 @@ def search_settings_to_dict(row: AISearchSettings | None, *, include_secret: boo
     return normalize_search_settings(
         {
             "enabled": row.enabled,
+            "coach_web_search_enabled": row.coach_web_search_enabled,
             "default_mode": row.default_mode,
             "provider": row.provider,
             "tavily_api_key": key,
@@ -119,6 +122,7 @@ async def get_or_create_search_settings(db: AsyncSession, user_id: int) -> AISea
     row = AISearchSettings(
         user_id=user_id,
         enabled=defaults["enabled"],
+        coach_web_search_enabled=defaults["coach_web_search_enabled"],
         default_mode=defaults["default_mode"],
         provider=defaults["provider"],
         tavily_api_key="",
@@ -146,6 +150,7 @@ async def update_search_settings(db: AsyncSession, user_id: int, patch: dict[str
     normalized_patch = normalize_search_settings({**search_settings_to_dict(row), **patch})
 
     row.enabled = normalized_patch["enabled"]
+    row.coach_web_search_enabled = normalized_patch["coach_web_search_enabled"]
     row.default_mode = normalized_patch["default_mode"]
     row.provider = normalized_patch["provider"]
     if "tavily_api_key" in patch:

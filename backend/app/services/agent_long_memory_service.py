@@ -321,6 +321,14 @@ async def list_agent_memories(
     query = select(UserMemory).where(UserMemory.user_id == user_id)
     if review_status:
         query = query.where(UserMemory.review_status == review_status)
+    # Suppress hidden system rows ONLY in the staged user-review queue.
+    if review_status == STAGED:
+        query = query.where(
+            or_(UserMemory.category.is_(None), UserMemory.category != CORE_PROFILE_CATEGORY),
+            or_(UserMemory.memory_key.is_(None), UserMemory.memory_key.notin_(
+                (CORE_PROFILE_KEY, "agent_learning_profile", "agent_memory_learning_checkpoint")
+            )),
+        )
     if not include_ignored:
         if review_status == STAGED:
             query = query.where(UserMemory.status.in_(("active", "staged")))

@@ -1402,6 +1402,17 @@ async def chat_send(
                         break
                     if not chunk:
                         continue
+                    if isinstance(chunk, dict):
+                        if pending:
+                            await save_chat_progress(
+                                body=body, user_id=user_id, content="".join(collected_reply),
+                                request_hash=request_hash,
+                            )
+                            yield "".join(pending)
+                            pending.clear()
+                            pending_chars = 0
+                        yield chunk
+                        continue
                     collected_reply.append(chunk)
                     pending.append(chunk)
                     pending_chars += len(chunk)
@@ -1469,107 +1480,37 @@ async def chat_send(
             yield f"data: {note_data}\n\n"
 
         try:
-            effective_system_prompt = system_prompt
-            web_search_mode = _normalize_web_search_mode(body.web_search_mode)
-            search_settings = None
-            if body.web_search_enabled:
-                try:
-                    search_settings = await get_search_settings_dict(db, user_id)
-                except Exception:
-                    search_settings = None
-            use_hosted_web_search = False
-            if body.web_search_enabled and web_search_mode == WEB_SEARCH_MODE_GROK_SUMMARY:
-                try:
-                    web_prompt, web_results = await _build_provider_search_summary_prompt(
-                        query=body.message,
-                        db=db,
-                        user_id=user_id,
-                        provider_name=body.web_search_provider_name,
-                    )
-                    if web_prompt:
-                        effective_system_prompt = f"{system_prompt or ''}{web_prompt}"
-                        yield f"data: {json.dumps({'type': 'web_search_results', 'results': web_results}, ensure_ascii=False)}\n\n"
-                    else:
-                        yield f"data: {json.dumps({'type': 'web_search_results', 'results': []}, ensure_ascii=False)}\n\n"
-                except Exception as exc:
-                    logger.warning(
-                        "专用搜索提供商联网失败，降级为应用层网页搜索: %s",
-                        safe_exception_summary(exc),
-                    )
-                    notice = "专用搜索提供商暂时不可用，已降级为应用层联网搜索。"
-                    yield f"data: {json.dumps({'type': 'web_search_notice', 'message': notice}, ensure_ascii=False)}\n\n"
-                    web_prompt, web_results = await _build_external_web_search_prompt(
-                        body.message,
-                        db=db,
-                        user_id=user_id,
-                        mode=web_search_mode,
-                    )
-                    if web_prompt:
-                        effective_system_prompt = f"{system_prompt or ''}{web_prompt}"
-                    yield f"data: {json.dumps({'type': 'web_search_results', 'results': web_results}, ensure_ascii=False)}\n\n"
-            elif body.web_search_enabled and _should_use_provider_web_search(provider, web_search_mode, search_settings):
-                use_hosted_web_search = True
-            elif body.web_search_enabled:
-                try:
-                    web_prompt, web_results = await _build_external_web_search_prompt(
-                        body.message,
-                        db=db,
-                        user_id=user_id,
-                        mode=web_search_mode,
-                    )
-                    if web_prompt:
-                        effective_system_prompt = f"{system_prompt or ''}{web_prompt}"
-                        yield f"data: {json.dumps({'type': 'web_search_results', 'results': web_results}, ensure_ascii=False)}\n\n"
-                    else:
-                        yield f"data: {json.dumps({'type': 'web_search_results', 'results': []}, ensure_ascii=False)}\n\n"
-                except Exception as exc:
-                    logger.warning(
-                        "外部联网搜索失败，降级为普通聊天: %s",
-                        safe_exception_summary(exc),
-                    )
-                    notice = "联网搜索暂时失败，已降级为普通聊天。请检查网络后重试。"
-                    effective_system_prompt = (
-                        f"{system_prompt or ''}\n\n"
-                        f"注意：用户开启了联网搜索，但应用层网页搜索失败：{format_ai_provider_error(exc)}。"
-                        "请不要声称已经查询了最新网页；如果问题依赖实时信息，请说明无法确认。"
-                    )
-                    yield f"data: {json.dumps({'type': 'web_search_notice', 'message': notice}, ensure_ascii=False)}\n\n"
-
+            # E: the user-level switch is authoritative. Never eagerly search based
+            # on message keywords; the model chooses whether to invoke web_search.
             try:
-                stream_method = (
-                    getattr(provider, "chat_stream_with_web_search")
-                    if use_hosted_web_search
-                    else provider.chat_stream
-                )
-                await db.rollback()
-                async for chunk in durable_chunks(stream_method(
-                    messages=messages,
-                    system_prompt=effective_system_prompt,
-                    temperature=0.7,
-                )):
-                    # SSE format: data: ...\n\n
-                    data = json.dumps({"content": chunk}, ensure_ascii=False)
-                    yield f"data: {data}\n\n"
+                search_settings = await get_search_settings_dict(db, user_id)
             except Exception as exc:
-                if collected_reply or not (body.web_search_enabled and use_hosted_web_search and _is_hosted_web_search_unsupported(exc)):
-                    raise
-
-                logger.info("联网搜索工具不可用，切换到应用层网页搜索: %s", exc)
-                collected_reply.clear()
-                web_prompt, web_results = await _build_external_web_search_prompt(
-                    body.message,
-                    db=db,
-                    user_id=user_id,
-                    mode=web_search_mode,
-                )
-                fallback_system_prompt = f"{system_prompt or ''}{web_prompt}" if web_prompt else system_prompt
-                yield f"data: {json.dumps({'type': 'web_search_results', 'results': web_results}, ensure_ascii=False)}\n\n"
-                await db.rollback()
-                async for chunk in durable_chunks(provider.chat_stream(
-                    messages=messages,
-                    system_prompt=fallback_system_prompt,
-                    temperature=0.7,
-                )):
+                logger.warning("读取联网设置失败，改为普通对话: %s", safe_exception_summary(exc))
+                search_settings = {"coach_web_search_enabled": False}
+            search_allowed = bool(search_settings.get("coach_web_search_enabled", True))
+            auto_stream = getattr(provider, "chat_stream_auto_web_search", None)
+            if search_allowed and callable(auto_stream):
+                configure_search = getattr(provider, "configure_web_search", None)
+                if callable(configure_search):
+                    # Hosted Responses search is a paid, explicit user choice.
+                    hosted = (
+                        _normalize_web_search_mode(search_settings.get("default_mode"))
+                        == WEB_SEARCH_MODE_PROVIDER_HOSTED
+                    )
+                    configure_search(search_settings, hosted=hosted)
+                stream_method = auto_stream
+            else:
+                stream_method = provider.chat_stream
+            await db.rollback()
+            async for chunk in durable_chunks(stream_method(
+                messages=messages,
+                system_prompt=system_prompt,
+                temperature=0.7,
+            )):
+                if isinstance(chunk, dict):
+                    # Notice and sources are protocol events, never assistant text.
+                    yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
+                else:
                     data = json.dumps({"content": chunk}, ensure_ascii=False)
                     yield f"data: {data}\n\n"
 

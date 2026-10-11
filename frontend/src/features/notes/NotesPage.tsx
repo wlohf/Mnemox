@@ -8,6 +8,7 @@ import type { MarkdownLiveEditorHandle, MarkdownLiveEditorImageResult } from '..
 import { usePageChrome } from '../../app/shell/shellStore'
 import { excerpt, useNotesEditor, type FolderKey } from './useNotesEditor'
 import { ImportDialog, NoteContextPanel, VaultDialog } from './NotePanels'
+import { getObsidianCapabilities } from '../../services/obsidianImportApi'
 import s from './notes.module.css'
 
 const MarkdownLiveEditor = lazy(() => import('../../components/MarkdownLiveEditor').then(m => ({ default: m.MarkdownLiveEditor })))
@@ -31,6 +32,14 @@ export function NotesPage() {
   const [deleting, setDeleting] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [vaultOpen, setVaultOpen] = useState(false)
+  const [vaultSupported, setVaultSupported] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    getObsidianCapabilities().then(caps => {
+      if (!cancelled) setVaultSupported(caps.vault_sync)
+    }).catch(() => { if (!cancelled) setVaultSupported(false) })
+    return () => { cancelled = true }
+  }, [])
   const [listOpen, setListOpen] = useState(false)
   const editorRef = useRef<MarkdownLiveEditorHandle | null>(null)
 
@@ -93,7 +102,7 @@ export function NotesPage() {
         }
         items={[
           { key: 'import', label: '导入 Markdown / Obsidian', icon: <Import />, onSelect: () => setImportOpen(true) },
-          { key: 'vault', label: '同步 Obsidian Vault', icon: <FolderSync />, onSelect: () => setVaultOpen(true) },
+          ...(vaultSupported ? [{ key: 'vault', label: '同步 Obsidian Vault', icon: <FolderSync />, onSelect: () => setVaultOpen(true) }] : []),
         ]}
       />
     ),
@@ -329,7 +338,7 @@ export function NotesPage() {
           toast.success(`已导入 ${items.length} 篇笔记`, warnings ? { description: `有 ${warnings} 个提醒，比如找不到的图片附件。` } : undefined)
         }}
       />
-      <VaultDialog open={vaultOpen} onOpenChange={setVaultOpen} />
+      {vaultSupported && <VaultDialog open={vaultOpen} onOpenChange={setVaultOpen} />}
     </div>
   )
 }

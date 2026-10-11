@@ -81,7 +81,7 @@ class LearningReliabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.tasks[0].status, "pending")
         self.assertEqual(await self.db.scalar(select(func.count()).select_from(OutputEvaluation)), 0)
 
-    async def test_web_search_uses_scalar_user_id_after_real_orm_rollback(self):
+    async def test_web_search_does_not_eagerly_run_before_real_orm_rollback(self):
         async def stream(**kwargs):
             yield "answer"
         provider = SimpleNamespace(chat_stream=stream, supports_web_search=lambda: False)
@@ -98,6 +98,7 @@ class LearningReliabilityTests(unittest.IsolatedAsyncioTestCase):
         ):
             response = await chat_send(ChatRequest(message="search", web_search_enabled=True, web_search_mode="app_search"), self.db, self.user)
             chunks = [chunk async for chunk in response.body_iterator]
-        search.assert_awaited_once()
-        self.assertEqual(search.await_args.kwargs["user_id"], uid)
+        # Web access is now model-initiated; no fallback search without a tool call.
+        search.assert_not_awaited()
+        self.assertGreater(uid, 0)
         self.assertTrue(any("answer" in chunk for chunk in chunks))

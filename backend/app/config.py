@@ -105,6 +105,7 @@ class Settings(BaseSettings):
     MAX_REQUEST_BODY_MB: int = 20
     RATE_LIMIT_ENABLED: bool = False
     RATE_LIMIT_PER_MINUTE: int = 120
+    USER_RATE_LIMIT_PER_MINUTE: int = 600
     AUTH_RATE_LIMIT_PER_MINUTE: int = 10
     RATE_LIMIT_MAX_BUCKETS: int = Field(default=10_000, ge=100, le=1_000_000)
     # Forwarded headers are untrusted by default. Public Docker deployment
@@ -277,7 +278,7 @@ class Settings(BaseSettings):
     # Auth
     SECRET_KEY: str = "change-me-in-production"
     AI_KEY_ENCRYPTION_SECRET: str = ""
-    ACCESS_TOKEN_EXPIRE_HOURS: int = Field(default=12, ge=1, le=168)
+    ACCESS_TOKEN_EXPIRE_HOURS: int = Field(default=168, ge=1, le=168)
     AUTH_COOKIE_NAME: str = "mnemox_access_token"
     AUTH_PASSWORD_MIN_LENGTH: int = Field(default=12, ge=8, le=128)
     AUTH_ACCOUNT_MAX_FAILURES: int = Field(default=5, ge=3, le=20)

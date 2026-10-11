@@ -223,7 +223,7 @@ export function MaterialReader({ material, projects, semanticAvailable, onBack, 
               </div>
             ) : detail.isError ? (
               <Notice tone="danger" title="正文没能加载" actions={<Button size="sm" onClick={() => void detail.refetch()}>重试</Button>}>
-                {getApiErrorMessage(detail.error, '确认本地学习服务已经启动。')}
+                {getApiErrorMessage(detail.error, '暂时连不上服务器，请稍后重试。')}
               </Notice>
             ) : !content.trim() ? (
               <Empty

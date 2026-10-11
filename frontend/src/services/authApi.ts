@@ -71,16 +71,25 @@ export async function register(
 }
 
 export async function getMe(): Promise<UserInfo | null> {
-  try {
-    return await apiFetch<UserInfo>('/api/auth/me')
-  } catch {
-    return null
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await apiFetch<UserInfo>('/api/auth/me')
+    } catch (error) {
+      // Rate limiting is not an authentication failure; retry with backoff.
+      if ((error as { status?: number })?.status === 429) {
+        if (attempt === 2) throw error
+        await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** attempt))
+        continue
+      }
+      return null
+    }
   }
+  return null
 }
 
-export async function logoutSession(expectedUserId?: number): Promise<void> {
+export async function logoutSession(expectedUserId?: number, allDevices = false): Promise<void> {
   try {
-    await apiFetch('/api/auth/logout', {
+    await apiFetch(allDevices ? '/api/auth/logout-all' : '/api/auth/logout', {
       method: 'POST',
       headers: expectedUserId === undefined ? undefined : { 'X-Mnemox-User-Id': String(expectedUserId) },
     })

@@ -160,7 +160,7 @@ export function ReviewPage() {
         </div>
       ) : tasks.isError ? (
         <Notice tone="danger" title="复习任务没能加载" actions={<Button size="sm" onClick={() => void tasks.refetch()}>重试</Button>}>
-          确认本地学习服务已经启动。
+          暂时连不上服务器，请稍后重试。
         </Notice>
       ) : list.length === 0 ? (
         <Empty

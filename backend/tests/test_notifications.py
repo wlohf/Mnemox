@@ -186,16 +186,26 @@ class ProducerTests(NotificationCase):
 
     async def test_todays_progress_reminder_is_recorded_once_per_day_and_risk(self):
         headers, uid = await self.login("bell_progress")
+        # This test covers idempotent bell delivery for users with valid activity;
+        # the fresh-user gate has its own regression below.
+        with patch("app.routers.interventions._should_notify_progress", return_value=True):
+            for _ in range(3):
+                report = (await self.client.get("/api/interventions/daily", headers=headers)).json()
+            self.assertTrue(report["should_push"])
+            (row,) = await self.rows(UserNotification.user_id == uid)
+            self.assertEqual((row.kind, row.title, row.route, row.dedupe_key),
+                             ("progress", report["push_title"], "/eda?tab=intervention",
+                              f"progress:{report['date']}:{report['risk_level']}"))
+
+            await self.client.get("/api/interventions/daily", headers=headers, params={"days_offset": -1})
+            self.assertEqual(len(await self.rows(UserNotification.user_id == uid)), 1)
+
+    async def test_new_account_without_study_records_has_no_progress_notification(self):
+        headers, uid = await self.login("bell_new")
         for _ in range(3):
             report = (await self.client.get("/api/interventions/daily", headers=headers)).json()
-        self.assertTrue(report["should_push"])
-        (row,) = await self.rows(UserNotification.user_id == uid)
-        self.assertEqual((row.kind, row.title, row.route, row.dedupe_key),
-                         ("progress", report["push_title"], "/eda?tab=intervention",
-                          f"progress:{report['date']}:{report['risk_level']}"))
-
-        await self.client.get("/api/interventions/daily", headers=headers, params={"days_offset": -1})
-        self.assertEqual(len(await self.rows(UserNotification.user_id == uid)), 1)  # past reports never notify
+            self.assertFalse(report["should_push"])
+        self.assertEqual(await self.rows(UserNotification.user_id == uid), [])
 
     async def test_a_new_version_is_announced_once(self):
         headers, uid = await self.login("bell_update")

@@ -10,7 +10,7 @@ Mnemox 是本地优先的个性化学习系统，把学习资料、笔记、行�
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-green?logo=fastapi)](https://fastapi.tiangolo.com)
 [![React](https://img.shields.io/badge/React-18-61dafb?logo=react)](https://react.dev)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-blue?logo=typescript)](https://typescriptlang.org)
-[![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial-blue)](LICENSE.md)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 [快速开始](#快速开始) · [系统架构](#系统架构) · [核心功能](#核心功能) · [体验亮点](#体验亮点) · [安全与部署提示](#安全与部署提示) · [公网部署](docs/deployment.md) · [技术栈](#技术栈)
 
@@ -636,8 +636,6 @@ Mnemox/
 
 ## License
 
-本项目采用 [PolyForm Noncommercial License 1.0.0](LICENSE.md)，仅允许非商业用途。
-
-你可以将本项目用于个人学习、研究、测试、教学和其他非商业用途。任何商业使用、商业部署、付费产品集成、SaaS 托管或以盈利为目的的再分发，都需要获得作者的单独书面授权。
+本项目采用 [MIT License](LICENSE)。在保留版权声明与许可声明的前提下，可以使用、修改及分发本项目，包括商业用途。
 
 Copyright © 2026 xyleisure and contributors.

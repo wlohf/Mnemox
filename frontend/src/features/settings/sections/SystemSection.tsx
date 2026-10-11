@@ -20,6 +20,7 @@ import {
   hasDownloadableUpdate,
 } from '../../../services/updateDisplay'
 import { getApiErrorMessage } from '../../../services/apiClient'
+import { useAuthStore } from '../../../stores/authStore'
 import { Group, Row, Rows, settingsStyles as s } from '../SettingsDialog'
 
 const LAST_KEY = 'sys_update_last'
@@ -85,7 +86,7 @@ export function SystemSection() {
     <>
       <Group title="版本">
         <Rows>
-          <Row label={`Mnemox v${version.data?.current_version ?? '…'}`} hint="学习数据保存在你自己的设备与服务里。">
+          <Row label={`Mnemox v${version.data?.current_version ?? '…'}`} hint="管理当前应用版本与系统选项。">
             <Button size="sm" icon={<RefreshCw />} loading={checking} onClick={() => void check()}>
               检查更新
             </Button>
@@ -129,6 +130,18 @@ export function SystemSection() {
         )}
       </Group>
 
+      <Group title="隐私与数据">
+        <Rows>
+          <Row label="隐私说明" hint="了解账号、学习数据及外部 AI 供应商的数据处理。"><a href="/privacy" target="_blank" rel="noopener noreferrer">查看隐私说明</a></Row>
+          <Row label="退出所有设备" hint="让所有已登录设备重新登录；当前设备也会退出。">
+            <Button size="sm" variant="danger" onClick={() => {
+              if (window.confirm('确定退出所有设备？所有设备的登录状态都会失效。')) {
+                useAuthStore.getState().logout({ allDevices: true })
+              }
+            }}>退出所有设备</Button>
+          </Row>
+        </Rows>
+      </Group>
       <Group title="自动检查与通知">
         <Rows>
           <div className={s.row}>

@@ -225,7 +225,7 @@ export function MaterialsPage() {
           ) : lib.list.isError ? (
             <div style={{ padding: '0 8px' }}>
               <Notice tone="danger" title="资料没能加载" actions={<Button size="sm" onClick={() => void lib.list.refetch()}>重试</Button>}>
-                确认本地学习服务已经启动。
+                暂时连不上服务器，请稍后重试。
               </Notice>
             </div>
           ) : items.length === 0 ? (

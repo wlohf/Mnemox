@@ -107,7 +107,7 @@ class OpenAIProviderWebSearchTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(chunks, ["hello", " world"])
         self.assertEqual(fake_responses.calls[0]["tools"], [{"type": "web_search"}])
-        self.assertEqual(fake_responses.calls[0]["tool_choice"], {"type": "web_search"})
+        self.assertEqual(fake_responses.calls[0]["tool_choice"], "auto")
         self.assertEqual(fake_responses.calls[0]["include"], ["web_search_call.action.sources"])
         self.assertEqual(fake_responses.calls[0]["instructions"], "be brief")
         self.assertEqual(fake_responses.calls[0]["input"][0]["content"], "search")
@@ -157,7 +157,7 @@ class OpenAIProviderWebSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(chunks, ["searched"])
         self.assertIsInstance(fake_responses.calls[0]["instructions"], str)
         self.assertTrue(fake_responses.calls[0]["instructions"].strip())
-        self.assertEqual(fake_responses.calls[0]["tool_choice"], {"type": "web_search"})
+        self.assertEqual(fake_responses.calls[0]["tool_choice"], "auto")
 
     def test_supports_web_search_for_official_and_openai_compatible_base_url(self):
         self.assertTrue(OpenAIProvider(api_key="test").supports_web_search())
@@ -200,7 +200,7 @@ class OpenAIProviderWebSearchTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(chunks, ["hosted answer"])
         self.assertEqual(provider.client.responses.calls[0]["tools"], [{"type": "web_search"}])
-        self.assertEqual(provider.client.responses.calls[0]["tool_choice"], {"type": "web_search"})
+        self.assertEqual(provider.client.responses.calls[0]["tool_choice"], "auto")
         self.assertEqual(fake_completions.calls, [])
 
     async def test_openai_compatible_web_search_falls_back_to_streaming_local_function_tool(self):

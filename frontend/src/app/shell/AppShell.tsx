@@ -7,6 +7,7 @@ import { tr, useLocaleStore } from '../../i18n'
 import { useSyncStatus } from '../../sync/useSyncStatus'
 import { findActiveEntry, findActiveTab } from '../nav'
 import { useBackendReady } from '../useBackendReady'
+import { ErrorBoundary, clearChunkReloadGuard } from '../ErrorBoundary'
 import { useChrome, useShell } from './shellStore'
 import { Sidebar } from './Sidebar'
 import { CommandPalette } from './CommandPalette'
@@ -178,6 +179,11 @@ export function AppShell() {
   useShellShortcuts()
   useCoachNudges(ready)
   useDailyIntervention(ready)
+  useEffect(() => {
+    if (!ready) return
+    const id = window.setTimeout(clearChunkReloadGuard, 15_000)
+    return () => window.clearTimeout(id)
+  }, [ready])
   useOnboardingAutoShow(ready)
 
   // Close transient layers on navigation.
@@ -208,11 +214,13 @@ export function AppShell() {
         <ChromeTopbar ready={ready} />
         <div className={s.scroll} data-bare={chrome.bare || undefined} id="mx-scroll">
           {ready ? (
-            <Suspense fallback={<RouteFallback />}>
-              <div key={routeKey(location.pathname)} className={s.routeView} data-bare={chrome.bare || undefined}>
-                <Outlet />
-              </div>
-            </Suspense>
+            <ErrorBoundary key={routeKey(location.pathname)} scope="page">
+              <Suspense fallback={<RouteFallback />}>
+                <div className={s.routeView} data-bare={chrome.bare || undefined}>
+                  <Outlet />
+                </div>
+              </Suspense>
+            </ErrorBoundary>
           ) : (
             <BackendWaiting />
           )}

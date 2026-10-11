@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUp, AtSign, Check, ChevronDown, Cpu, Globe, ImagePlus, Square, X } from 'lucide-react'
+import { ArrowUp, AtSign, Check, ChevronDown, Cpu, ImagePlus, Square, X } from 'lucide-react'
 import { IconButton, Popover, PopoverClose, toast } from '../../ui'
 import { getAllProviders, AI_PROVIDERS_UPDATED_EVENT } from '../../services/aiSettingsApi'
 import { getProviderModels, getSelectableChatProviders } from '../../components/Layout/chatModelOptions'
@@ -9,7 +9,6 @@ import { useShell } from '../../app/shell/shellStore'
 import s from './coach.module.css'
 
 const MODEL_KEY = 'chat_model_override'
-const WEB_KEY = 'mx_chat_web_search'
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 // Formats every supported model provider accepts; the server checks the bytes too.
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
@@ -42,7 +41,6 @@ export const Composer = forwardRef<
   const [images, setImages] = useState<string[]>([])
   const [dragging, setDragging] = useState(false)
   const [model, setModel] = useState(() => localStorage.getItem(MODEL_KEY) || '__route__')
-  const [web, setWeb] = useState(() => localStorage.getItem(WEB_KEY) !== 'false')
   const areaRef = useRef<HTMLTextAreaElement | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const openSettings = useShell(st => st.openSettings)
@@ -79,7 +77,6 @@ export const Composer = forwardRef<
     if (providers.data && !values.has(model)) setModel('__route__')
   }, [model, providers.data, values])
   useEffect(() => localStorage.setItem(MODEL_KEY, model), [model])
-  useEffect(() => localStorage.setItem(WEB_KEY, String(web)), [web])
 
   // Auto-grow
   useEffect(() => {
@@ -115,7 +112,7 @@ export const Composer = forwardRef<
   const submit = async () => {
     const value = text.trim()
     if (!value || busy) return
-    const ok = await onSubmit({ text: value, images, providerName, model: modelName, webSearch: web })
+    const ok = await onSubmit({ text: value, images, providerName, model: modelName, webSearch: true })
     if (ok) {
       setText('')
       setImages([])
@@ -199,10 +196,6 @@ export const Composer = forwardRef<
           <IconButton label="添加图片" size="sm" onClick={() => fileRef.current?.click()}>
             <ImagePlus />
           </IconButton>
-          <button type="button" className={s.pill} aria-pressed={web} onClick={() => setWeb(v => !v)} title="需要最新信息时联网检索">
-            <Globe aria-hidden />
-            <span>{web ? '联网' : '不联网'}</span>
-          </button>
           <span className={s.barSpacer} />
           <Popover
             align="end"

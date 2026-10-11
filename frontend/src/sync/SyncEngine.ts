@@ -318,6 +318,12 @@ export class SyncEngine {
             break
           }
           if (!isNetworkOnline()) throw error
+          if (status === 429 && attempt === 5) {
+            // Keep the operation queued, not permanently failed. The periodic
+            // sync loop will retry after the server rate window passes.
+            await this.waitForRetry(60_000)
+            break
+          }
           if (attempt === 5 || (status !== undefined && status >= 400 && status < 500 && status !== 429)) {
             await this.markOperationFailed(op, this.formatError(error), attempt)
             break

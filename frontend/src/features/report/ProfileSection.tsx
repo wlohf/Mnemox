@@ -44,7 +44,6 @@ export function ProfileSection({ profile: p, loading, flash = false }: {
         <Notice tone="ink">
           统计时区：{evidence.time_zone}。{evidence.window ? `近 ${evidence.window.days} 天（${evidence.window.first_local_date} 至 ${evidence.window.last_local_date}），` : ''}按专注结束时间归集。
           实际时长缺失 {metrics.unknown_actual_duration_count} 条；排除演示、未结束或时间不明确等记录 {evidence.coverage.excluded_all_time_count ?? evidence.coverage.excluded_record_count} 条。
-          没有记录不等于没有学习，完成比例不代表能力，记录最多的时段不代表效率最高。
         </Notice>
         <StatGrid cols={3} className={s.evidenceStats}>
           <Stat label="近期结束记录" value={metrics.finished_count} unit="次" foot={`覆盖 ${evidence.coverage.observed_days} 天`} />
@@ -54,7 +53,7 @@ export function ProfileSection({ profile: p, loading, flash = false }: {
         <p className={s.factLine}>全部有效记录的实际时长：{formatMinutes(p?.lifetime_metrics?.actual_minutes)}；有结束记录 {p?.total_study_days ?? 0} 天。{p?.optimal_hours && `近期结束记录最多的时段：${p.optimal_hours}。`}</p>
         {evidence.coverage.truncated && <Notice tone="warning">记录较多，本次统计只覆盖部分历史。</Notice>}
         {evidence.coverage.unlinked_task_count > 0 && <p className={s.note}>{evidence.coverage.unlinked_task_count} 条记录未关联任务，暂不能比较不同任务的表现。</p>}
-        {evidence.limitations.length > 0 && <ul className={s.evidenceNotes}>{evidence.limitations.map((line, i) => <li key={`${line}-${i}`}>{evidenceLimitationLabel(line)}</li>)}</ul>}
+        {evidence.limitations.length > 0 && <p className={s.evidenceNotes}>{evidenceLimitationLabel(evidence.limitations[0])}</p>}
       </>}
       {weak.length > 0 && <>
         <p className={s.colTitle}>错题记录中的知识点</p>

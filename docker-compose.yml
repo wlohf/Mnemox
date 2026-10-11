@@ -1,6 +1,12 @@
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       POSTGRES_DB: study_assistant
       POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
@@ -13,6 +19,12 @@ services:
       retries: 5
 
   backend:
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     build:
       context: ./backend
       args:
@@ -36,6 +48,7 @@ services:
       MAX_REQUEST_BODY_MB: ${MAX_REQUEST_BODY_MB:-20}
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
       RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-120}
+      USER_RATE_LIMIT_PER_MINUTE: ${USER_RATE_LIMIT_PER_MINUTE:-600}
       AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-10}
       COACH_INTERVENTION_EXPERIMENT_ENABLED: ${COACH_INTERVENTION_EXPERIMENT_ENABLED:-false}
       COACH_INTERVENTION_EXPERIMENT_ID: ${COACH_INTERVENTION_EXPERIMENT_ID:-coach_intervention_aa_v1}
@@ -97,6 +110,12 @@ services:
       - chromadb:/app/data/chromadb
 
   frontend:
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     build:
       context: ./frontend
       args:

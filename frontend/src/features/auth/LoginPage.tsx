@@ -183,7 +183,7 @@ export function LoginPage() {
           <Wordmark tile={30} />
         </div>
         <div className={s.folioBody}>
-          <p className={s.folioKicker}>AI 学习教练 · 本地优先</p>
+          <p className={s.folioKicker}>AI 学习教练</p>
           <h2 className={s.folioTitle}>
             每一条建议，
             <br />
@@ -216,7 +216,7 @@ export function LoginPage() {
             </li>
           </ol>
         </div>
-        <div className={s.folioFoot}>学习数据保存在你自己的设备与服务里。</div>
+        <div className={s.folioFoot}>把学习资料、计划、复习与记忆连接起来。</div>
       </section>
 
       <main className={s.panel}>
@@ -320,6 +320,7 @@ export function LoginPage() {
               </>
             )}
           </p>
+          <p className={s.foot}><a href="/privacy">隐私说明</a></p>
         </div>
       </main>
     </div>

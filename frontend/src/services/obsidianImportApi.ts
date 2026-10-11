@@ -1,5 +1,9 @@
 import { apiFetch } from './apiClient'
 
+export async function getObsidianCapabilities(): Promise<{ vault_sync: boolean; file_import: boolean }> {
+  return apiFetch('/api/obsidian/capabilities')
+}
+
 export interface ObsidianImportResult {
   title: string
   content: string

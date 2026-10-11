@@ -23,6 +23,7 @@ from app.utils.error_safety import redact_sensitive_text, safe_exception_summary
 from app.models.user import User
 from app.services.behavior_evidence_service import get_behavior_evidence
 from app.services.coach_time_service import local_day_utc_bounds
+from app.services.user_today import user_today
 from app.utils.utc import utc_now_db, to_db_utc
 
 router = APIRouter()
@@ -216,7 +217,7 @@ async def _auto_create_goal_and_tasks(material_id: int, db: AsyncSession, *, use
     existing_chapter_ids = {t.chapter_id for t in existing_tasks if t.chapter_id is not None}
 
     created = 0
-    today = date.today()
+    today = await user_today(db, user_id)
     for idx, ch in enumerate(chapters):
         if ch.id in existing_chapter_ids:
             continue
@@ -1133,7 +1134,7 @@ async def generate_training_tasks(
             description=f"建议训练数量：{pack.get('suggest_count', 5)}；当前错题：{pack.get('wrong', 0)}",
             task_type="practice",
             status="pending",
-            planned_date=date.today(),
+            planned_date=await user_today(db, current_user.id),
         )
         db.add(task)
         created += 1
@@ -1166,7 +1167,7 @@ async def generate_7day_plan(
         }
 
     created = 0
-    today = date.today()
+    today = await user_today(db, current_user.id)
     for i in range(days):
         target = chapter_path[i % len(chapter_path)]
         title = f"第{i+1}天：学习 {target['chapter_title']}"
@@ -1271,7 +1272,7 @@ async def adaptive_replan(
     # 只重排前 N 天可承载任务（每天最多2个）
     capacity = days * 2
     chosen = candidates[:capacity]
-    today = date.today()
+    today = await user_today(db, current_user.id)
 
     for idx, t in enumerate(chosen):
         day_offset = idx // 2

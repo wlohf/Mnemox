@@ -161,6 +161,7 @@ class ModelSearchResult(BaseModel):
 
 class SearchSettingsOut(BaseModel):
     enabled: bool
+    coach_web_search_enabled: bool = True
     default_mode: str
     provider: str
     tavily_api_key_masked: str = ""
@@ -176,6 +177,7 @@ class SearchSettingsOut(BaseModel):
 
 class SearchSettingsUpdate(BaseModel):
     enabled: Optional[bool] = None
+    coach_web_search_enabled: Optional[bool] = None
     default_mode: Optional[str] = None
     provider: Optional[str] = None
     tavily_api_key: Optional[str] = None

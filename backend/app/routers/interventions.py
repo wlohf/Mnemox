@@ -17,6 +17,7 @@ from app.models.question import ReviewSchedule
 from app.models.user import User
 from app.ai.factory import AIProviderFactory
 from app.services.learning_snapshot_service import build_learning_snapshot
+from app.services.user_today import user_today
 from app.services.notification_service import record_notification
 
 router = APIRouter()
@@ -126,7 +127,7 @@ def _build_template_report(
 
 
 async def _collect_daily_stats(db: AsyncSession, user_id: int, target_date: date) -> dict:
-    if target_date == date.today():
+    if target_date == await user_today(db, user_id):
         snapshot = await build_learning_snapshot(db, user_id, include_recent_notes=False, include_memories=False)
         tasks = snapshot.get("tasks") or {}
         learning = snapshot.get("learning") or {}
@@ -193,13 +194,26 @@ async def _collect_daily_stats(db: AsyncSession, user_id: int, target_date: date
     }
 
 
+def _should_notify_progress(stats: dict, user: User) -> bool:
+    """Avoid invented urgency when a user is new or has no evidence of study."""
+    created = getattr(user, "created_at", None)
+    if created and datetime.utcnow() - created < timedelta(days=3):
+        return False
+    return bool(
+        stats.get("today_minutes", 0) > 0
+        or stats.get("pomodoro_count", 0) > 0
+        or stats.get("total_tasks", 0) > 0
+        or stats.get("due_review_count", 0) > 0
+    )
+
+
 @router.get("/daily", response_model=DailyInterventionReport)
 async def get_daily_intervention(
     days_offset: int = Query(0, ge=-30, le=30, description="相对今天的偏移天数"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    target_date = date.today() + timedelta(days=days_offset)
+    target_date = await user_today(db, current_user.id) + timedelta(days=days_offset)
     user_id = int(current_user.id)
     stats = await _collect_daily_stats(db, user_id, target_date)
 
@@ -223,6 +237,10 @@ async def get_daily_intervention(
         due_review_count=stats["due_review_count"],
         risk_level=risk,
     )
+    report.should_push = bool(report.should_push and _should_notify_progress(stats, current_user))
+    if not report.should_push:
+        report.push_title = "暂无需要提醒的学习进度"
+        report.push_body = "开始学习后，教练会根据真实记录给出提醒。"
     if days_offset == 0 and report.should_push:
         # One bell entry per day and risk level, however often the app checks.
         await record_notification(
@@ -238,7 +256,7 @@ async def generate_daily_intervention(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    target_date = date.today()
+    target_date = await user_today(db, current_user.id)
     user_id = int(current_user.id)
     stats = await _collect_daily_stats(db, user_id, target_date)
 
@@ -262,6 +280,12 @@ async def generate_daily_intervention(
         due_review_count=stats["due_review_count"],
         risk_level=risk,
     )
+
+    base_report.should_push = bool(base_report.should_push and _should_notify_progress(stats, current_user))
+    if not base_report.should_push:
+        base_report.push_title = "暂无需要提醒的学习进度"
+        base_report.push_body = "开始学习后，教练会根据真实记录给出提醒。"
+        return base_report
 
     ai_prompt = (
         "你是学习教练，请基于以下数据生成『主动干预推送』。\n"

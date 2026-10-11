@@ -209,6 +209,20 @@ class VaultConflictResolutionRequest(BaseModel):
     strategy: Literal["keep_local", "use_vault"]
 
 
+@router.get("/capabilities")
+async def obsidian_capabilities(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    """Report whether this deployment can accept server-side Vault paths."""
+    del current_user
+    allowed = bool((settings.OBSIDIAN_VAULT_ROOT or "").strip()) or (
+        settings.ENVIRONMENT.lower() not in {"production", "prod"}
+        and is_local_request(request)
+    )
+    return {"vault_sync": allowed, "file_import": True}
+
+
 @router.post("/sync-vault")
 async def sync_obsidian_vault(
     body: VaultSyncRequest,

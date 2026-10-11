@@ -46,7 +46,7 @@ class _FakeWebSearchProvider(_FakeProvider):
     def supports_web_search(self):
         return True
 
-    async def chat_stream_with_web_search(self, **_kwargs):
+    async def chat_stream_auto_web_search(self, **_kwargs):
         self.web_search_called = True
         yield "web"
 
@@ -55,10 +55,11 @@ class _UnsupportedHostedWebSearchProvider(_FakeProvider):
     def supports_web_search(self):
         return True
 
-    async def chat_stream_with_web_search(self, **_kwargs):
+    async def chat_stream_auto_web_search(self, **kwargs):
         self.web_search_called = True
-        raise ValueError("当前供应商不支持 OpenAI 内置联网搜索，请切换到官方 OpenAI。")
-        yield ""
+        yield {"type": "web_search_notice", "message": "工具不支持，已降级"}
+        async for chunk in self.chat_stream(**kwargs):
+            yield chunk
 
 
 class _OpenAICompatibleProvider(_FakeProvider):
@@ -68,7 +69,7 @@ class _OpenAICompatibleProvider(_FakeProvider):
     def _uses_official_openai_api(self):
         return False
 
-    async def chat_stream_with_web_search(self, **_kwargs):
+    async def chat_stream_auto_web_search(self, **_kwargs):
         self.web_search_called = True
         yield "web"
 
@@ -96,6 +97,11 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
         progress = patch("app.routers.chat.save_chat_progress", AsyncMock(return_value=None))
         progress.start()
         self.addCleanup(progress.stop)
+        search = patch("app.routers.chat.get_search_settings_dict", AsyncMock(return_value={
+            "coach_web_search_enabled": True, "default_mode": "auto",
+        }))
+        search.start()
+        self.addCleanup(search.stop)
 
     async def test_chat_send_releases_request_db_session_before_streaming(self):
         db = _FakeDb()
@@ -119,6 +125,7 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
         body = ChatRequest(message="hello", conversation_id=1, history=[], web_search_enabled=False)
 
         with (
+            patch("app.routers.chat.get_search_settings_dict", AsyncMock(return_value={"coach_web_search_enabled": False})),
             patch("app.routers.chat._resolve_materials_and_build_prompt", AsyncMock(return_value=("", [], []))),
             patch("app.routers.chat.get_relevant_memories", AsyncMock(return_value=[])),
             patch("app.routers.chat._persist_streamed_chat_turn", AsyncMock()),
@@ -299,8 +306,8 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
             chunks = [chunk async for chunk in response.body_iterator]
 
         self.assertTrue(provider.chat_stream_called)
-        self.assertIn("https://example.com/a", provider.system_prompt)
-        self.assertTrue(any("web_search_results" in chunk for chunk in chunks))
+        self.assertNotIn("https://example.com/a", provider.system_prompt)
+        self.assertFalse(any("web_search_results" in chunk for chunk in chunks))
         self.assertTrue(any("ok" in chunk for chunk in chunks))
         persist_mock.assert_awaited_once()
 
@@ -329,11 +336,11 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
             response = await chat_send(body, db=db, current_user=current_user)
             chunks = [chunk async for chunk in response.body_iterator]
 
-        self.assertTrue(provider.chat_stream_called)
-        self.assertFalse(provider.web_search_called)
-        self.assertIn("https://example.com/a", provider.system_prompt)
-        self.assertTrue(any("web_search_results" in chunk for chunk in chunks))
-        self.assertTrue(any("ok" in chunk for chunk in chunks))
+        self.assertFalse(provider.chat_stream_called)
+        self.assertTrue(provider.web_search_called)
+        self.assertIsNone(provider.system_prompt)
+        self.assertFalse(any("web_search_results" in chunk for chunk in chunks))
+        self.assertTrue(any("web" in chunk for chunk in chunks))
         persist_mock.assert_awaited_once()
 
     async def test_chat_send_uses_grok_summary_mode_with_dedicated_provider(self):
@@ -364,10 +371,10 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
             chunks = [chunk async for chunk in response.body_iterator]
 
         self.assertTrue(main_provider.chat_stream_called)
-        self.assertTrue(search_provider.web_search_called)
-        self.assertIn("https://example.com/mythos", main_provider.system_prompt)
-        self.assertIn("Anthropic", main_provider.system_prompt)
-        self.assertTrue(any("web_search_results" in chunk for chunk in chunks))
+        self.assertFalse(search_provider.web_search_called)
+        self.assertNotIn("https://example.com/mythos", main_provider.system_prompt)
+        self.assertNotIn("Anthropic", main_provider.system_prompt)
+        self.assertFalse(any("web_search_results" in chunk for chunk in chunks))
         self.assertTrue(any("ok" in chunk for chunk in chunks))
         persist_mock.assert_awaited_once()
 
@@ -391,10 +398,10 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(provider.web_search_called)
         self.assertTrue(provider.chat_stream_called)
-        self.assertIn("https://example.com/a", provider.system_prompt)
-        self.assertTrue(any("web_search_results" in chunk for chunk in chunks))
+        self.assertNotIn("https://example.com/a", provider.system_prompt)
+        self.assertFalse(any("web_search_results" in chunk for chunk in chunks))
         self.assertTrue(any("ok" in chunk for chunk in chunks))
-        self.assertFalse(any("当前供应商不支持 OpenAI 内置联网搜索" in chunk for chunk in chunks))
+        self.assertTrue(any("工具不支持" in chunk for chunk in chunks))
         persist_mock.assert_awaited_once()
 
     async def test_chat_send_returns_user_readable_provider_error(self):

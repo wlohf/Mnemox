@@ -6,12 +6,14 @@ from the wire protocol used to call that provider.
 
 from __future__ import annotations
 
+import json
 from typing import Any, AsyncIterator, Dict, List, Optional
 
 from app.ai.claude_provider import ClaudeProvider
 from app.ai.gemini_provider import GeminiProvider
 from app.ai.openai_provider import OpenAIProvider
-from app.ai.request_params import request_with_parameter_retry
+from app.ai.request_params import request_with_parameter_retry, stream_with_parameter_retry
+from app.ai.tool_compat import tool_available, remember_tool_unsupported
 from app.ai.protocols import (
     CHAT_COMPLETIONS,
     GEMINI_GENERATE_CONTENT,
@@ -22,6 +24,27 @@ from app.ai.protocols import (
 
 class ChatCompletionsAdapter(OpenAIProvider):
     api_protocol = CHAT_COMPLETIONS
+
+    async def chat_stream_auto_web_search(
+        self, messages: List[Dict[str, Any]], system_prompt: Optional[str] = None,
+        temperature: float = 0.7,
+    ) -> AsyncIterator[Any]:
+        if not tool_available(CHAT_COMPLETIONS, self.base_url, self.model):
+            async for chunk in self.chat_stream(messages, system_prompt, temperature):
+                yield chunk
+            return
+        emitted = False
+        try:
+            async for chunk in self._auto_search_chat_completions(messages, system_prompt, temperature):
+                emitted = True
+                yield chunk
+        except Exception as exc:
+            if emitted or not self._looks_like_tool_unsupported_error(exc):
+                raise
+            remember_tool_unsupported(CHAT_COMPLETIONS, self.base_url, self.model)
+            yield {"type": "web_search_notice", "message": "该模型不支持工具调用，已改为普通对话。"}
+            async for chunk in self.chat_stream(messages, system_prompt, temperature):
+                yield chunk
 
     def supports_tool_calling(self) -> bool:
         return True
@@ -56,6 +79,32 @@ class ChatCompletionsAdapter(OpenAIProvider):
 
 class ResponsesAdapter(OpenAIProvider):
     api_protocol = RESPONSES
+
+    async def chat_stream_auto_web_search(
+        self, messages: List[Dict[str, Any]], system_prompt: Optional[str] = None,
+        temperature: float = 0.7,
+    ) -> AsyncIterator[Any]:
+        if not tool_available(RESPONSES, self.base_url, self.model):
+            async for chunk in self.chat_stream(messages, system_prompt, temperature):
+                yield chunk
+            return
+        emitted = False
+        try:
+            if self._hosted_web_search and self._uses_official_openai_api():
+                async for chunk in self._stream_responses_hosted_web_search(messages, system_prompt, temperature):
+                    emitted = True
+                    yield chunk
+            else:
+                async for chunk in self._auto_search_responses(messages, system_prompt, temperature):
+                    emitted = True
+                    yield chunk
+        except Exception as exc:
+            if emitted or not (self._looks_like_tool_unsupported_error(exc) or self._looks_like_responses_unsupported_error(exc)):
+                raise
+            remember_tool_unsupported(RESPONSES, self.base_url, self.model)
+            yield {"type": "web_search_notice", "message": "当前端点不支持搜索工具，已改为普通对话。"}
+            async for chunk in self.chat_stream(messages, system_prompt, temperature):
+                yield chunk
 
     def supports_tool_calling(self) -> bool:
         return True
@@ -164,9 +213,128 @@ class MessagesAdapter(ClaudeProvider):
     api_protocol = MESSAGES
 
     def supports_tool_calling(self) -> bool:
-        # Native Messages tool_use is intentionally not claimed until the
-        # unified Mnemox tool loop is wired to this adapter.
-        return False
+        return True
+
+    async def _messages_tool_events(self, payload: Dict[str, Any], temperature: float) -> AsyncIterator[dict]:
+        async def _events(params):
+            async with self._http_client() as client:
+                async with client.stream(
+                    "POST", self._messages_url(), headers=self._headers(),
+                    json={**payload, **params},
+                ) as response:
+                    if response.status_code >= 400:
+                        await response.aread()
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        try:
+                            yield json.loads(line[5:].strip())
+                        except (ValueError, TypeError):
+                            continue
+        async for event in stream_with_parameter_retry(
+            MESSAGES, self.model, self.base_url, temperature, self.max_output_tokens, _events,
+        ):
+            yield event
+
+    async def chat_stream_auto_web_search(
+        self, messages: List[Dict[str, Any]], system_prompt: Optional[str] = None,
+        temperature: float = 0.7,
+    ) -> AsyncIterator[Any]:
+        if not tool_available(MESSAGES, self.base_url, self.model):
+            async for chunk in self.chat_stream(messages, system_prompt, temperature):
+                yield chunk
+            return
+        conversation = self._convert_messages(messages)
+        self.last_response_truncated = False
+        tools = [{
+            "name": "web_search", "description": "仅在需要最新事实或验证外部信息时搜索公开网页。",
+            "input_schema": {"type": "object", "properties": {
+                "query": {"type": "string"}, "max_results": {"type": "integer"},
+            }, "required": ["query"]},
+        }]
+        emitted = False
+        try:
+            for round_index in range(4):
+                if round_index == 3:
+                    async for chunk in self.chat_stream(conversation, system_prompt, temperature):
+                        yield chunk
+                    return
+                payload: Dict[str, Any] = {
+                    "model": self.model, "messages": conversation, "stream": True,
+                    "tools": tools, "tool_choice": {"type": "auto"},
+                }
+                if system_prompt:
+                    payload["system"] = system_prompt
+                blocks: Dict[int, Dict[str, Any]] = {}
+                reply_text: list[str] = []
+                async for event in self._messages_tool_events(payload, temperature):
+                    event_type = event.get("type")
+                    index = event.get("index", 0)
+                    if event_type == "content_block_start":
+                        block = event.get("content_block") or {}
+                        if block.get("type") == "tool_use":
+                            blocks[index] = {"type": "tool_use", "id": block.get("id", ""),
+                                             "name": block.get("name", ""), "input_raw": "",
+                                             "initial_input": block.get("input") or {}}
+                    elif event_type == "content_block_delta":
+                        delta = event.get("delta") or {}
+                        if delta.get("type") == "text_delta" and delta.get("text"):
+                            text = str(delta["text"])
+                            reply_text.append(text)
+                            emitted = True
+                            yield text
+                        if delta.get("type") == "input_json_delta" and index in blocks:
+                            blocks[index]["input_raw"] += delta.get("partial_json", "")
+                    elif event_type == "message_delta":
+                        self.last_response_truncated = (event.get("delta") or {}).get("stop_reason") == "max_tokens"
+                if not blocks:
+                    return
+                assistant_blocks: list[Dict[str, Any]] = []
+                if reply_text:
+                    assistant_blocks.append({"type": "text", "text": "".join(reply_text)})
+                result_blocks: list[Dict[str, Any]] = []
+                for index in sorted(blocks):
+                    block = blocks[index]
+                    try:
+                        arguments = json.loads(block["input_raw"]) if block["input_raw"] else block["initial_input"]
+                    except (ValueError, TypeError):
+                        arguments = {}
+                    assistant_blocks.append({"type": "tool_use", "id": block["id"],
+                                             "name": block["name"], "input": arguments})
+                    emitted = True
+                    yield {"type": "web_search_notice", "message": "正在搜索网页…"}
+                    if block["name"] == "web_search":
+                        query = str(arguments.get("query") or "").strip()
+                        if query:
+                            try:
+                                limit = int(arguments.get("max_results") or 5)
+                            except (ValueError, TypeError):
+                                limit = 5
+                            try:
+                                result = await self._local_web_search_tool(query, limit=limit)
+                            except Exception:
+                                result = json.dumps({"error": "联网搜索失败"}, ensure_ascii=False)
+                        else:
+                            result = json.dumps({"error": "缺少 query"}, ensure_ascii=False)
+                    else:
+                        result = json.dumps({"error": "未知工具"}, ensure_ascii=False)
+                    for search_event in self.pop_web_search_events():
+                        yield search_event
+                    result_blocks.append({"type": "tool_result", "tool_use_id": block["id"], "content": result})
+                conversation.extend([{"role": "assistant", "content": assistant_blocks},
+                                     {"role": "user", "content": result_blocks}])
+        except Exception as exc:
+            message = str(exc).lower()
+            unsupported = ("tool" in message or "function" in message) and any(
+                word in message for word in ("unsupported", "not supported", "unknown", "invalid", "unrecognized")
+            )
+            if emitted or not unsupported:
+                raise
+            remember_tool_unsupported(MESSAGES, self.base_url, self.model)
+            yield {"type": "web_search_notice", "message": "当前 Claude 端点不支持工具调用，已改为普通对话。"}
+            async for chunk in self.chat_stream(messages, system_prompt, temperature):
+                yield chunk
 
     def supports_native_web_search(self) -> bool:
         return False

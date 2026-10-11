@@ -90,3 +90,10 @@ rag_settings.json
 desktop-build/
 release/
 release/desktop/
+
+# Local/private development configs (never commit credentials)
+.GitHubBoard/
+.claude/settings.local.json
+.mcp.json
+oh-my-opencode.json
+tools/fast-search-mcp/

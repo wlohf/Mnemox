@@ -223,7 +223,7 @@ export function WrongQuestionsPage() {
         </div>
       ) : list.isError ? (
         <Notice tone="danger" title="错题没能加载" actions={<Button size="sm" onClick={() => void list.refetch()}>重试</Button>}>
-          确认本地学习服务已经启动。
+          暂时连不上服务器，请稍后重试。
         </Notice>
       ) : total === 0 ? (
         <div className={s.empty}>

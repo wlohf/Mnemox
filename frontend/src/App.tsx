@@ -39,6 +39,7 @@ const ProgressPage = lazy(() => import('./features/progress/ProgressPage').then(
 const AgentPage = lazy(() => import('./features/agent/AgentPage').then(m => ({ default: m.AgentPage })))
 const KnowledgeLabPage = lazy(() => import('./features/knowledgeLab/KnowledgeLabPage').then(m => ({ default: m.KnowledgeLabPage })))
 const ConsentPage = lazy(() => import('./features/oauth/ConsentPage').then(m => ({ default: m.ConsentPage })))
+const PrivacyPage = lazy(() => import('./features/legal/PrivacyPage').then(m => ({ default: m.PrivacyPage })))
 
 // Route services' notifications into the new toast system.
 setNotifySink((level, text) => {
@@ -91,6 +92,7 @@ function App() {
           <ScrollReset />
           <Routes key={userId ?? 'guest'}>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/privacy" element={<PrivacyPage />} />
             {/* Standalone: approving a connection must not happen inside the app chrome. */}
             <Route path="/oauth/consent" element={<AuthGate><Suspense fallback={null}><ConsentPage /></Suspense></AuthGate>} />
             <Route element={<AuthGate><AppShell /></AuthGate>}>

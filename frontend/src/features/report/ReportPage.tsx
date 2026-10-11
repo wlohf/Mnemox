@@ -137,7 +137,7 @@ export function ReportPage() {
         </div>
       ) : !report ? (
         <Notice tone="danger" title="报告没能生成" actions={<Button size="sm" onClick={() => void eda.refetch()}>重试</Button>}>
-          确认本地学习服务已经启动。
+          暂时连不上服务器，请稍后重试。
         </Notice>
       ) : (
         <div className={s.results} data-refetching={(eda.isFetching && !eda.isLoading) || undefined} aria-busy={(eda.isFetching && !eda.isLoading) || undefined}>
@@ -401,7 +401,6 @@ function StatRow({ report }: { report: EDAReport }) {
         <span className={s.statValue} style={{ fontSize: 'var(--mx-type-body)' }}>
           {sm.peak_hour != null ? `${sm.peak_hour}:00–${(sm.peak_hour + 1) % 24}:00` : '暂无记录'}
         </span>
-        <span className={s.statFoot}>记录最多不代表效率最高</span>
       </div>
     </div>
   )

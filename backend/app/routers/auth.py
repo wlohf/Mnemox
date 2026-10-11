@@ -3,11 +3,13 @@ import re
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
+import jwt
+from jwt import InvalidTokenError
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Response, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import (
@@ -23,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from app.config import settings
 from app.database import get_db
 from app.models.user import User
+from app.models.revoked_session_token import RevokedSessionToken
 
 router = APIRouter()
 
@@ -202,10 +205,38 @@ async def login(response: Response, form: OAuth2PasswordRequestForm = Depends(),
 @router.post("/logout")
 async def logout(
     response: Response,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Invalidate all current access tokens for this account and clear cookie."""
+    """Sign out only this JWT / browser; other devices remain signed in."""
+    authorization = request.headers.get("authorization", "")
+    token = (authorization[7:].strip() if authorization.lower().startswith("bearer ")
+             else request.cookies.get(settings.AUTH_COOKIE_NAME, ""))
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"])
+        jti = payload.get("jti")
+        expires_at = datetime.utcfromtimestamp(int(payload["exp"]))
+    except (InvalidTokenError, TypeError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=401, detail="登录状态已失效") from exc
+    if not jti or len(str(jti)) > 64:
+        raise HTTPException(status_code=400, detail="当前登录令牌不支持单设备退出")
+    # Opportunistically purge only expired revocations, keeping the table bounded.
+    await db.execute(delete(RevokedSessionToken).where(RevokedSessionToken.expires_at < datetime.utcnow()))
+    db.add(RevokedSessionToken(user_id=current_user.id, jti=str(jti), expires_at=expires_at))
+    await db.commit()
+    response.delete_cookie(key=settings.AUTH_COOKIE_NAME, path="/")
+    response.headers["Cache-Control"] = "no-store"
+    return {"ok": True}
+
+
+@router.post("/logout-all")
+async def logout_all(
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Revoke all devices for account security, including bearer tokens."""
     current_user.token_version = int(current_user.token_version or 0) + 1
     await db.commit()
     response.delete_cookie(key=settings.AUTH_COOKIE_NAME, path="/")

@@ -1,4 +1,4 @@
-import { create } from 'zustand'
+import { create, type StoreApi, type UseBoundStore } from 'zustand'
 import { getMe, login as apiLogin, logoutSession, type UserInfo } from '../services/authApi'
 import { clearToken } from '../services/apiClient'
 import { clearSavedLogin, getSavedLogin, saveLoginIfAvailable } from '../services/desktopAuth'
@@ -7,6 +7,7 @@ import { syncEngine } from '../sync/SyncEngine'
 import { announceSessionChange, SESSION_INVALIDATED_EVENT, setApiSessionUser } from '../services/sessionScope'
 import { resetChatSession } from './chatStore'
 import { switchPomodoroAccount } from './pomodoroStore'
+import { syncBrowserTimeZone } from '../services/browserTimeZone'
 
 interface LoginOptions {
   rememberPassword?: boolean
@@ -15,6 +16,7 @@ interface LoginOptions {
 
 interface LogoutOptions {
   clearSavedPassword?: boolean
+  allDevices?: boolean
 }
 
 interface AuthState {
@@ -57,7 +59,7 @@ function assertGeneration(expected: number): void {
   if (generation !== expected) throw new DOMException('登录操作已取消', 'AbortError')
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
+export const useAuthStore: UseBoundStore<StoreApi<AuthState>> = create<AuthState>((set) => ({
   user: null,
   isAuthenticated: false,
   isLoading: true,
@@ -87,6 +89,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       await switchPomodoroAccount(user.id, user.created_at)
       assertGeneration(current)
       set({ user, isAuthenticated: true, isLoading: false })
+      void syncBrowserTimeZone(user.id)
     } catch (e) {
       if (generation === current) {
         suspendAccount()
@@ -99,7 +102,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   logout: (options: LogoutOptions = {}) => {
     // Capture the old identity before suspending, to reject cross-tab cookie skew.
     const previousUserId = useAuthStore.getState().user?.id
-    const revoke = () => logoutSession(previousUserId)
+    const revoke = () => logoutSession(previousUserId, options.allDevices === true)
     const current = suspendAccount()
     announceSessionChange()
     clearToken()
@@ -128,6 +131,7 @@ export const useAuthStore = create<AuthState>((set) => ({
         await switchPomodoroAccount(user.id, user.created_at)
         assertGeneration(current)
         set({ user, isAuthenticated: true, isLoading: false })
+        void syncBrowserTimeZone(user.id)
         return true
       }
       const savedLogin = await getSavedLogin()
@@ -139,8 +143,13 @@ export const useAuthStore = create<AuthState>((set) => ({
       suspendAccount()
       set({ user: null, isAuthenticated: false, isLoading: false })
       return false
-    } catch {
+    } catch (error) {
       if (generation === current) {
+        if ((error as { status?: number })?.status === 429) {
+          // A busy server must not revoke the current browser session.
+          set({ isLoading: false })
+          return state.isAuthenticated
+        }
         suspendAccount()
         set({ user: null, isAuthenticated: false, isLoading: false })
       }

@@ -14,6 +14,7 @@ from app.models.motivation import MotivationQuote, MotivationSettings
 from app.ai.factory import AIProviderFactory
 from app.auth import get_current_user
 from app.models.user import User
+from app.services.user_today import user_today
 from app.services.motivation_service import (
     build_fallback_motivation_quote,
     build_motivation_prompt,
@@ -414,7 +415,7 @@ async def generate_quote(
     user_id = _uid(current_user)
     await _ensure_presets(db, user_id)
 
-    today = date.today()
+    today = await user_today(db, user_id)
     try:
         used_hashes = await recently_used_hashes(db, user_id)
     except Exception as e:

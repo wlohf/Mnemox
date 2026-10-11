@@ -98,6 +98,7 @@ export interface AIRoutingItem {
 
 export interface SearchSettings {
   enabled: boolean
+  coach_web_search_enabled: boolean
   default_mode: WebSearchMode
   provider: 'auto' | 'tavily' | 'local_fallback'
   tavily_api_key_masked: string
@@ -113,6 +114,7 @@ export interface SearchSettings {
 
 export interface SearchSettingsUpdate {
   enabled?: boolean
+  coach_web_search_enabled?: boolean
   default_mode?: WebSearchMode
   provider?: 'auto' | 'tavily' | 'local_fallback'
   tavily_api_key?: string

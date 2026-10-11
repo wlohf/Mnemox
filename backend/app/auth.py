@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_db
 from app.models.user import User
+from app.models.revoked_session_token import RevokedSessionToken
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
@@ -83,6 +84,13 @@ async def get_user_from_token(token: str, db: AsyncSession) -> User:
         raise credentials_exception
     if token_version != int(getattr(user, "token_version", 0) or 0):
         raise credentials_exception
+    jti = payload.get("jti")
+    if jti:
+        revoked = await db.execute(select(RevokedSessionToken.id).where(
+            RevokedSessionToken.user_id == user.id, RevokedSessionToken.jti == str(jti)
+        ))
+        if revoked.scalar_one_or_none() is not None:
+            raise credentials_exception
     return user
 
 

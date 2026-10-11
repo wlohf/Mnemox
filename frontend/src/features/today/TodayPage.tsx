@@ -28,6 +28,7 @@ import {
   toast,
 } from '../../ui'
 import { useAuthStore } from '../../stores/authStore'
+import { useLocaleStore } from '../../i18n'
 import { usePomodoroStore } from '../../stores/pomodoroStore'
 import { executeAgentAction, recordAgentActionFeedback } from '../../services/agentApi'
 import { updateGoalTask } from '../../services/goalApi'
@@ -189,7 +190,7 @@ function Greeting({ data }: { data: Data }) {
       {goal && (
         <button type="button" className={s.goalPill} onClick={() => navigate('/goals')}>
           <ProgressRing value={ratio} size={36} stroke={3} label={`今日安排完成 ${Math.round(ratio * 100)}%`}>
-            <span className={s.goalPct}>{Math.round(ratio * 100)}</span>
+            <span className={s.goalPct}>{Math.round(ratio * 100)}%</span>
           </ProgressRing>
           <span className={s.goalText}>
             <span className={s.goalTitle}>{goal.title}</span>
@@ -323,9 +324,6 @@ function OneThing({ data, current, pick, onPick, activeCite, onCite }: {
           现在没有到期复习，也没有今天的计划。专注一段时间读读资料，或者先安排今天要做的事。
         </p>
         <div className={s.nextActions}>
-          <Button variant="primary" icon={<Timer />} onClick={() => navigate('/pomodoro')}>
-            {focusLabel}
-          </Button>
           <Button variant="secondary" onClick={() => navigate(`/plans?date=${data.today}`)}>
             安排今天
           </Button>
@@ -610,13 +608,26 @@ function Drafts({ data, onCite }: { data: Data; onCite: (n: number) => void }) {
 /* ============================================================================
    Quote — a single line, in the serif voice
    ========================================================================== */
+const ZH_PRESET_QUOTES: Record<string, string> = {
+  'Small steps every day lead to big results.': '每天迈出一小步，长期会有大变化。',
+  'Discipline is the bridge between goals and accomplishment.': '自律是连接目标与成果的桥梁。',
+  'You are one study session away from better understanding.': '再学一次，你就可能理解得更透彻。',
+  'Focus on progress, not perfection.': '关注进步，而不是追求完美。',
+  'The best time to learn was yesterday. The next best is now.': '开始学习最好的时间是昨天，其次是现在。',
+  'Keep showing up; the results will follow.': '持续行动，成果会逐渐显现。',
+}
+
 function DailyQuote({ data }: { data: Data }) {
   const q = data.quote.data
+  const locale = useLocaleStore(state => state.locale)
   if (!q?.content) return null
+  const translate = locale === 'zh-CN' && q.source_type === 'preset'
+  const content = translate ? (ZH_PRESET_QUOTES[q.content] || q.content) : q.content
+  const author = translate && q.author === 'Anonymous' ? '佚名' : q.author
   return (
     <blockquote className={s.quote}>
-      {q.content}
-      {q.author && <cite>— {q.author}</cite>}
+      {content}
+      {author && <cite>— {author}</cite>}
     </blockquote>
   )
 }

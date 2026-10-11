@@ -128,9 +128,11 @@ HEAD_ONLY_TABLES = frozenset(
         "sync_receipts",
         "knowledge_extraction_daily_budgets",
         "knowledge_extraction_calls",
+        "revoked_session_tokens",
     }
 )
 HEAD_ONLY_COLUMNS = {
+    "ai_search_settings": frozenset({"coach_web_search_enabled"}),
     "anki_cards": frozenset({"stability", "difficulty", "fsrs_state", "fsrs_step", "last_review_at"}),
     "review_schedule": frozenset({"stability", "difficulty", "fsrs_state", "fsrs_step", "last_review_at"}),
     "wrong_questions": frozenset({"concept_id"}),

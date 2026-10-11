@@ -50,7 +50,7 @@ import { Group, Row, Rows, settingsStyles as s } from '../SettingsDialog'
 const WEB_MODES: Array<{ value: WebSearchMode; label: string }> = [
   { value: 'auto', label: '自动（Tavily 优先，失败后兜底）' },
   { value: 'tavily', label: 'Tavily 优先' },
-  { value: 'provider_hosted', label: '模型内置联网（Responses）' },
+  { value: 'provider_hosted', label: 'OpenAI 内置搜索（按次计费）' },
   { value: 'app_search', label: '后端检索后注入' },
   { value: 'grok_summary', label: 'Grok 先搜索总结' },
   { value: 'local_fallback', label: 'DuckDuckGo / Bing' },
@@ -456,7 +456,7 @@ function ProviderCard({
           <Field
             label="API Key"
             htmlFor={`key-${provider.provider_name}`}
-            hint={configured ? `已保存：${provider.api_key_masked}。留空表示不修改。` : '只保存在本地数据库，加密存储。'}
+            hint={configured ? `已保存：${provider.api_key_masked}。留空表示不修改。` : 'API Key 加密保存。'}
             aside={
               configured && (
                 <Button size="sm" variant={clearKey ? 'soft' : 'ghost'} icon={<Trash2 />} onClick={() => setClearKey(v => !v)}>
@@ -762,11 +762,11 @@ function WebSearchGroup() {
     }
   }
   return (
-    <Group title="联网搜索" desc="需要最新信息时，教练会先检索网页再回答，并在回答下方列出来源。">
+    <Group title="联网搜索" desc="是否检索由模型自行决定；发生搜索时才会调用外部服务。">
       <Rows>
         <div className={s.row}>
           <div className={s.rowText} style={{ flex: 1 }}>
-            <SwitchField label="允许联网搜索" description="关闭后，对话中的「联网」开关不会生效。" checked={cur.enabled} onCheckedChange={v => set({ enabled: v })} />
+            <SwitchField label="允许教练联网搜索" description="默认开启。关闭后教练不会发起任何网页搜索。" checked={cur.coach_web_search_enabled} onCheckedChange={v => set({ coach_web_search_enabled: v })} />
           </div>
         </div>
         <Row label="默认方式">

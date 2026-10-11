@@ -455,85 +455,25 @@ async def root():
 
 @app.get("/health")
 async def health():
-    """Return a cheap public liveness check without queue telemetry."""
-    worker = getattr(app.state, "projection_outbox_worker", None)
-    worker_enabled = _outbox_worker_allowed()
-    worker_running = bool(worker is not None and worker.snapshot().get("running"))
-    runtime_worker = getattr(app.state, "agent_runtime_worker", None)
-    runtime_enabled = _agent_runtime_worker_allowed()
-    runtime_running = bool(runtime_worker is not None and runtime_worker.snapshot().get("running"))
-    runtime_snapshot = runtime_worker.health_snapshot() if runtime_worker is not None else {}
-    recovery_worker = getattr(app.state, "agent_job_recovery_worker", None)
-    recovery_snapshot = recovery_worker.snapshot() if recovery_worker is not None else {}
-    extraction_worker = getattr(app.state, "knowledge_extraction_worker", None)
-    extraction_enabled = _knowledge_extraction_worker_allowed()
-    extraction_running = bool(
-        extraction_worker is not None and extraction_worker.snapshot().get("running")
+    """Public liveness/essential worker status; no internal queue telemetry."""
+    checks = (
+        ("projection_outbox_worker", _outbox_worker_allowed()),
+        ("agent_runtime_worker", _agent_runtime_worker_allowed()),
+        ("knowledge_extraction_worker", _knowledge_extraction_worker_allowed()),
+        ("knowledge_projection_worker", _knowledge_projection_worker_allowed()),
     )
-    extraction_snapshot = extraction_worker.health_snapshot() if extraction_worker is not None else {}
-    knowledge_projection_worker = getattr(app.state, "knowledge_projection_worker", None)
-    knowledge_projection_enabled = _knowledge_projection_worker_allowed()
-    knowledge_projection_running = bool(
-        knowledge_projection_worker is not None
-        and knowledge_projection_worker.snapshot().get("running")
-    )
-    knowledge_projection_snapshot = (
-        knowledge_projection_worker.health_snapshot()
-        if knowledge_projection_worker is not None
-        else {}
-    )
-    return {
-        "status": "ok" if (
-            (not worker_enabled or worker_running)
-            and (not runtime_enabled or runtime_running)
-            and (not extraction_enabled or extraction_running)
-            and (not knowledge_projection_enabled or knowledge_projection_running)
-        ) else "degraded",
-        "projection_outbox_worker": {
-            "enabled": worker_enabled,
-            "running": worker_running,
-            **(
-                {"disabled_reason": "sqlite_single_consumer"}
-                if worker is None and _is_sqlite() and settings.OUTBOX_WORKER_ENABLED
-                else {}
-            ),
-        },
-        "agent_runtime_worker": {
-            "enabled": runtime_enabled,
-            "running": runtime_running,
-            **(
-                {
-                    key: runtime_snapshot.get(key)
-                    for key in (
-                        "started_at", "last_run_at", "last_success_at", "last_error_at",
-                        "cycles", "nudges_created", "failed_users", "timed_out_users",
-                        "quiet_hours_deferred", "poll_interval_seconds", "user_timeout_seconds",
-                    )
-                    if key in runtime_snapshot
-                }
-            ),
-            **({"disabled_reason": "sqlite_request_time_coach"} if runtime_worker is None and _is_sqlite() else {}),
-        },
-        "agent_job_recovery_worker": {
-            "enabled": True,
-            "running": bool(recovery_snapshot.get("running")),
-            **{
-                key: recovery_snapshot.get(key)
-                for key in ("last_run_at", "recovered_jobs", "poll_interval_seconds")
-                if key in recovery_snapshot
-            },
-        },
-        "knowledge_extraction_worker": {
-            "enabled": extraction_enabled,
-            "running": extraction_running,
-            **extraction_snapshot,
-        },
-        "knowledge_projection_worker": {
-            "enabled": knowledge_projection_enabled,
-            "running": knowledge_projection_running,
-            **knowledge_projection_snapshot,
-        },
-    }
+    healthy = True
+    for name, required in checks:
+        if not required:
+            continue
+        worker = getattr(app.state, name, None)
+        try:
+            running = bool(worker is not None and worker.snapshot().get("running"))
+        except Exception:
+            running = False
+        if not running:
+            healthy = False
+    return {"status": "ok" if healthy else "degraded"}
 
 
 # 引入路由

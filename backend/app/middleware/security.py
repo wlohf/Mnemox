@@ -4,6 +4,8 @@ from __future__ import annotations
 import time
 import os
 import ipaddress
+import jwt
+from jwt import InvalidTokenError
 from collections import defaultdict, deque
 from typing import Deque
 
@@ -14,7 +16,27 @@ from starlette.responses import JSONResponse, Response
 from app.config import settings
 
 # Token exchange and revocation share the stricter login budget.
-_OAUTH_CREDENTIAL_PATHS = frozenset({"/api/oauth/token", "/api/oauth/revoke"})
+_OAUTH_CREDENTIAL_PATHS = frozenset({"/api/oauth/token"})
+_AUTH_CREDENTIAL_PATHS = frozenset({"/api/auth/login", "/api/auth/register"})
+
+
+def _signed_session_user_id(request: Request) -> str | None:
+    """Never trust caller-provided user IDs; verify the signed session token."""
+    token = request.cookies.get(settings.AUTH_COOKIE_NAME) or ""
+    authorization = request.headers.get("authorization", "")
+    if not token and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"])
+        user_id = payload.get("sub")
+        if user_id is not None and str(user_id).isdigit():
+            return str(user_id)
+    except (InvalidTokenError, ValueError, TypeError):
+        pass
+    return None
+
 
 
 def _is_production() -> bool:
@@ -93,16 +115,21 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._cleanup_expired_buckets(now)
         client = get_request_client_ip(request)
         path = request.url.path
-        credential_path = path.startswith("/api/auth/") or path in _OAUTH_CREDENTIAL_PATHS
-        bucket = f"{client}:auth" if credential_path else f"{client}:api"
-        limit = settings.AUTH_RATE_LIMIT_PER_MINUTE if credential_path else settings.RATE_LIMIT_PER_MINUTE
+        credential_path = path in _AUTH_CREDENTIAL_PATHS or path in _OAUTH_CREDENTIAL_PATHS
+        signed_user = None if credential_path else _signed_session_user_id(request)
+        if credential_path:
+            bucket, limit = f"{client}:auth", settings.AUTH_RATE_LIMIT_PER_MINUTE
+        elif signed_user:
+            bucket, limit = f"user:{signed_user}:api", settings.USER_RATE_LIMIT_PER_MINUTE
+        else:
+            bucket, limit = f"{client}:api", settings.RATE_LIMIT_PER_MINUTE
         if bucket not in self._hits and len(self._hits) >= settings.RATE_LIMIT_MAX_BUCKETS:
-            return JSONResponse(status_code=429, content={"detail": "请求过于频繁，请稍后再试"})
+            return JSONResponse(status_code=429, content={"detail": "请求过于频繁，请稍后再试"}, headers={"Retry-After": "60"})
         window = self._hits[bucket]
         while window and now - window[0] > 60:
             window.popleft()
         if len(window) >= limit:
-            return JSONResponse(status_code=429, content={"detail": "请求过于频繁，请稍后再试"})
+            return JSONResponse(status_code=429, content={"detail": "请求过于频繁，请稍后再试"}, headers={"Retry-After": "60"})
         window.append(now)
         return await call_next(request)
 

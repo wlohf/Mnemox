@@ -4,7 +4,7 @@
 
 - 线上入口：https://mnemox.wlohf.com
 - 精确源码：`22bc5b32f5c78e91307ea65f48dc059de57250b2`；发布分支 `release/core-loop-20261007`，验收标签 `core-beta-20261007`。
-- 发布源码在 `/home/cloudcli/projects/mnemox/output/core-20261007/release`；主工作区后续通知功能与迁移 38 的并行改动未纳入本次发布，保持原样。生产 schema 仍为 `20261004_37`，本轮没有表结构迁移。
+- 发布源码在当前项目工作区的 `output/core-20261007/release`；主工作区后续通知功能与迁移 38 的并行改动未纳入本次发布，保持原样。生产 schema 仍为 `20261004_37`，本轮没有表结构迁移。
 
 ## 三个核心问题的交付
 

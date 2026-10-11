@@ -324,7 +324,7 @@ def _build_today_focus(goal: Goal | None, goal_stats: dict[str, Any], snapshot: 
             "id": "create_goal",
             "action_id": "goal_context_create_goal",
             "title": "先创建一个当前学习目标",
-            "reason": "当前没有活跃目标，Agent 需要一个目标才能组织任务、笔记和复习证据。",
+            "reason": "当前没有活跃目标，教练需要一个目标才能组织任务、笔记和复习证据。",
             "estimated_minutes": 5,
             "route": "/goals",
             "target": None,

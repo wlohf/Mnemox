@@ -155,7 +155,7 @@ export function MemoryPage() {
         </div>
       ) : list.isError ? (
         <Notice tone="danger" title="记忆没能加载" actions={<Button size="sm" onClick={() => void list.refetch()}>重试</Button>}>
-          确认本地学习服务已经启动。
+          暂时连不上服务器，请稍后重试。
         </Notice>
       ) : view === 'staged' ? (
         pendingCount === 0 ? (

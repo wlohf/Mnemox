@@ -128,7 +128,7 @@ class ProviderProtocolAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(chat.capabilities()["native_web_search"])
         self.assertTrue(responses.capabilities()["tool_calling"])
         self.assertTrue(responses.capabilities()["native_web_search"])
-        self.assertFalse(messages.capabilities()["tool_calling"])
+        self.assertTrue(messages.capabilities()["tool_calling"])
 
 
 if __name__ == "__main__":
