@@ -13,7 +13,18 @@ export interface ToolProcessEntry {
   round?: number
 }
 
+export interface MemoryEvent {
+  id: number
+  memory_id: number
+  value: string
+  action: 'auto_remembered' | 'needs_confirmation'
+  status: string
+  review_status: string
+  confirmed_by?: string
+}
+
 export interface ChatMessage {
+  memory_events?: MemoryEvent[]
   process?: ToolProcessEntry[]
   stop_reason?: string
   status?: 'streaming' | 'interrupted' | 'completed' | 'needs_ai'

@@ -183,6 +183,7 @@ export function CoachPage() {
                     key={i}
                     content={m.content}
                     status={m.status}
+                    memoryEvents={m.memory_events}
                     last={i === lastAssistant && !chat.busy}
                     context={m.process?.length ? { memories: [], notes: [], web: [], materials: [], process: m.process, stopReason: m.stop_reason } : i === lastAssistant && !chat.busy ? chat.turn : undefined}
                     onRegenerate={chat.busy ? undefined : () => void chat.regenerate(i)}

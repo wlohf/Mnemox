@@ -530,6 +530,7 @@ DEFAULT_PROVIDERS = [
 
 ROUTING_SCENARIOS = {
     "chat_main": "主对话",
+    "conversation_digest": "对话摘要与记忆整理",
     "wrong_detect": "错题检测",
     "memory_extract": "记忆提炼",
     "reflection": "学习反思",

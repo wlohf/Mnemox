@@ -19,6 +19,9 @@ export interface Conversation {
 export interface ConversationMessage {
   status?: 'streaming' | 'interrupted' | 'completed'
   turn_id?: string
+  process?: import('./chatApi').ToolProcessEntry[]
+  stop_reason?: string
+  memory_events?: import('./chatApi').MemoryEvent[]
   id: number
   role: 'user' | 'assistant'
   content: string

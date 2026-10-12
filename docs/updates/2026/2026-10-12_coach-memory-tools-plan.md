@@ -676,6 +676,20 @@ async def run_turn(codec, profile, state, tools, limits, emit) -> TurnResult
 - 工具日志尚未落库，`GET /api/conversations/{id}` 仅返回基本消息；S3 添加版本 42 的迁移和每条回复查询步骤恢复，S6 再迁移草案。此前 §10 的一次迁移约定因此进一步拆分，需在 S7 连续版本迁移测试。
 - 旧 `_finalize_chat_context` 根据上下文窗口静默裁剪消息（而不是 80%→50% 并生成摘要）；S3 必须在它之前组织有覆盖游标的历史，避免把未摘要的消息遗漏。
 
+### S4 开始前核对（2026-10-12）
+
+- 当前 `_enrich_streamed_chat_turn` 每轮都调用拼接式 `upsert_conversation_summary` 与 LLM 记忆提取，每 10 轮调用反思；尚未做累计结构化 `conversation_digest`。替换时仍保留错题检测与学习事件，避免引入回归。
+- S3 的 `covers_until_message_id` 专用于模型上下文中已压缩的早期消息；S4 新增独立 `digest_until_message_id` 游标记录周期摘要进度，避免刚总结的新消息在 80% 以下就被省略。
+- UserMemory 已用 `status=active/staged/ignored` 及 `review_status=confirmed/staged/ignored` 控制读取；新增 `confirmed_by/memory_kind/importance` 不能把以前已确认的记忆默认变成自动记忆。重要的用户自述仍可自动生效，但 AI 对敏感性/真实性的判断可能失误，因此服务端必须核对原文证据，并将不确定信息按待确认处理。
+- `conversation_digest` 路由场景、英文设置尚不存在；新增场景只增加可选路由，缺少配置则沿用 `chat_main`。闲置 10 分钟扫描尚无对应稳定定时器，先实现可复用的扫描函数并在 S7 接调度。
+
+### S4 阶段验收记录（2026-10-12）
+
+- 新增迁移 43，增量 `conversation_digest` 累计摘要（每四轮或新增内容达到 8k token），新路由场景 `conversation_digest`。旧每轮拼接摘要、每轮记忆提取和每十轮反思已从教练后处理链路移除，保留错题检测及学习事件。
+- `digest_until_message_id` 与 S3 的上下文压缩游标相互独立。Digest 的模型输出用 Pydantic 严格解析，按完整的新消息分块处理后才推进游标；无可用模型或校验失败时不更新游标。
+- 记忆自动生效需 `stated` + 用户消息 ID + 原文逐字证据 + 非敏感 + 非冲突；模型推断、敏感及冲突走现有待确认及声明审计；允许用户撤销自动记忆（`POST /api/memory/memories/{id}/undo-auto`）。新增 per-message `chat_memory_events`，刷新后显示自动记住/待确认提示卡。对高重要度的明确事实不额外阻断。
+- 本批自动化验证包括敏感/冲突/虚构证据不能自动确认，专项与邻接回归 22 项通过、前端 TypeScript 构建通过。闲置 10 分钟扫描仍待 S7 加入进程级调度，AI 模型输出与英文界面真实联调仍待办。
+
 ### S3 阶段验收记录（2026-10-12）
 
 - 后端已改由所有权校验后的 `chat_messages` 读取模型历史，不再信任客户端的历史参数；自动过滤当前回合和未完成空回复。前端停止携带历史负载，兼容字段仅保留在后端请求模型。

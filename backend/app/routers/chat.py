@@ -802,25 +802,13 @@ async def _enrich_streamed_chat_turn(
     """Best-effort summary, memory, reflection, mistake and event enrichment."""
     async with sessionmaker() as enrich_db:
         try:
-            await upsert_conversation_summary(conversation_id, enrich_db, user_id=user_id)
-            await enrich_db.commit()
-
-            await upsert_user_memories_from_turn(
-                conversation_id,
-                message,
-                full_reply,
-                enrich_db,
-                user_id=user_id,
-            )
-            await enrich_db.commit()
-
             try:
-                from app.services.memory_service import run_conversation_reflection
-                await run_conversation_reflection(conversation_id, enrich_db, user_id=user_id)
+                from app.services.conversation_digest_service import run_conversation_digest
+                await run_conversation_digest(enrich_db, user_id, conversation_id)
                 await enrich_db.commit()
             except Exception as e:
                 await enrich_db.rollback()
-                logger.warning("对话反思失败: %s", safe_exception_summary(e))
+                logger.warning('对话摘要合并任务失败: %s', safe_exception_summary(e))
 
             try:
                 await _detect_and_create_wrong_questions(

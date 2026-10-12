@@ -7,6 +7,8 @@ import type { ChatMessage } from '../../services/chatApi'
 import type { TurnContext } from './useChatController'
 import s from './coach.module.css'
 import { TurnProcess } from './TurnProcess'
+import { MemoryChips } from './MemoryChips'
+import type { MemoryEvent } from '../../services/chatApi'
 
 function imageSrc(img: string) {
   return img.startsWith('data:') ? img : `data:image/png;base64,${img}`
@@ -95,6 +97,7 @@ export const CoachTurn = memo(function CoachTurn({
   status,
   last,
   context,
+  memoryEvents,
   onRegenerate,
   onBranch,
   onQuote,
@@ -105,6 +108,7 @@ export const CoachTurn = memo(function CoachTurn({
   status?: ChatMessage['status']
   last?: boolean
   context?: TurnContext
+  memoryEvents?: MemoryEvent[]
   onRegenerate?: () => void
   onBranch?: () => void
   onQuote?: () => void
@@ -140,6 +144,7 @@ export const CoachTurn = memo(function CoachTurn({
         {incomplete && <p className={s.incomplete} role="status">未完成的回复 · 已保留收到的内容，可以重新生成。</p>}
         {context && <TurnProcess steps={context.process || []} stopReason={context.stopReason} active={!!streaming} />}
         {context && !streaming && <Consulted context={context} />}
+        {!streaming && !!memoryEvents?.length && <MemoryChips events={memoryEvents} />}
         {!streaming && (content || incomplete) && (
           <div className={s.coachTools}>
             <IconButton

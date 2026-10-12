@@ -10,6 +10,7 @@ from typing import Any, Optional, List
 
 from app.database import get_db
 from app.models.chat import ChatConversation, ChatMessage, ChatToolCall, ChatTurn
+from app.models.memory import ChatMemoryEvent, UserMemory
 from app.auth import get_current_user
 from app.models.user import User
 from app.utils.pydantic_compat import provided_model_fields
@@ -73,6 +74,7 @@ class MessageOut(BaseModel):
     status: str = "completed"
     turn_id: Optional[str] = None
     process: List[dict] = []
+    memory_events: List[dict] = []
     stop_reason: Optional[str] = None
     created_at: str
 
@@ -230,6 +232,21 @@ async def get_conversation(
     total_messages = count_result.scalar() or 0
     from app.services.coach_chat_store import tool_process_for_messages
     process_by_message = await tool_process_for_messages(db, current_user.id, conversation_id, messages)
+    reply_ids = [m.id for m in messages if m.role == 'assistant']
+    memory_events_by_message = {}
+    if reply_ids:
+        memory_events = (await db.execute(select(ChatMemoryEvent, UserMemory)
+            .join(UserMemory, UserMemory.id == ChatMemoryEvent.memory_id)
+            .where(ChatMemoryEvent.user_id == current_user.id,
+                   UserMemory.user_id == current_user.id,
+                   ChatMemoryEvent.conversation_id == conversation_id,
+                   ChatMemoryEvent.message_id.in_(reply_ids)))).all()
+        for event, memory in memory_events:
+            memory_events_by_message.setdefault(event.message_id, []).append({
+                'id': event.id, 'memory_id': memory.id, 'value': memory.memory_value,
+                'action': event.action, 'status': memory.status,
+                'review_status': memory.review_status, 'confirmed_by': memory.confirmed_by,
+            })
     turn_ids = [m.turn_id for m in messages if m.role == 'assistant' and m.turn_id]
     stopped = {}
     if turn_ids:
@@ -254,6 +271,7 @@ async def get_conversation(
                 "image_data": _parse_message_image_data(m.image_data),
                 "status": m.status, "turn_id": m.turn_id,
                 "process": process_by_message.get(m.id, []),
+                "memory_events": memory_events_by_message.get(m.id, []),
                 "stop_reason": stopped.get(m.turn_id),
                 "created_at": str(m.created_at or ""),
             }

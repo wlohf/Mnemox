@@ -135,7 +135,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
     getConversation(conversationId)
       .then(detail => {
         if (cancelled || (abortRef.current && convRef.current === conversationId)) return
-        setMessages(detail.messages.map(m => ({ role: m.role, content: m.content, image_data: m.image_data || undefined, status: m.status, turn_id: m.turn_id })))
+        setMessages(detail.messages.map(m => ({ role: m.role, content: m.content, image_data: m.image_data || undefined, status: m.status, turn_id: m.turn_id, process: m.process, stop_reason: m.stop_reason, memory_events: m.memory_events })))
         if (optionsRef.current.embedded) return
         try {
           localStorage.setItem('chat_activeConversationId', String(conversationId))

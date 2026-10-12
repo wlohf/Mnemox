@@ -191,6 +191,9 @@ async def get_memories(
                 "evidence": _safe_json_loads(getattr(memory, "evidence", None), []),
                 "expires_at": memory.expires_at.isoformat() if getattr(memory, "expires_at", None) else None,
                 "review_status": getattr(memory, "review_status", "confirmed") or "confirmed",
+                "confirmed_by": getattr(memory, "confirmed_by", None),
+                "memory_kind": getattr(memory, "memory_kind", None),
+                "importance": getattr(memory, "importance", None),
                 "fact_key": declaration.fact_key if declaration else memory.memory_key,
                 "conflicts_with_id": declaration.conflicts_with_id if declaration else None,
                 "resolution_reason": declaration.resolution_reason if declaration else None,
@@ -318,6 +321,29 @@ async def create_memory(
     await db.refresh(row)
     return _memory_response(row)
 
+
+
+@router.post('/memories/{memory_id}/undo-auto')
+async def undo_auto_memory(memory_id: int, db: AsyncSession = Depends(get_db),
+                           current_user: User = Depends(get_current_user)):
+    """User rejection permanently takes precedence over future model digests."""
+    row = await db.scalar(select(UserMemory).where(
+        UserMemory.id == memory_id, UserMemory.user_id == current_user.id))
+    if row is None:
+        raise HTTPException(404, '记忆不存在')
+    if row.confirmed_by != 'auto':
+        raise HTTPException(409, '此记忆不是自动记住的内容')
+    row.status = 'ignored'
+    row.review_status = 'ignored'
+    row.last_seen_at = datetime.utcnow()
+    await db.flush()
+    await sync_memory_declaration_review_status(
+        db, user_id=current_user.id, memory_id=memory_id, review_status='ignored',
+        resolution_reason='user_undo_auto_memory')
+    await invalidate_derived_memory_profiles(db, user_id=current_user.id,
+                                              memory_ids={memory_id})
+    await db.commit()
+    return {'id': memory_id, 'status': 'ignored'}
 
 
 @router.put("/memories/{memory_id}")

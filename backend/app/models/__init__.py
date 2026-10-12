@@ -22,7 +22,7 @@ from app.models.ai_model_capability import AIModelCapability  # noqa: F401
 from app.models.search_settings import AISearchSettings  # noqa: F401
 from app.models.search_cache import WebSearchCache  # noqa: F401
 from app.models.ai_routing import AIRoutingSetting  # noqa: F401
-from app.models.memory import ConversationSummary, MemoryDeclaration, UserMemory  # noqa: F401
+from app.models.memory import ConversationSummary, MemoryDeclaration, UserMemory, ChatMemoryEvent  # noqa: F401
 from app.models.progress import MaterialProfile, OutputEvaluation  # noqa: F401
 from app.models.motivation import MotivationQuote, MotivationSettings  # noqa: F401
 from app.models.user_profile import UserProfile  # noqa: F401
@@ -72,7 +72,7 @@ from sqlalchemy.orm import Session as _Session
 # instead of silently attributing the row to another account.
 OWNER_REQUIRED_MODELS = (
     AIProviderSetting, AIRoutingSetting, AnkiCard, ChatConversation, ChatProject,
-    ConversationSummary, ChatToolCall, DailyPlan, Goal, LearningEvent, Material, MotivationQuote,
+    ConversationSummary, ChatToolCall, ChatMemoryEvent, DailyPlan, Goal, LearningEvent, Material, MotivationQuote,
     Note, Question, ReviewSchedule, StudySession, UserMemory, WrongQuestion,
 )
 
