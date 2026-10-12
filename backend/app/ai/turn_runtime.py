@@ -22,7 +22,7 @@ MAX_ROUNDS = 30
 TOOL_STAGE_SECONDS = 300
 MAX_CONCURRENT_TOOLS = 4
 MAX_RESULT_CHARS = 8000
-ToolExecutor = Callable[[str, dict[str, Any]], Awaitable[Any]]
+ToolExecutor = Callable[..., Awaitable[Any]]
 
 
 def _wire_messages(protocol: str, messages: list[dict], system_prompt: str) -> list[dict]:
@@ -212,8 +212,12 @@ async def run_turn(
                 else:
                     async def bounded_read():
                         async with sem:
-                            return await asyncio.wait_for(execute(name, validated),
-                                                          timeout=min(remaining, spec.timeout_seconds))
+                            async def dispatch():
+                                if spec.kind == 'write_draft':
+                                    return await execute(name, validated, call_id=call_id)
+                                return await execute(name, validated)
+                            return await asyncio.wait_for(
+                                dispatch(), timeout=min(remaining, spec.timeout_seconds))
                     task = asyncio.create_task(bounded_read())
                     inflight[key] = task
                     try:
@@ -242,7 +246,11 @@ async def run_turn(
                   'status': status, 'result_text': content[:32000],
                   'result_digest': _digest_result(name, value) if status != 'error' else f'{name}: 查询失败',
                   'sources': _sources(value), 'duration_ms': int((time.monotonic() - begin) * 1000)}
-        return {'id': call_id, 'name': name, 'content': content, 'record': record}
+        draft = value if spec and spec.kind == 'write_draft' and isinstance(value, dict) else None
+        if draft and draft.get('id'):
+            record['draft_id'] = draft['id']
+        return {'id': call_id, 'name': name, 'content': content, 'record': record,
+                'draft': draft if status == 'ok' else None}
 
     while True:
         round_count += 1
@@ -311,9 +319,12 @@ async def run_turn(
             call_tool(call, round_count, idx, sem) for idx, call in enumerate(calls)))
         for response in responses:
             record = response.pop('record')
+            draft = response.pop('draft', None)
             records.append(record)
             yield {'type': 'tool_call_finished',
                    'call_id': record['call_id'], 'tool': record['tool_name'],
                    'status': record['status'], 'summary': record['result_digest'],
                    'sources': record['sources'], 'duration_ms': record['duration_ms']}
+            if draft and draft.get('id'):
+                yield {'type': 'draft_created', 'draft': draft}
         history.extend(codec.tool_results(responses))

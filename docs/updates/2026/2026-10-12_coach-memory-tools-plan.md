@@ -690,6 +690,21 @@ async def run_turn(codec, profile, state, tools, limits, emit) -> TurnResult
 - 现有 `outbound_url.validate_ai_provider_url` 允许非生产环境访问私网，这是预期的本地 AI 模型场景，但不能复用于 `fetch_url`。对 `fetch_url` 必须新增无条件公网 DNS/IP 检查 + 连接时再次校验并锁定已验证地址、手动逐跳验证重定向，避免 SSRF/DNS rebinding。
 - 原 AgentKernel 的 `search_memories` 只读已确认内容；教练版需单独覆盖查询，包括 staged 并明确标记 `unconfirmed`，不能改变 AgentKernel 原有行为。
 
+### S6 开始前核对（2026-10-12）
+
+- 当前 `/api/agent/write/execute` 的共用业务执行函数 `execute_agent_write_draft` 只支持 `create_note`、`create_goal_tasks`、`add_daily_plan_items`；Anki 卡片和错题各自已有含事件/复习排期/幂等保护的创建路由，应在确认后复用业务层而不是重建另一套不一致的实体创建逻辑。
+- 现有 `WRITE_TRIGGERS` 会在用户发消息之前拦截并生成另一个草案，模型支持工具调用时会冲突；S6 改为按供应商工具能力决定是否保留旧拦截。对于不支持工具的模型必须保留原有编辑/确认功能。
+- S2 工具执行器当前只接受 `name,args`。写入草案要关联 `tool_call_id` 并持久化，因此仅为 `kind=write_draft` 的执行额外传入 call_id，保留只读旧接口契约。
+- 草案确认会真正修改学习数据，必须由明确的已认证 POST 单独触发，数据库用锁和状态机保证双击/重试不会重复写；模型工具调用阶段只能落审计草案，而不执行任何笔记、任务、卡片、错题写入。
+
+### S6 阶段验收记录（2026-10-12）
+
+- 新增迁移 45：`chat_action_drafts`。模型工具调用仅保存 `pending` 草案，并产生 `draft_created` SSE；不调用领域写入。独立的认证接口 `/api/chat/action-drafts/{id}/confirm|dismiss` 在用户点击后经所有权验证、结构化参数校验和数据库行锁执行，重复确认返回已有结果；未确认或撤销不写入。
+- 新增五类工具草案 `create_note/create_goal_tasks/add_daily_plan_items/create_review_cards/add_wrong_question`；前 3 类复用原 Agent 写入业务服务；新复习卡和错题通过原有包含复习排期的创建路由。前端草案卡可确认、编辑、不要、批量确认，刷新后从已保存的 assistant 消息恢复草案。
+- 原 `WRITE_TRIGGERS` 在供应商支持原生工具时让模型先自行判断；不支持工具或版本不兼容时仍使用原 Agent 预制草案，避免回退能力丢失。
+- 验证：含 Chat Completions、Responses、Messages 的 draft SSE 契约、未确认无领域数据、重复确认幂等、他人草案无法确认、卡片确认后排期等，S6 邻近回归 25 项通过，前端 TypeScript 与构建通过。
+- 与方案的差异：复习卡和错题的编辑暂通过结构化 JSON 弹窗提交，视觉和易用性不如笔记/任务的专用编辑器；真实 Key、用户端浏览器完整交互回归与数据迁移仍需 S7/发布前验收。
+
 ### S5 阶段验收记录（2026-10-12）
 
 - 新增迁移 44：`coach_preferences.cross_conversation_enabled` 默认 true，后端 `GET/PUT /api/conversations/coach-privacy`。关闭后，最近对话块不生成，`search_conversations` 与 `read_conversation` 限制当前对话，`get_tool_result` 也不会绕开该限制。

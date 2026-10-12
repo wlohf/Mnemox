@@ -1,7 +1,7 @@
 """数据模型"""
 from app.models.user import User  # noqa: F401
 from app.models.revoked_session_token import RevokedSessionToken  # noqa: F401
-from app.models.chat import ChatProject, ChatProjectMaterial, ChatConversation, ChatMessage, ChatToolCall  # noqa: F401
+from app.models.chat import ChatProject, ChatProjectMaterial, ChatConversation, ChatMessage, ChatToolCall, ChatActionDraft  # noqa: F401
 from app.models.external_chat import (  # noqa: F401
     ExternalChatCheckpoint,
     ExternalChatSession,
@@ -72,7 +72,7 @@ from sqlalchemy.orm import Session as _Session
 # instead of silently attributing the row to another account.
 OWNER_REQUIRED_MODELS = (
     AIProviderSetting, AIRoutingSetting, AnkiCard, ChatConversation, ChatProject,
-    ConversationSummary, ChatToolCall, ChatMemoryEvent, DailyPlan, Goal, LearningEvent, Material, MotivationQuote,
+    ConversationSummary, ChatToolCall, ChatActionDraft, ChatMemoryEvent, DailyPlan, Goal, LearningEvent, Material, MotivationQuote,
     Note, Question, ReviewSchedule, StudySession, UserMemory, WrongQuestion,
 )
 

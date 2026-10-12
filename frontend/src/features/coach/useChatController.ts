@@ -10,6 +10,7 @@ import {
   type NoteContextIndicator,
   type WebSearchResult,
   type ToolProcessEntry,
+  type ChatActionDraft,
 } from '../../services/chatApi'
 import {
   appendConversationMessages,
@@ -21,6 +22,7 @@ import { getConversationPath } from '../../services/conversationRoute'
 import { draftAgentWrite, executeAgentWrite, type AgentWriteDraftResponse } from '../../services/agentApi'
 import { detectCoachChatEvent, evaluateCoach } from '../../services/coachApi'
 import { getStoredWebSearchMode, getStoredWebSearchProviderName } from '../../services/aiSettingsApi'
+import { apiFetch } from '../../services/apiClient'
 import { syncEngine } from '../../sync/SyncEngine'
 import { captureApiSession } from '../../services/sessionScope'
 import { qk } from '../../app/queryClient'
@@ -38,9 +40,10 @@ export interface TurnContext {
   notice?: string
   process: ToolProcessEntry[]
   stopReason?: string
+  drafts: ChatActionDraft[]
 }
 
-const EMPTY_CTX: TurnContext = { memories: [], notes: [], web: [], materials: [], process: [] }
+const EMPTY_CTX: TurnContext = { memories: [], notes: [], web: [], materials: [], process: [], drafts: [] }
 
 const WRITE_TRIGGERS = [
   '记个笔记', '记一条笔记', '记一个笔记', '记个灵感', '记一个灵感', '记录一下', '写入笔记', '存到笔记', '保存到笔记', '记到笔记', '记进笔记', '突然有个想法', '临时有个想法', '有个想法', '有一个想法', '我想到',
@@ -98,6 +101,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
   const messagesRef = useRef<ChatMessage[]>([])
   const processRef = useRef<ToolProcessEntry[]>([])
   const stopReasonRef = useRef<string | undefined>()
+  const draftsRef = useRef<ChatActionDraft[]>([])
   messagesRef.current = messages
 
   useEffect(() => {
@@ -122,6 +126,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
     setTurn(EMPTY_CTX)
     processRef.current = []
     stopReasonRef.current = undefined
+    draftsRef.current = []
     setMessages([])
     setLoadingConversation(false)
     convRef.current = conversationId
@@ -135,7 +140,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
     getConversation(conversationId)
       .then(detail => {
         if (cancelled || (abortRef.current && convRef.current === conversationId)) return
-        setMessages(detail.messages.map(m => ({ role: m.role, content: m.content, image_data: m.image_data || undefined, status: m.status, turn_id: m.turn_id, process: m.process, stop_reason: m.stop_reason, memory_events: m.memory_events })))
+        setMessages(detail.messages.map(m => ({ role: m.role, content: m.content, image_data: m.image_data || undefined, status: m.status, turn_id: m.turn_id, process: m.process, stop_reason: m.stop_reason, memory_events: m.memory_events, drafts: m.drafts })))
         if (optionsRef.current.embedded) return
         try {
           localStorage.setItem('chat_activeConversationId', String(conversationId))
@@ -190,6 +195,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
     setTurn(EMPTY_CTX)
     processRef.current = []
     stopReasonRef.current = undefined
+    draftsRef.current = []
     let acc = ''
     const user: ChatMessage = { role: 'user', content: text, image_data: opts.images?.length ? opts.images : undefined }
     const outgoing = [...(opts.replace ?? messagesRef.current), user]
@@ -200,7 +206,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
       if (!current()) return
       const needsAI = error === '__AI_NOT_CONFIGURED__'
       const replyStatus = needsAI ? 'needs_ai' as const : status
-      const next = acc || status === 'interrupted' ? [...outgoing, { role: 'assistant' as const, content: acc, status: replyStatus, process: [...processRef.current], stop_reason: stopReasonRef.current }] : outgoing
+      const next = acc || status === 'interrupted' ? [...outgoing, { role: 'assistant' as const, content: acc, status: replyStatus, process: [...processRef.current], stop_reason: stopReasonRef.current, drafts: [...draftsRef.current] }] : outgoing
       messagesRef.current = next
       setMessages(next)
       setStreaming('')
@@ -258,6 +264,11 @@ export function useChatController(conversationId: number | null, options: ChatCo
           }
           setTurn(t => ({ ...t, process: [...processRef.current], stopReason: stopReasonRef.current }))
         },
+        draft => {
+          if (!current()) return
+          draftsRef.current = [...draftsRef.current.filter(d => d.id !== draft.id), draft]
+          setTurn(t => ({ ...t, drafts: [...draftsRef.current] }))
+        },
       )
     } catch (error) {
       finish('interrupted', error instanceof Error ? error.message : '连接中断，请重试')
@@ -270,7 +281,20 @@ export function useChatController(conversationId: number | null, options: ChatCo
     const clean = text.trim()
     if (!clean || loadingConversation || busy || writeBusy || sendingRef.current) return false
     sendingRef.current = true
+    let supportsTools = false
     if (!opts.images?.length && shouldCheckAgentWrite(clean)) {
+      try {
+        const params = new URLSearchParams()
+        if (opts.providerName) params.set('provider_name', opts.providerName)
+        if (opts.model) params.set('model', opts.model)
+        const support = await apiFetch<{ supports_tools: boolean }>(
+          '/api/chat/tool-support' + (params.toString() ? '?' + params.toString() : ''))
+        supportsTools = support.supports_tools
+      } catch {
+        // Older deployments cannot expose a tool model: keep safe draft fallback.
+      }
+    }
+    if (!opts.images?.length && shouldCheckAgentWrite(clean) && !supportsTools) {
       setWriteBusy(true)
       try {
         const draft = await draftAgentWrite(clean)

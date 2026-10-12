@@ -23,7 +23,20 @@ export interface MemoryEvent {
   confirmed_by?: string
 }
 
+export interface ChatActionDraft {
+  id: number
+  intent: 'create_note' | 'create_goal_tasks' | 'add_daily_plan_items' | 'create_review_cards' | 'add_wrong_question'
+  conversation_id: number
+  message_id?: number
+  tool_call_id: string
+  payload: Record<string, unknown>
+  status: 'pending' | 'confirmed' | 'dismissed' | 'expired'
+  result?: Record<string, unknown>
+  created_at?: string
+}
+
 export interface ChatMessage {
+  drafts?: ChatActionDraft[]
   memory_events?: MemoryEvent[]
   process?: ToolProcessEntry[]
   stop_reason?: string
@@ -121,6 +134,7 @@ export async function sendMessageStream(
   onWebSearchResults?: (results: WebSearchResult[]) => void,
   onWebSearchNotice?: (notice: string) => void,
   onToolProcess?: (event: ToolProcessEntry & { type: string; reason?: string }) => void,
+  onDraftCreated?: (draft: ChatActionDraft) => void,
 ): Promise<void> {
   const session = captureApiSession()
   try {
@@ -237,6 +251,10 @@ export async function sendMessageStream(
           }
           if (parsed.type === 'web_search_notice' && parsed.message) {
             onWebSearchNotice?.(String(parsed.message))
+            continue
+          }
+          if (parsed.type === 'draft_created' && parsed.draft) {
+            onDraftCreated?.(parsed.draft as ChatActionDraft)
             continue
           }
           if (['tool_call_started', 'tool_call_finished', 'loop_stopped', 'context_compacted'].includes(parsed.type)) {

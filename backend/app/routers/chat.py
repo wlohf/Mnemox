@@ -219,6 +219,50 @@ async def _detect_and_create_wrong_questions(
 
 router = APIRouter()
 
+
+@router.get('/tool-support')
+async def coach_tool_support(
+    provider_name: Optional[str] = None, model: Optional[str] = None,
+    db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    """Only provider metadata, not credentials, is returned."""
+    try:
+        from app.ai.tool_compat import tool_available
+        provider = await AIProviderFactory.create_provider(
+            db=db, user_id=current_user.id, provider_name=provider_name,
+            model=model, scenario='chat_main')
+        supported = bool(provider.codec and provider.supports_tool_calling() and
+                         tool_available(provider.api_protocol,
+                                        getattr(provider, 'base_url', ''), provider.model))
+        return {'supports_tools': supported}
+    except Exception:
+        return {'supports_tools': False}
+
+
+class ActionDraftDecision(BaseModel):
+    payload: Optional[dict] = None
+
+
+@router.post('/action-drafts/{draft_id}/confirm')
+async def confirm_chat_action_draft(
+    draft_id: int, body: ActionDraftDecision,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.coach_drafts import decide_action_draft
+    return await decide_action_draft(
+        db, int(current_user.id), draft_id, 'confirm', edited_payload=body.payload)
+
+
+@router.post('/action-drafts/{draft_id}/dismiss')
+async def dismiss_chat_action_draft(
+    draft_id: int, db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.coach_drafts import decide_action_draft
+    return await decide_action_draft(db, int(current_user.id), draft_id, 'dismiss')
+
+
 BASE_SYSTEM_PROMPT = (
     "你是一个专业的学习助手，帮助用户理解和掌握各种学科知识。"
     "请用清晰、简洁的中文回答问题。如果涉及公式或代码，请使用 Markdown 格式。"
@@ -1570,11 +1614,11 @@ async def chat_send(
                 search_settings = {"coach_web_search_enabled": False}
             search_allowed = bool(search_settings.get("coach_web_search_enabled", True))
             from app.ai.tool_compat import tool_available
-            from app.services.tool_registry import COACH_READ_TOOLS
+            from app.services.tool_registry import COACH_READ_TOOLS, COACH_DRAFT_TOOLS
             from app.ai.turn_runtime import run_turn
             from app.services.coach_tools import execute_coach_read_tool
 
-            enabled_tools = dict(COACH_READ_TOOLS)
+            enabled_tools = {**COACH_READ_TOOLS, **COACH_DRAFT_TOOLS}
             if not search_allowed:
                 enabled_tools.pop('web_search', None)
                 enabled_tools.pop('fetch_url', None)
@@ -1586,13 +1630,24 @@ async def chat_send(
             # Do not share a live AsyncSession with concurrently running reads.
             # A separate per-call executor enforces the authenticated owner.
             if supports_tools:
+                from app.services.coach_drafts import create_action_draft
+
+                async def dispatch_coach_tool(name, args, *, call_id=None):
+                    if name in COACH_DRAFT_TOOLS:
+                        if not call_id:
+                            raise ValueError('tool_call_id_missing')
+                        return await create_action_draft(
+                            user_id, body.conversation_id, str(body.turn_id),
+                            call_id, name, args)
+                    return await execute_coach_read_tool(
+                        user_id, name, args, conversation_id=body.conversation_id,
+                        search_settings={**search_settings,
+                                         'coach_web_search_enabled': search_allowed})
+
                 stream = run_turn(
                     provider=provider, messages=messages, system_prompt=system_prompt,
                     user_id=user_id, enabled_tools=enabled_tools,
-                    execute=lambda name, args: execute_coach_read_tool(
-                        user_id, name, args, conversation_id=body.conversation_id,
-                        search_settings={**search_settings,
-                                         'coach_web_search_enabled': search_allowed}),
+                    execute=dispatch_coach_tool,
                     records=runtime_records,
                 )
             else:

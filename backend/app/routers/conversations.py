@@ -76,6 +76,7 @@ class MessageOut(BaseModel):
     turn_id: Optional[str] = None
     process: List[dict] = []
     memory_events: List[dict] = []
+    drafts: List[dict] = []
     stop_reason: Optional[str] = None
     created_at: str
 
@@ -261,6 +262,9 @@ async def get_conversation(
     total_messages = count_result.scalar() or 0
     from app.services.coach_chat_store import tool_process_for_messages
     process_by_message = await tool_process_for_messages(db, current_user.id, conversation_id, messages)
+    from app.services.coach_drafts import get_drafts_for_messages
+    draft_by_message = await get_drafts_for_messages(
+        db, current_user.id, conversation_id, [m.id for m in messages if m.role == 'assistant'])
     reply_ids = [m.id for m in messages if m.role == 'assistant']
     memory_events_by_message = {}
     if reply_ids:
@@ -301,6 +305,7 @@ async def get_conversation(
                 "status": m.status, "turn_id": m.turn_id,
                 "process": process_by_message.get(m.id, []),
                 "memory_events": memory_events_by_message.get(m.id, []),
+                "drafts": draft_by_message.get(m.id, []),
                 "stop_reason": stopped.get(m.turn_id),
                 "created_at": str(m.created_at or ""),
             }

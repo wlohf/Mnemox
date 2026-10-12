@@ -22,6 +22,7 @@ export interface ConversationMessage {
   process?: import('./chatApi').ToolProcessEntry[]
   stop_reason?: string
   memory_events?: import('./chatApi').MemoryEvent[]
+  drafts?: import('./chatApi').ChatActionDraft[]
   id: number
   role: 'user' | 'assistant'
   content: string

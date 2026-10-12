@@ -98,6 +98,29 @@ class ChatToolCall(Base):
     created_at = Column(DateTime, server_default=func.now())
 
 
+class ChatActionDraft(Base):
+    """A proposal saved by a model tool; never execute without user confirmation."""
+    __tablename__ = 'chat_action_drafts'
+    __table_args__ = (
+        UniqueConstraint('user_id', 'conversation_id', 'turn_id', 'tool_call_id',
+                         name='uq_chat_action_draft_call'),
+    )
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    conversation_id = Column(Integer, ForeignKey('chat_conversations.id', ondelete='CASCADE'),
+                             nullable=False, index=True)
+    message_id = Column(Integer, ForeignKey('chat_messages.id', ondelete='SET NULL'), nullable=True, index=True)
+    turn_id = Column(String(64), nullable=False)
+    tool_call_id = Column(String(128), nullable=False)
+    intent = Column(String(40), nullable=False)
+    payload = Column(Text, nullable=False)
+    status = Column(String(20), nullable=False, default='pending')
+    result_ref = Column(Text, nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+    decided_at = Column(DateTime, nullable=True)
+
+
 class ChatTurn(Base):
     """Durable stream identity; progress is committed before its SSE payload."""
     __tablename__ = "chat_turns"

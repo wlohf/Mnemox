@@ -35,7 +35,7 @@ class ToolSpec:
     description: str
     arguments: type[ToolArguments]
     permission: str = "owner_read"
-    risk_level: Literal["read_only"] = "read_only"
+    risk_level: Literal['read_only', 'pending_write'] = 'read_only'
     timeout_seconds: float = 20
     requires_confirmation: bool = False
     version: int = 1
@@ -163,6 +163,71 @@ COACH_READ_TOOLS.update({
     'search_memories': ToolSpec('search_memories',
         '检索自己的长期记忆，包括明确标记为未确认的推测', SearchArguments, label='查学习记忆'),
 })
+
+
+class CreateNoteArguments(ToolArguments):
+    title: str = Field(min_length=1, max_length=120)
+    content: str = Field(min_length=1, max_length=8000)
+    note_type: Literal['general', 'idea', 'method', 'summary', 'question', 'resource'] = 'general'
+    tags: list[str] = Field(default_factory=list, max_length=6)
+
+
+class DraftTask(ToolArguments):
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(default='', max_length=1000)
+    task_type: Literal['learn', 'review', 'practice', 'summarize'] = 'learn'
+    planned_date: str | None = Field(default=None, max_length=10)
+
+
+class CreateGoalTasksArguments(ToolArguments):
+    goal_title: str = Field(min_length=1, max_length=120)
+    goal_description: str = Field(default='', max_length=1000)
+    existing_goal_id: int | None = Field(default=None, gt=0)
+    tasks: list[DraftTask] = Field(min_length=1, max_length=12)
+
+
+class DailyPlanItemsArguments(ToolArguments):
+    date: str = Field(min_length=10, max_length=10)
+    items: list[DraftTask] = Field(min_length=1, max_length=12)
+
+
+class DraftReviewCard(ToolArguments):
+    front: str = Field(min_length=1, max_length=4000)
+    back: str = Field(min_length=1, max_length=4000)
+    tags: str = Field(default='', max_length=255)
+
+
+class CreateReviewCardsArguments(ToolArguments):
+    cards: list[DraftReviewCard] = Field(min_length=1, max_length=12)
+
+
+class AddWrongQuestionArguments(ToolArguments):
+    content: str = Field(min_length=1, max_length=4000)
+    chapter_id: int | None = Field(default=None, gt=0)
+    answer: str = Field(default='', max_length=4000)
+    explanation: str = Field(default='', max_length=6000)
+    knowledge_point: str = Field(default='', max_length=100)
+
+
+COACH_DRAFT_TOOLS: dict[str, ToolSpec] = {
+    spec.name: spec for spec in [
+        ToolSpec('create_note', '创建一条待用户确认的学习笔记草案',
+                 CreateNoteArguments, kind='write_draft', risk_level='pending_write',
+                 requires_confirmation=True, parallel_safe=False, label='准备笔记草案'),
+        ToolSpec('create_goal_tasks', '准备学习目标和任务的创建草案',
+                 CreateGoalTasksArguments, kind='write_draft', risk_level='pending_write',
+                 requires_confirmation=True, parallel_safe=False, label='准备任务草案'),
+        ToolSpec('add_daily_plan_items', '准备向今天的计划中增加任务',
+                 DailyPlanItemsArguments, kind='write_draft', risk_level='pending_write',
+                 requires_confirmation=True, parallel_safe=False, label='准备今日计划草案'),
+        ToolSpec('create_review_cards', '准备新的正反面复习卡片',
+                 CreateReviewCardsArguments, kind='write_draft', risk_level='pending_write',
+                 requires_confirmation=True, parallel_safe=False, label='准备复习卡草案'),
+        ToolSpec('add_wrong_question', '准备新错题草案，用户确认后才收入错题本',
+                 AddWrongQuestionArguments, kind='write_draft', risk_level='pending_write',
+                 requires_confirmation=True, parallel_safe=False, label='准备错题草案'),
+    ]
+}
 
 
 def coach_tool_schema(spec: ToolSpec, protocol: str) -> dict[str, Any]:

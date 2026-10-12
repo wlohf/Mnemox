@@ -184,8 +184,9 @@ export function CoachPage() {
                     content={m.content}
                     status={m.status}
                     memoryEvents={m.memory_events}
+                    drafts={m.drafts}
                     last={i === lastAssistant && !chat.busy}
-                    context={m.process?.length ? { memories: [], notes: [], web: [], materials: [], process: m.process, stopReason: m.stop_reason } : i === lastAssistant && !chat.busy ? chat.turn : undefined}
+                    context={m.process?.length ? { memories: [], notes: [], web: [], materials: [], process: m.process, drafts: m.drafts || [], stopReason: m.stop_reason } : i === lastAssistant && !chat.busy ? chat.turn : undefined}
                     onRegenerate={chat.busy ? undefined : () => void chat.regenerate(i)}
                     onBranch={chat.busy ? undefined : () => void chat.branchAt(i)}
                     onQuote={() => setQuote({ title: `对话摘录 ${new Date().toLocaleDateString('zh-CN')}`, content: m.content, saving: false })}
@@ -193,7 +194,7 @@ export function CoachPage() {
                   />
                 ),
               )}
-              {chat.busy && <CoachTurn content={chat.streaming || '思考中…'} streaming context={chat.turn} />}
+              {chat.busy && <CoachTurn content={chat.streaming || '思考中…'} streaming context={chat.turn} drafts={chat.turn.drafts} />}
             </div>
           )}
         </div>

@@ -106,7 +106,7 @@ class AgentWriteDraftRequest(BaseModel):
 
 
 class AgentWriteExecuteRequest(BaseModel):
-    intent: Literal["create_note", "create_goal_tasks", "add_daily_plan_items"]
+    intent: Literal["create_note", "create_goal_tasks", "add_daily_plan_items", "create_review_cards", "add_wrong_question"]
     draft: dict[str, Any]
 
 

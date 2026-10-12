@@ -8,7 +8,8 @@ import type { TurnContext } from './useChatController'
 import s from './coach.module.css'
 import { TurnProcess } from './TurnProcess'
 import { MemoryChips } from './MemoryChips'
-import type { MemoryEvent } from '../../services/chatApi'
+import { ActionDraftCards } from './ActionDraftCards'
+import type { MemoryEvent, ChatActionDraft } from '../../services/chatApi'
 
 function imageSrc(img: string) {
   return img.startsWith('data:') ? img : `data:image/png;base64,${img}`
@@ -98,6 +99,7 @@ export const CoachTurn = memo(function CoachTurn({
   last,
   context,
   memoryEvents,
+  drafts,
   onRegenerate,
   onBranch,
   onQuote,
@@ -109,6 +111,7 @@ export const CoachTurn = memo(function CoachTurn({
   last?: boolean
   context?: TurnContext
   memoryEvents?: MemoryEvent[]
+  drafts?: ChatActionDraft[]
   onRegenerate?: () => void
   onBranch?: () => void
   onQuote?: () => void
@@ -145,6 +148,7 @@ export const CoachTurn = memo(function CoachTurn({
         {context && <TurnProcess steps={context.process || []} stopReason={context.stopReason} active={!!streaming} />}
         {context && !streaming && <Consulted context={context} />}
         {!streaming && !!memoryEvents?.length && <MemoryChips events={memoryEvents} />}
+        {!!(drafts?.length || context?.drafts?.length) && <ActionDraftCards drafts={drafts?.length ? drafts : context!.drafts} />}
         {!streaming && (content || incomplete) && (
           <div className={s.coachTools}>
             <IconButton

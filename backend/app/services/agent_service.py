@@ -1896,6 +1896,38 @@ async def build_agent_write_draft(db: AsyncSession, user_id: int, message: str) 
 
 
 async def execute_agent_write_draft(db: AsyncSession, user_id: int, intent: str, draft: dict[str, Any]) -> dict[str, Any]:
+    # These two new intents reuse existing creation services, including review
+    # scheduling, owner checks and learning events. They are only called by a
+    # user-confirmed endpoint, never by the model runtime.
+    if intent == 'create_review_cards':
+        from app.routers.anki import AnkiCardCreate, create_card
+        from types import SimpleNamespace
+        cards = []
+        for raw in (draft.get('cards') or [])[:12]:
+            body = AnkiCardCreate(
+                front=str(raw.get('front', '')).strip(),
+                back=str(raw.get('back', '')).strip(),
+                tags=str(raw.get('tags') or ''), note='由用户确认的教练草案')
+            cards.append(await create_card(
+                body=body, idempotency_key=None, db=db,
+                current_user=SimpleNamespace(id=user_id)))
+        return {'status': 'created', 'intent': intent,
+                'created': {'cards': [{'id': c['id'], 'front': c['front']} for c in cards]},
+                'route': '/cards', 'message': f'已新增 {len(cards)} 张复习卡'}
+
+    if intent == 'add_wrong_question':
+        from app.routers.wrong_questions import WrongQuestionCreate, create_wrong_question
+        from types import SimpleNamespace
+        data = {k: draft.get(k) for k in ('content', 'chapter_id', 'answer',
+                                          'explanation', 'knowledge_point')}
+        response = await create_wrong_question(
+            body=WrongQuestionCreate(**{k: v for k, v in data.items() if v is not None}),
+            idempotency_key=None, db=db,
+            current_user=SimpleNamespace(id=user_id))
+        return {'status': 'created', 'intent': intent,
+                'created': {'wrong_question': {'id': response['id']}},
+                'route': '/wrong-questions', 'message': '已新增错题'}
+
     if intent == "create_note":
         duplicate_note_id = draft.get("duplicate_note_id")
         if duplicate_note_id:
