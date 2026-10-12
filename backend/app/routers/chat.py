@@ -973,16 +973,90 @@ def _history_messages(history: Optional[List[ChatMessage]]) -> list[dict]:
 
 def _finalize_chat_context(system_prompt, messages, provider, builder):
     """Allocate the configured input budget before rendering optional context."""
-    ceiling = getattr(provider, "max_context_tokens", None)
-    if ceiling and ceiling > 0:
-        required = estimate_tokens(system_prompt) + _estimate_message_tokens(messages[-1]) + 16
-        if required > ceiling:
-            raise HTTPException(status_code=422, detail="当前问题与必要指令超过上下文上限，请缩短问题或提高模型的上下文上限。")
-        builder.token_budget = min(builder.token_budget, max(0, ceiling - required))
+    from app.ai.model_profile import compute_budget, resolve_profile
+
+    profile = getattr(provider, "model_profile", None)
+    if profile is None:
+        profile = resolve_profile(getattr(provider, "base_url", ""), getattr(provider, "model", "unknown"), user={
+            "context_window": getattr(provider, "max_context_tokens", None),
+            "max_output": getattr(provider, "max_output_tokens", None),
+        })
+    context_budget = compute_budget(profile)
+    ceiling = context_budget.effective_context
+    required = estimate_tokens(system_prompt) + _estimate_message_tokens(messages[-1]) + 16
+    if required > ceiling:
+        raise HTTPException(status_code=422, detail="当前问题与必要指令超过上下文上限，请缩短问题或提高模型的上下文上限。")
+    builder.token_budget = min(builder.token_budget, max(0, ceiling - required))
     bundle = builder.build()
     system_prompt = system_prompt + "\n" + bundle.render()
-    available = max(1, ceiling - estimate_tokens(system_prompt) - 16) if ceiling else None
-    return system_prompt, _trim_messages_for_context_budget(messages, available), bundle
+    available = max(1, ceiling - estimate_tokens(system_prompt) - 16)
+    trimmed = _trim_messages_for_context_budget(messages, available)
+    estimated_input = estimate_tokens(system_prompt) + sum(_estimate_message_tokens(m) for m in trimmed) + 16
+    # S1 reserves output capacity for the model's declared maximum. S3 replaces
+    # plain trimming with an AI digest and a 80%-to-50% context compactor.
+    budget = compute_budget(profile, input_tokens=estimated_input,
+                            tool_tokens=min(1024, max(0, ceiling // 20)))
+    if budget.output_limit <= 0:
+        raise HTTPException(status_code=422, detail="上下文没有留出模型输出空间，请缩短问题或降低上下文上限。")
+    provider.max_context_tokens = ceiling
+    provider.max_output_tokens = budget.output_limit
+    return system_prompt, trimmed, bundle
+
+
+def _lower_chat_context_from_error(provider, messages: list[dict], system_prompt: str,
+                                   exc: Exception) -> list[dict] | None:
+    """One-shot 400 context retry, without replaying previously emitted tokens.
+
+    S3 will replace this loss-prone tail trimming with a durable AI digest.
+    """
+    from dataclasses import replace
+    from app.ai.model_capability_store import classify_capability_error
+    from app.ai.model_profile import compute_budget, resolve_profile
+
+    learned = classify_capability_error(exc)
+    window = learned.get('context_window')
+    if not window:
+        return None
+    old = getattr(provider, 'model_profile', None)
+    if old is None:
+        old = resolve_profile(getattr(provider, 'base_url', ''), getattr(provider, 'model', 'unknown'))
+    new_window = min(old.model_window or old.context_window, window)
+    if new_window >= getattr(provider, 'max_context_tokens', old.context_window):
+        return None
+    profile = replace(old, model_window=new_window)
+    required = estimate_tokens(system_prompt) + _estimate_message_tokens(messages[-1]) + 16
+    if required >= new_window:
+        return None
+    trimmed = _trim_messages_for_context_budget(messages, new_window - estimate_tokens(system_prompt) - 16)
+    estimated_input = estimate_tokens(system_prompt) + sum(_estimate_message_tokens(m) for m in trimmed) + 16
+    budget = compute_budget(profile, input_tokens=estimated_input,
+                            tool_tokens=min(1024, max(0, new_window // 20)))
+    if budget.output_limit <= 0:
+        return None
+    provider.model_profile = profile
+    provider.max_context_tokens = budget.effective_context
+    provider.max_output_tokens = budget.output_limit
+    return trimmed
+
+
+async def _stream_chat_with_context_retry(stream_method, provider, messages,
+                                          system_prompt, temperature):
+    current = messages
+    for attempt in range(2):
+        emitted = False
+        try:
+            async for part in stream_method(messages=current, system_prompt=system_prompt,
+                                            temperature=temperature):
+                emitted = True
+                yield part
+            return
+        except Exception as exc:
+            if attempt or emitted:
+                raise
+            trimmed = _lower_chat_context_from_error(provider, current, system_prompt, exc)
+            if trimmed is None:
+                raise
+            current = trimmed
 
 
 def _trim_messages_for_context_budget(messages: list[dict], max_context_tokens: Optional[int]) -> list[dict]:
@@ -1502,10 +1576,8 @@ async def chat_send(
             else:
                 stream_method = provider.chat_stream
             await db.rollback()
-            async for chunk in durable_chunks(stream_method(
-                messages=messages,
-                system_prompt=system_prompt,
-                temperature=0.7,
+            async for chunk in durable_chunks(_stream_chat_with_context_retry(
+                stream_method, provider, messages, system_prompt, 0.7,
             )):
                 if isinstance(chunk, dict):
                     # Notice and sources are protocol events, never assistant text.
@@ -1683,11 +1755,19 @@ async def chat_send_sync(
         )
 
     try:
-        reply = await provider.chat(
-            messages=messages,
-            system_prompt=system_prompt,
-            temperature=0.7,
-        )
+        try:
+            reply = await provider.chat(
+                messages=messages,
+                system_prompt=system_prompt,
+                temperature=0.7,
+            )
+        except Exception as exc:
+            retry_messages = _lower_chat_context_from_error(provider, messages, system_prompt, exc)
+            if retry_messages is None:
+                raise
+            reply = await provider.chat(
+                messages=retry_messages, system_prompt=system_prompt, temperature=0.7,
+            )
         if getattr(provider, "last_response_truncated", False):
             reply += "\n\n⚠️ 回答被截断，可以说「继续」。"
         merged_detected = []

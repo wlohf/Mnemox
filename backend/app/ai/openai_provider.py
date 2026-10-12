@@ -140,7 +140,7 @@ class OpenAIProvider(AIProvider):
                 **params,
             )
         response = await request_with_parameter_retry(
-            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _send,
+            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _send, on_error=self.observe_request_error,
         )
         usage = self._get_attr_or_key(response, "usage", {}) or {}
         self.record_last_usage(
@@ -232,7 +232,7 @@ class OpenAIProvider(AIProvider):
                     yield event
 
         async for event in stream_with_parameter_retry(
-            RESPONSES, self.model, self.base_url, temperature, self.max_output_tokens, _events,
+            RESPONSES, self.model, self.base_url, temperature, self.max_output_tokens, _events, on_error=self.observe_request_error,
         ):
             self._observe_response_event(event)
             yield event
@@ -719,7 +719,7 @@ class OpenAIProvider(AIProvider):
         content_parts: List[str] = []
         tool_call_deltas: Dict[int, Dict[str, Any]] = {}
         async for chunk in stream_with_parameter_retry(
-            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _chunks,
+            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _chunks, on_error=self.observe_request_error,
         ):
             self._observe_chat_chunk(chunk)
             choices = self._get_attr_or_key(chunk, "choices", []) or []
@@ -747,7 +747,7 @@ class OpenAIProvider(AIProvider):
                 yield chunk
 
         async for chunk in stream_with_parameter_retry(
-            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _chunks,
+            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _chunks, on_error=self.observe_request_error,
         ):
             self._observe_chat_chunk(chunk)
             choices = self._get_attr_or_key(chunk, "choices", []) or []
@@ -777,7 +777,7 @@ class OpenAIProvider(AIProvider):
                 model=self.model, messages=cast(Any, normalized_messages), **params,
             )
         response = await request_with_parameter_retry(
-            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _send,
+            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _send, on_error=self.observe_request_error,
         )
         self.last_response_truncated = self._chat_finish_is_length(response)
         usage = self._get_attr_or_key(response, "usage", {}) or {}
@@ -819,7 +819,7 @@ class OpenAIProvider(AIProvider):
                 yield chunk
 
         async for chunk in stream_with_parameter_retry(
-            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _chunks,
+            CHAT_COMPLETIONS, self.model, self.base_url, temperature, self.max_output_tokens, _chunks, on_error=self.observe_request_error,
         ):
             self._observe_chat_chunk(chunk)
             choices = self._get_attr_or_key(chunk, "choices", []) or []
@@ -1043,7 +1043,7 @@ class OpenAIProvider(AIProvider):
 
             async for chunk in stream_with_parameter_retry(
                 CHAT_COMPLETIONS, self.model, self.base_url,
-                temperature, self.max_output_tokens, _chunks,
+                temperature, self.max_output_tokens, _chunks, on_error=self.observe_request_error,
             ):
                 self._observe_chat_chunk(chunk)
                 choices = self._get_attr_or_key(chunk, "choices", []) or []

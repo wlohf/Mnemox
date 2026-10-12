@@ -41,6 +41,10 @@ class ProviderProtocolAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(chat.api_protocol, CHAT_COMPLETIONS)
         self.assertEqual(responses.api_protocol, RESPONSES)
         self.assertEqual(messages.api_protocol, MESSAGES)
+        from app.ai.codecs import ChatCompletionsCodec, ResponsesCodec, MessagesCodec
+        self.assertIsInstance(chat.codec, ChatCompletionsCodec)
+        self.assertIsInstance(responses.codec, ResponsesCodec)
+        self.assertIsInstance(messages.codec, MessagesCodec)
 
     def test_gemini_protocol_selects_gemini_adapter(self):
         provider = AIProviderFactory.create_provider_from_settings(

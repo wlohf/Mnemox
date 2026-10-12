@@ -34,6 +34,11 @@ class AIProvider(ABC):
         self._web_search_events: list[Dict[str, Any]] = []
         self._hosted_web_search = False
 
+    async def observe_request_error(self, exc: Exception, params: Dict[str, Any]) -> None:
+        observer = getattr(self, '_capability_error_observer', None)
+        if observer is not None:
+            await observer(exc, params)
+
     @staticmethod
     def _price_decimal(value: Optional[float]) -> Optional[Decimal]:
         if value is None:

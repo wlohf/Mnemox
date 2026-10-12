@@ -406,6 +406,7 @@ async def _fetch_model_catalog(
     api_key: str,
     base_url: str,
     model_hint: str = "",
+    *, metadata_out: dict[str, dict[str, int]] | None = None,
 ) -> List[str]:
     protocol = normalize_api_protocol(api_protocol)
 
@@ -427,6 +428,9 @@ async def _fetch_model_catalog(
                 res.raise_for_status()
                 data = res.json()
                 raw_items = data.get("data") or data.get("models") or []
+                if metadata_out is not None:
+                    from app.ai.model_catalog import parse_vendor_capabilities
+                    metadata_out.update(parse_vendor_capabilities(raw_items))
                 models = [
                     str(item.get("id") or item.get("name") or "").strip()
                     for item in raw_items
@@ -441,6 +445,9 @@ async def _fetch_model_catalog(
                 res.raise_for_status()
                 data = res.json()
                 raw_items = data.get("models") or []
+                if metadata_out is not None:
+                    from app.ai.model_catalog import parse_vendor_capabilities
+                    metadata_out.update(parse_vendor_capabilities(raw_items))
                 models = []
                 for item in raw_items:
                     if not isinstance(item, dict):
@@ -463,6 +470,9 @@ async def _fetch_model_catalog(
             res.raise_for_status()
             data = res.json()
             raw_items = data.get("data") or data.get("models") or []
+            if metadata_out is not None:
+                from app.ai.model_catalog import parse_vendor_capabilities
+                metadata_out.update(parse_vendor_capabilities(raw_items))
             models = [
                 str(item.get("id") or item.get("name") or "").strip()
                 for item in raw_items
@@ -795,8 +805,8 @@ async def create_provider(
         base_url=base_url,
         model=body.model or "",
         available_models=_dump_available_models(body.available_models or [], body.model or ""),
-        max_context_tokens=_clamp_token_limit(body.max_context_tokens),
-        max_output_tokens=_clamp_token_limit(body.max_output_tokens, high=32000),
+        max_context_tokens=_clamp_token_limit(body.max_context_tokens, low=4000, high=2_000_000),
+        max_output_tokens=_clamp_token_limit(body.max_output_tokens, low=1000, high=1_000_000),
         input_price_per_million=body.input_price_per_million,
         output_price_per_million=body.output_price_per_million,
         is_active=False,
@@ -848,9 +858,9 @@ async def update_provider(
     if body.available_models is not None:
         row.available_models = _dump_available_models(body.available_models, row.model or "")
     if "max_context_tokens" in body.model_fields_set:
-        row.max_context_tokens = _clamp_token_limit(body.max_context_tokens)
+        row.max_context_tokens = _clamp_token_limit(body.max_context_tokens, low=4000, high=2_000_000)
     if "max_output_tokens" in body.model_fields_set:
-        row.max_output_tokens = _clamp_token_limit(body.max_output_tokens, high=32000)
+        row.max_output_tokens = _clamp_token_limit(body.max_output_tokens, low=1000, high=1_000_000)
     if "input_price_per_million" in body.model_fields_set:
         row.input_price_per_million = body.input_price_per_million
     if "output_price_per_million" in body.model_fields_set:
@@ -902,10 +912,17 @@ async def search_provider_models(
 
     try:
         base_url = await validate_ai_provider_url(base_url)
-        discovered = await _fetch_model_catalog(api_protocol, api_key, base_url, model_hint)
+        metadata: dict[str, dict[str, int]] = {}
+        discovered = await _fetch_model_catalog(api_protocol, api_key, base_url, model_hint,
+                                                metadata_out=metadata)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"搜索模型失败：{format_ai_provider_error(e)}")
 
+    if metadata:
+        from app.ai.model_capability_store import persist_observations
+        for model_id, observations in metadata.items():
+            await persist_observations(db, base_url, model_id, observations, source='vendor')
+        await db.commit()
     models = list(dict.fromkeys(str(item).strip() for item in discovered if str(item).strip()))
     return ModelSearchResult(provider_name=row.provider_name, models=models, recommended_models=recommended_in_catalog(models))
 

@@ -1,0 +1,661 @@
+# 2026-10-12 教练对话：多轮记忆、按需工具调用与模型适配层
+
+状态：**方案已定（10-12 用户确认 §14 全部 6 项，并补充「上下文到 80% 自动压缩」），待实施。** 推广前必须完成（用户 10-12 决定：「这是基础的使用场景」）。
+- 上线前计划里的编号是 **S**（见 `2026-10-10_prelaunch-fix-plan.md` 的 §1、§S、§4）。
+- 实施方式与以前一样：按 §13 的顺序逐批做；每批先对照本文核实代码，再动手。
+- 本文所有「各家接口规则」和「模型上限」都要在实施时**以官方文档为准**，表里的数值只是起点。
+
+## 0. 用户决定（10-12）
+
+| # | 问题 | 决定 |
+| --- | --- | --- |
+| 1 | 会话摘要 | 由 AI 针对当前对话分析、提炼，不再用截断拼接 |
+| 2 | 上下文上限 | 默认 **258k**（258,000），用户可手动修改。**用到 80% 时自动压缩**：较早的内容进摘要，保留最新的消息（§3.3、§7.2） |
+| 3 | 历史从哪来 | **从数据库读**，不再由前端带上来 |
+| 4 | 跨对话记忆 | 现在基本没有，要设计并补上（§6） |
+| 5 | 记忆要不要确认 | 重要的、大的结论要用户点击才生效；简短的事实和总结自动生效，不打扰用户。**没确认的记忆教练也能用**，但要标注「未确认」（方案 B） |
+| 6 | 上一轮查到的东西 | 要能在后面几轮继续用（§7.4） |
+| 7 | 输出上限 | 默认 **128k**，用户可手动修改。这只是上限，不是每次都输出这么多 |
+| 8 | 工具调用 | 模型自己判断要不要查用户的数据、查什么；**最多 30 轮**。**不另设「单次回复 token 上限」**，靠 30 轮和 80% 自动压缩控制（§4） |
+| 9 | 写入类工具 | 也要做：模型只能生成草案，用户点确认才写入。**本期只新建，不修改、不删除**已有数据 |
+| 10 | 时间 | 推广前完成；**S1（适配层）排在 A（新手引导）之前** |
+| 11 | 协议范围 | 先兼容三种：**Chat Completions、Responses、Anthropic Messages**。原生 Gemini 协议本期不做工具调用；Gemini 的 Key 走 Google 的 OpenAI 兼容端点（Chat Completions） |
+| 12 | 跨对话 | 「教练可以参考我的其他对话」**默认开** |
+| 13 | 记忆自动生效 | 用户自己明确说的事实，**即使重要（例如考试日期）也自动生效**；只有 AI 推断的结论、目标变更和敏感内容需要确认 |
+
+**说明：这里的「工具」不是 MCP。**
+- 本文的工具是给启问**自己的教练模型**调用的：模型运行在我们的后端，通过各家的函数调用（function calling / tool use）请求后端去查数据或生成草案。
+- MCP 是另一个方向：让 **ChatGPT** 调用启问，现在开放了 3 个工具（`search_context`、`get_learning_state`、`sync_conversation`）。
+- 两者以后可以共用同一张工具注册表（§5），但本次不改 MCP。
+
+## 1. 现状（10-12 核实）
+
+**每次发消息，模型现在看到的**
+- 前端带上来的最近 100 条非空消息（`frontend/src/features/coach/useChatController.ts:50`）。
+- 系统提示词里：人格与模式提示、对话「摘要」、其他对话最近的 3 条复习提示、已确认的记忆（最多 10 条）、学习画像、Agent 简报、阶段性理解、按标题匹配到的资料、关键词命中的 3 条笔记（`backend/app/routers/chat.py:444` 起的 `_resolve_materials_and_build_prompt`，以及 `chat_send`）。
+- 唯一的工具是 `web_search`，最多 3 轮工具调用，第 4 轮强制作答。
+
+**每轮结束后后台做的**（`chat.py:795` 起）
+- `upsert_conversation_summary`：**不是 AI 摘要**，只是把最近 3 条提问各截 80 字、最近一条回答截 120 字拼起来（`backend/app/services/memory_service.py:285`）。总结的恰好是本来就在历史里的最新几条。
+- `upsert_user_memories_from_turn`：**每一轮**都调一次模型提炼记忆，结果全部进「待确认」（`status="staged"`），用户不确认就永远不会被用到。
+- `run_conversation_reflection`：每 10 条消息调一次模型，提炼困惑点、错误理解和复习提示。
+- 错题自动检测、学习事件记录。
+
+**问题汇总**
+
+| # | 问题 | 位置 |
+| --- | --- | --- |
+| 1 | 摘要是占位实现 | `memory_service.py:285` |
+| 2 | 上下文上限默认为空：不裁剪，100 条原样发出；填了上限才裁，裁掉的部分又没有摘要补上 | `chat.py:974` `_finalize_chat_context`；`ai_settings.max_context_tokens` 可为空 |
+| 3 | 历史由前端带上来 | `ChatRequest.history`（`chat.py:661`） |
+| 4 | 跨对话只有「其他对话最近 3 条复习提示」和已确认的记忆，没有办法找回以前聊过的内容 | `memory_service.py:236` `get_conversation_summary_text` |
+| 5 | 对话里提炼的记忆全部要人工确认，否则不生效 | `memory_service.py:338` |
+| 6 | 上一轮的搜索结果和工具调用不保存；界面上「参考了」的来源，刷新后也消失（只存在前端状态里） | `useChatController.ts` 的 `turn` |
+| 7 | 模型调不到用户的数据：资料、笔记、记忆都是服务器**事先按关键词猜**好塞进提示词的；错题、复习、计划等的具体内容根本不在里面 | `chat.py:444` |
+| 8 | 工具循环在三种协议里各写了一份，已经出过 3 个 400（Q0 第 1、2 点和下面这条） | `protocol_adapters.py`、`openai_provider.py` |
+| 9 | **新发现**：Claude 搜索 3 轮后，第 4 轮调用 `chat_stream` 时没带 `tools`，但历史里已有 tool_use/tool_result 块，Anthropic 会拒绝；同一路径又对已经是 Anthropic 格式的消息再跑一次 `_convert_messages`，模型名里没有「claude」时会把工具块压成「[图片已省略…]」。没有测试覆盖 | `protocol_adapters.py:259` |
+| 10 | 输出上限：没设置时普通模型只给 4096、推理模型 16000；设置页最多只能填 32000 | `backend/app/ai/request_params.py:59`；`backend/app/routers/ai_settings.py:799` |
+| 11 | 已有 12 个只读工具（`backend/app/services/tool_registry.py`），但只给 Agent 页的「运行」用，而且走的是自己的 JSON 文本协议 | `backend/app/agents/agent_kernel.py` |
+| 12 | 死代码：`chat.py` 的 `_build_provider_search_summary_prompt` 没有调用方；`openai_provider.py` 的 `chat_stream_with_web_search` 一组旧路径和 `_should_force_local_web_search` 只被它们使用 | — |
+
+## 2. 总体结构
+
+从下到上五层，每层只做一件事：
+
+| 层 | 做什么 | 新文件（建议） |
+| --- | --- | --- |
+| 1 协议编解码 | 每种协议一个：组请求、把流式事件翻译成统一事件、把上一轮原样拼回去 | `backend/app/ai/codecs/{chat_completions,responses,messages}.py` |
+| 2 模型能力档案 | 每个「Base URL + 模型」一份：上下文窗口、输出上限、是否支持工具、参数规则；出错时自动学习并记住 | `backend/app/ai/model_profile.py`、`backend/app/ai/model_catalog.py` |
+| 3 工具循环 | 全项目只有一份：轮数和时长闸、循环中的上下文压缩、并行执行、最后一轮禁止调用、推送进度 | `backend/app/ai/tool_loop.py` |
+| 4 工具注册表 | 只读工具和写入工具、参数校验、结果长度上限、按用户隔离 | 扩展 `backend/app/services/tool_registry.py`，执行放 `backend/app/services/chat_tools/` |
+| 5 对话状态 | 从数据库读历史、组装上下文并在 80% 时自动压缩、AI 摘要、工具记录、跨对话回忆、记忆分级 | `backend/app/services/conversation_state.py`、`conversation_digest_service.py` |
+
+**一次发送的完整流程（新）**
+1. 前端发送 `{conversation_id, message, images, turn_id, material_ids, provider_name, model}`，**不再带 history**。
+2. 后端解析模型能力档案（第 2 层），算出本次的有效上下文、压缩线和输出上限（§3.3）。
+3. 从数据库读这个对话：AI 摘要、消息、每条回复的工具记录（第 5 层）。
+4. 组装上下文（§7.2）：系统提示词、常驻信息、最近对话、本对话摘要（压缩过才有）、最近的消息、当前消息。
+5. 工具循环（第 3 层）：模型边生成边推送；要调用工具就执行（只读的自动执行，写入的只生成草案），推送进度，再进入下一轮，直到模型给出回答或碰到闸。
+6. 保存：用户消息、回复、工具记录、草案、记忆事件。
+7. 后台：满足条件时更新本对话的 AI 摘要，并从中提炼记忆（§7.3、§8）。
+
+**不支持工具调用的模型**（档案里 `supports_tools=false`）：走现在的「先检索、后提问」流程，行为不变。
+
+## 3. 模型适配层（第 1、2 层）
+
+### 3.1 统一的内部格式
+
+**消息**：`role` 加若干内容块，块的类型有 `text`、`image`、`tool_call`、`tool_result`、`opaque`。
+- `opaque` 指必须原样回传、但不展示给用户的内容：Claude 的 `thinking`（含签名）和 `redacted_thinking`、Responses 的 `reasoning` 项（含 `encrypted_content`），以及中转站返回的 `reasoning_content` 一类非标准字段。
+- `opaque` 块记录产生它的「协议 + 模型」，**只回放给同一个协议和模型**。
+
+**流式事件**：编解码器把各家的流式事件统一翻译成下面这些：
+
+| 事件 | 字段 |
+| --- | --- |
+| `TextDelta` | `text` |
+| `ToolCallStart` | `id`、`name` |
+| `ToolCallArgsDelta` | `id`、`fragment` |
+| `ToolCallDone` | `id`、`name`、`arguments`（已解析的对象） |
+| `Opaque` | `raw`（原样保存） |
+| `Usage` | `input_tokens`、`output_tokens`、`cached_input_tokens` |
+| `Stop` | `reason`：`end`、`tool_use`、`max_tokens`、`content_filter` |
+
+**两条回放规则**：
+- **同一次回复内**（工具循环的各轮之间）：按协议原样回放，思考块、推理项一个都不能少，顺序不能变。
+- **跨轮**（下一次发消息时）：只回放文字和工具记录摘要（§7.4），不回放协议格式。这样用户中途换模型、换协议也不会出错，Q0 第 1、2 点这类问题在跨轮时也不会再出现。
+
+### 3.2 三个编解码器
+
+接口（示意）：
+```python
+class ProtocolCodec(Protocol):
+    protocol: str
+    def build_request(self, turn: TurnRequest, profile: ModelProfile, *, tool_choice: str) -> dict: ...
+    def stream(self, client, body: dict) -> AsyncIterator[NormalizedEvent]: ...
+    def replay_assistant(self, turn: AssistantTurn) -> list[dict]: ...   # 原样回放上一轮
+    def tool_results(self, results: list[ToolResult]) -> list[dict]: ...
+```
+- `tool_choice` 只有三个值：`auto`、`none`、`required`，由编解码器翻译成各家的写法。
+- 内部格式转换成各家格式**只做一次**。不要再对已经转换过的消息做第二次转换（第 9 个问题的成因）。
+
+**每个编解码器必须遵守的规则**（每条都要有契约测试，见 §12）：
+
+**Messages（Claude）**
+- 回复里的 `thinking`、`redacted_thinking` 块连同签名原样回放，位置在 `tool_use` 之前，顺序不变。
+- 一轮里的多个工具结果，放进**同一条** user 消息，而且 `tool_result` 块排在这条消息内容的最前面。
+- 历史里只要有 tool_use 或 tool_result，请求就**必须带 `tools`**。最后一轮用 `tool_choice: {"type": "none"}`，不要把 `tools` 删掉。
+- `max_tokens` 必填，取值见 §3.3。
+- 开启提示词缓存：在系统提示词和历史的最后一块上加 `cache_control`（最多 4 个断点）。
+
+**Responses（OpenAI）**
+- 默认无状态：上一轮返回的 `output` 全部原样拼回下一轮的 `input`，包括 `reasoning`、`function_call` 和 `message`。
+- 请求带 `store: false` 和 `include: ["reasoning.encrypted_content"]`。中转站不认这两个参数时，按「不支持的参数」重试一次并记住。
+- 不用 `previous_response_id`，因为中转站不一定支持。
+- 工具结果用 `function_call_output`，`call_id` 对上。
+- 最后一轮仍然带 `tools`，`tool_choice: "none"`。
+- 用户在设置里选了「OpenAI 内置搜索」时，保留现在的托管搜索路径。
+
+**Chat Completions（DeepSeek、通义、各类中转站）**
+- 有工具调用的 assistant 消息带 `tool_calls`，`content` 可以为 `null`。工具结果用 `role: "tool"` 加 `tool_call_id`；有的中转站还要求带 `name`，统一带上。
+- 支持并行调用。
+- 最后一轮仍然带 `tools`，`tool_choice: "none"`。
+- `reasoning_content` 一类非标准字段：同一次回复内原样回传，跨轮丢弃。各家要求不同，做成档案里的开关，按实测结果设置。
+
+**Gemini**（10-12 已定）
+- 本期只兼容上面三种协议。原生 Gemini 协议**不做**工具调用：已有的 Gemini 配置继续可用，走「先检索」流程。
+- A 的「粘贴即用」识别到 `AIza` 开头的 Key 时，改用 Google 的 OpenAI 兼容端点（`https://generativelanguage.googleapis.com/v1beta/openai/`），协议选 Chat Completions，这样 Gemini 用户也能用工具。
+- 实施时先实测这个端点的流式输出和工具调用；不通时退回原生协议，并告诉用户这个模型不能查数据。
+
+### 3.3 模型能力档案与上下文、输出上限
+
+**档案字段**：
+- `context_window`：上下文窗口；
+- `max_output`：最大输出；
+- `supports_tools`、`supports_parallel_tools`、`supports_images`、`thinking`；
+- 参数规则：沿用 `request_params.py` 现有的逻辑，不重写；
+- `prompt_cache`：`anthropic`（需要显式开启）、`auto`（OpenAI 自动缓存）或 `none`；
+- 每个字段的来源：用户设置、自动学到、供应商返回、内置表或默认值。
+
+**取值顺序**（前面的优先）：
+1. 用户在「AI 设置 → 高级」里填的值；
+2. 从报错里学到的值（见下）；
+3. 供应商 `/models` 返回的元数据（例如 OpenRouter 会返回上下文长度）；
+4. 内置表 `model_catalog.py`：按模型家族的正则匹配，数值以官方文档为准；
+5. 默认值：上下文 **258,000**，输出 **128,000**，工具支持情况未知（先试，失败后记住）。
+
+**持久化**：新表 `ai_model_capabilities`，主键是 Base URL 的哈希加模型名，不存 Key。现在的 `tool_compat.py` 只记在进程内存里，重启就丢了，这次一并改成存表。
+
+**从报错里学习**（扩展现有的 `request_with_parameter_retry`）。同一个请求里，每种错误最多重试一次：
+
+| 报错 | 处理 |
+| --- | --- |
+| 不支持某个参数（已有） | 去掉这个参数，记住 |
+| `max_tokens` 过大，报错里给出了上限 | 解析出上限写入 `max_output`，按新值重试 |
+| 超出上下文长度，报错里给出了上限 | 解析出上限写入 `context_window`，按新窗口重新压缩后重试 |
+| 不支持工具 | 记下 `supports_tools=false`，本次改走「先检索」流程 |
+
+**本次请求实际用的值**（10-12 用户确认）：
+```
+有效上下文 = min(用户设置或 258k, 模型窗口)            # 模型窗口未知时只取用户设置或 258k
+压缩线     = 有效上下文 × 80%                          # 输入达到这条线就自动压缩（§7.2）
+压缩目标   = 有效上下文 × 50%                          # 压缩后输入降到这条线以下
+输出上限   = min(用户设置或 128k, 模型最大输出, 有效上下文 − 本次实际输入 − 安全余量)
+```
+- **输出上限只是「最多可以输出多少」的声明，不是每次都输出这么多。** 平时的回复远远用不到它，它也不会让回复变长或变贵。
+- 为什么声明值要随输入调低：OpenAI 和较新的 Claude 会检查「输入 + 声明的输出上限 ≤ 窗口」，超了直接 400，哪怕模型实际只打算回一句话。
+  - 因为有 80% 压缩线，输入最多占 80%，剩下的 20% 永远留给输出。默认 258k 时约 51k。
+  - 例子：DeepSeek 窗口 128k，有效上下文就是 128k，输入到 102k 时压缩；这时声明的输出上限是 `min(128k, 模型最大输出, 128k − 102k − 余量)`。
+- 安全余量：工具定义占用的 token 加上 2%。
+- **压缩用两个阈值**（达到 80% 才压，压到 50%）：避免对话一过线，之后每一轮都要再压一次。
+- token 估算用现有的 `estimate_tokens`（`backend/app/services/context_builder.py:29`），再用上一轮返回的真实 `input_tokens` 校准。
+- **后台任务**（摘要、记忆、错题检测等）用各自的小上限（例如 8k），不使用 128k 的默认值。
+
+**设置页**：
+- `max_context_tokens` 为空时表示默认 258k，允许范围 4k–2M；
+- `max_output_tokens` 为空时表示默认 128k，允许范围 1k–1M（现在最多只能填 32000，要放开）；
+- 前端界面见 §9.5。
+
+## 4. 工具循环（第 3 层）
+
+**接口（示意）**：
+```python
+async def run_turn(codec, profile, state, tools, limits, emit) -> TurnResult
+```
+教练对话、小球快捷对话和 `/api/chat/send-sync` 都调用它。Agent 页的 AgentKernel 推广后再迁过来（§13）。
+
+**每一轮**
+1. 带上工具发请求（`tool_choice: auto`），文字一到就推给前端。
+2. 没有工具调用就结束。
+3. 有工具调用时：
+   - 先严格校验参数，不合法就把错误作为工具结果返回给模型，不中断；
+   - **只读工具并行执行**，同时最多 4 个，每个都有超时；
+   - **写入工具只生成草案**，返回给模型 `{"status": "draft_created", "draft_id": …, "note": "等待用户确认，尚未写入"}`；
+   - 同一次回复里，工具名和参数完全相同的调用直接复用之前的结果，不重复执行；
+   - 每个结果最多 8000 字符，超出就截断，并注明 `truncated`，提示模型可以用 `read_*` 工具带偏移量继续读；
+   - 工具出错时把错误返回给模型。同一个工具连续失败 3 次，本次回复里不再提供它。
+4. 推送进度事件（§9.1），并写入工具记录（§7.4）。
+
+**三道闸**（每进入新一轮前检查）。10-12 用户决定**不另设「单次回复 token 上限」**，由轮数加 80% 压缩控制：
+
+| 闸 | 默认值 | 可调位置 |
+| --- | --- | --- |
+| 轮数 | **30** | AI 设置 → 高级 |
+| 工具阶段总时长 | 5 分钟。不限制最后作答的流式输出，长回答可能要几分钟 | 部署配置 |
+| 用户点「停止」 | — | — |
+
+**循环中的上下文压缩**：工具结果会一轮轮累积。每进入新一轮前估算输入，达到压缩线（80%）时：
+1. 把**较早几轮**的工具结果换成它们的摘要加记录号，例如「错题 3 条：#12 #15 #19（记录 881，可用 `get_tool_result` 重读）」。最新一轮的结果保持完整。
+   - 只改 `tool_result` / `function_call_output` / `role: tool` 里的**内容**，工具调用和结果的配对、思考块、推理项一律不动，以免违反 §3.2 的回放规则。
+2. 还不够，就按 §7.2 压缩对话历史。
+3. 仍然超过压缩线：不再提供工具，直接进入最后一轮作答，停止原因记为 `context_full`。
+
+碰到任何一道闸，或者第 3 步的情况：
+- 再请求最后一轮，**仍然声明工具，但 `tool_choice: none`**，并附一句系统提示：「查询已达上限，请基于已有结果回答，并说明还缺什么。」
+- 把停止原因保存下来，界面上显示（§9.1）。
+
+**其他**
+- 工具执行期间每 15 秒发一次 SSE 注释（`: ping`），避免 nginx 的 `proxy_read_timeout 300s`（`frontend/nginx.conf:72`）把连接断掉。
+- 用户中途停止时，已经收到的文字和工具记录都要保存。
+- 提示词里的工具使用规则：
+  - 需要用户的数据时先查再答；
+  - 不要编造用户的数据，查不到就说查不到；
+  - 写入只能生成草案；
+  - 用到「未确认」的记忆时，语气要留余地（§8）。
+
+## 5. 工具清单（第 4 层）
+
+**注册表扩展**：`ToolSpec` 增加以下字段：
+- `kind`：`read` 或 `write_draft`；
+- `label`：界面上显示的短名，例如「查错题本」；
+- `result_cap`：结果长度上限；
+- `parallel_safe`：能否并行执行；
+- `enabled_when`：在什么条件下提供，例如联网总开关关闭时不提供 `web_search`。
+
+各家需要的 JSON Schema 由参数模型自动生成，`additionalProperties: false`。
+
+**安全边界**：
+- `user_id` 一律取自登录会话，模型传的参数里不能指定用户；
+- 工具结果按「不可信外部内容」包装，沿用现有的 `wrap_untrusted_context`；
+- 写入必须用户点击确认才执行；
+- 本期**只新建，不修改、不删除**已有数据。
+
+### 5.1 只读工具（自动执行）
+
+| 工具 | 作用 | 来源 |
+| --- | --- | --- |
+| `search_notes` | 搜笔记 | 已有 |
+| `search_materials` | 搜资料，返回片段、`material_id` 和位置 | 已有 |
+| `read_material` | 按 `material_id` 加偏移量读资料原文的某一段。对应 ContextStore 当初设计的三层加载（标题 → 摘录 → 全文） | **新增** |
+| `search_wrong_questions` | 搜错题，可按时间、是否已掌握筛选 | 已有，加筛选条件 |
+| `search_memories` | 搜记忆，**包括未确认的**，并标出状态（§8） | 已有，改范围 |
+| `search_conversations` | 搜历史对话，包括本对话里已经被压缩掉的部分（§6） | **新增** |
+| `read_conversation` | 读某个对话的一段原文 | **新增** |
+| `get_tool_result` | 重新读之前某次工具调用的完整结果（§7.4） | **新增** |
+| `search_concepts`、`search_learner_state`、`concept_neighborhood` | 概念、掌握度、图谱邻域 | 已有 |
+| `get_profile` | 学习画像 | 已有 |
+| `get_today_tasks` | 今天的任务 | 已有 |
+| `get_review_queue` | 到期和即将到期的复习 | **新增** |
+| `get_goals_and_plans` | 目标、里程碑、本周计划 | **新增** |
+| `get_study_stats` | 近 7 天或 30 天的专注时长、复习完成率、记住率、连续天数 | **新增** |
+| `get_recent_feedback` | 最近对建议的反馈 | 已有 |
+| `find_associations` | 旧知识联想 | 已有 |
+| `web_search` | 联网搜索。遵守联网总开关，用户的 Tavily 设置照常生效 | 已有，移入注册表 |
+| `fetch_url` | 读一个网页的正文 | **新增**，规则见下 |
+
+- `context_retrieve` 和其他几个搜索工具功能重叠，不提供给教练对话，继续留给 Agent 用。
+- **`fetch_url` 的规则**：
+  - 只允许公网的 http 和 https 地址；
+  - 解析 DNS 后检查 IP，挡掉内网、回环和链路本地地址；
+  - 每次重定向都重新检查；
+  - 最多读 2MB，只取正文；
+  - **任何环境都强制执行**，不能像 AI 地址校验那样只在生产环境生效。网页里的内容可能诱导模型去访问内网地址。
+  - 校验逻辑复用并扩展 `backend/app/utils/outbound_url.py`。
+
+### 5.2 写入工具（只生成草案，用户确认后执行）
+
+| 工具 | 写入什么 | 执行方式 |
+| --- | --- | --- |
+| `create_note` | 一条笔记 | 已有意图 `create_note` |
+| `create_goal_tasks` | 在某个目标下建任务 | 已有意图 |
+| `add_daily_plan_items` | 加入今天的计划 | 已有意图 |
+| `create_review_cards` | 新建复习卡（正面、背面、出处） | **新增**意图，调用现有的卡片服务 |
+| `add_wrong_question` | 记一道错题 | **新增**意图，调用现有的错题服务 |
+| `remember` | 记住一条关于用户的信息 | **不走草案**，按 §8 的分级规则处理 |
+
+- 执行时复用 `/api/agent/write/execute` 背后的执行函数（`backend/app/routers/agent.py` 约 1228 行起），新意图加在同一处。
+- 草案存进新表 `chat_action_drafts`，字段有：`id`、`user_id`、`conversation_id`、`message_id`、`tool_call_id`、`intent`、`payload`、`status`（`pending` / `confirmed` / `dismissed` / `expired`）、`result_ref`、`created_at`、`decided_at`。
+- 用户确认或放弃后，在对话里追加一条不显示的系统记录，例如「用户已确认：在『线性代数』下创建了 3 个任务」，下一轮模型就知道结果。
+- 现在前端的关键词触发草案（`useChatController.ts:42` 的 `WRITE_TRIGGERS`），只在模型不支持工具时保留。
+
+## 6. 跨对话记忆
+
+**现状**：只有已确认的长期记忆，加上「其他对话最近 3 条复习提示」。新开一个对话问「上次你给我讲的换元法例子」，教练找不到。
+
+**设计：三部分**
+1. **每个对话都有 AI 摘要**（§7.3），包括标题、摘要、结论、待解决的问题、涉及的主题。
+2. **常驻的「最近对话」块**：放进系统提示词，不超过 600 token。
+   - 内容：最近 14 天内的 5 个其他对话，每个一行：日期 · 标题 · 一句话摘要 · 还没解决的问题。
+   - 作用：教练能自然地接上「上次我们聊到……」。
+3. **两个工具**：
+   - `search_conversations(query, since?, limit≤10)`：返回对话 ID、标题、日期、命中的片段（含前后各 1 条消息）和该对话的摘要。
+   - `read_conversation(conversation_id, around_message_id?, max_messages≤20)`：读原文。
+
+**搜索怎么实现**：
+- 第一版用 SQL 关键词检索：同时搜 `chat_messages.content` 和摘要字段，PostgreSQL 和 SQLite 都能跑。
+  - 分词复用 `backend/app/services/context_policy.py` 的 `query_terms`；
+  - 排序看命中词数，再按时间加权。
+- 当前对话也在搜索范围内，这样被压缩掉的早期内容也能找回来。
+- 从 ChatGPT 同步来的对话本来就存成普通对话（`backend/app/services/external_chat_service.py`），自动包含在内。
+- 以后：如果用户配置了向量模型，再给摘要加向量检索。不在本期。
+
+**隐私**：
+- 设置里加一个开关「教练可以参考我的其他对话」，**默认开**（10-12 已确认）。关掉后，不放「最近对话」块，`search_conversations` 只搜当前对话。
+- 删除对话后，它的内容和摘要一起消失（已有级联删除）。
+
+## 7. 对话内：历史、上下文、摘要、工具记录
+
+### 7.1 从数据库读历史
+
+- `ChatRequest.history` 废弃：后端忽略它，按 `conversation_id` 从数据库读。
+  - 保留这个字段一个版本，兼容旧的前端缓存；
+  - 前端不再发送它，`chatHistory` 和 `HISTORY_LIMIT` 一并删除。
+- 读哪些消息：
+  - 本对话中已完成的消息；
+  - 中断但有内容的回复也读；
+  - 正在生成的这一轮不读。
+- 前端发消息前一定会先建好对话（`ensureConversation`），所以任何时候都有 `conversation_id`。
+- 重新生成、编辑后重问，现在是先分叉出一个新对话、复制前面的消息（`backend/app/routers/conversations.py:344`），所以直接按新对话的 ID 读就行。分叉时要同时复制这些消息的工具记录，并把摘要标为需要重算。
+- 旧消息里的图片不再重发，用「[图片]」占位；只发送当前这一轮的图片。
+
+### 7.2 上下文怎么组装
+
+按优先级从高到低：
+
+| 顺序 | 内容 | 上限 |
+| --- | --- | --- |
+| 1 | 人格、模式提示、工具使用规则、项目自定义指令 | 现有 |
+| 2 | 工具定义 | — |
+| 3 | 常驻信息：画像摘要、当前目标、今天的「这一件事」、最重要的已确认和自动生效记忆 | 约 2k token |
+| 4 | 最近对话（§6） | 600 token |
+| 5 | 本对话的 AI 摘要（只在发生过压缩时放入，覆盖被压缩掉的早期内容） | 约 2k token |
+| 6 | 用户这次手动附加的资料 | 现有规则 |
+| 7 | 最近的消息：未到压缩线时全部放入；到了压缩线时从新往旧保留到压缩目标。每条回复后面附上它的工具记录摘要（§7.4） | 剩余部分 |
+| 8 | 当前消息 | — |
+
+- **工具模式下不再事先塞进去的内容**：按标题匹配的资料、笔记、Agent 简报、阶段性假设。这些改成模型按需查。
+  - 手动附加的资料仍然直接放进去，因为那是用户明确的选择。
+  - 「先检索」模式（模型不支持工具）保持现状。
+- **自动压缩（10-12 用户决定：到 80% 自动压缩，以最新为准）**：
+  - 组装好的输入**低于压缩线**（有效上下文的 80%）：整个对话原样发送，不用摘要。
+  - **达到压缩线**：从最新的消息往前保留，直到输入降到压缩目标（50%）以下；更早的消息不再原样发送，由本对话的 AI 摘要代替。
+  - 摘要记录了它覆盖到哪一条消息（`covers_until_message_id`）。如果摘要覆盖的位置和第一条原样发送的消息之间有空档，说明有内容既没进摘要、也没被发送。这时**先同步补一次摘要再作答**，并推送 `context_compacted` 事件，前端显示「正在整理较早的对话…」。
+  - **提前在后台压缩**：每次回复结束后，如果这个对话已经超过有效上下文的 70%，就在后台把摘要补到位。这样下一次发送时通常不用等。
+  - 被压缩掉的原文并没有丢：模型需要细节时，可以用 `search_conversations` / `read_conversation` 去读本对话的早期原文（§6）。
+  - 默认 258k 时，压缩线约 206k，只有很长的对话才会触发。
+
+### 7.3 AI 会话摘要
+
+把现在的三个后台任务（假摘要、每轮记忆提炼、每 10 条一次的反思）**合并成一个**：`conversation_digest`。
+
+**什么时候触发**（满足任一条）：
+- 距离上次摘要已有 4 轮新对话；
+- 新增内容超过 8k token；
+- 对话闲置 10 分钟（后台定时扫描）；
+- §7.2 的同步补摘要。
+
+用户明确说「记住……」时，模型当轮就会调用 `remember` 工具，不用等摘要。
+
+**输入**：上一版摘要、上次摘要之后的新消息和它们的工具记录摘要。内容太长时分段处理。
+
+**输出**（严格的 JSON Schema）：
+```json
+{
+  "title": "仅在当前标题还是默认的“新对话”时给出，20 字以内",
+  "summary": "累计摘要，600 字以内，每次整体重写",
+  "key_points": [], "decisions": [], "open_questions": [],
+  "confusions": [], "misconceptions": [], "review_prompts": [],
+  "topics": [],
+  "memory_candidates": [
+    {"key": "", "value": "", "category": "preference|goal|weakness|style",
+     "kind": "stated|inferred|plan", "importance": "low|high", "sensitive": false,
+     "evidence_message_ids": []}
+  ]
+}
+```
+
+**用哪个模型**：新增路由场景 `conversation_digest`，用户可以在 AI 设置里指定一个便宜的模型；没指定就用对话的默认模型。输出上限 8k。
+
+**写到哪里**：
+- `conversation_summaries` 表：复用已有的 `summary`、`key_points`、`questions_asked`、`confusions`、`misconceptions`、`review_prompts`；
+- 新增列：`covers_until_message_id`、`decisions`、`open_questions`、`topics`、`digest_model`、`digest_at`；
+- 记忆候选按 §8 的规则处理。
+
+**费用**：现在每一轮都有 1–2 次隐藏调用；改完以后，大约每 4 轮一次。
+
+**错题自动检测**：本期保持不变。以后可以考虑并进这个任务。
+
+### 7.4 工具记录跨轮使用
+
+新表 `chat_tool_calls`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `id`、`user_id`、`conversation_id`、`message_id`、`turn_id` | `message_id` 在回复保存后回填 |
+| `round`、`call_index` | 第几轮、本轮第几个 |
+| `tool_name`、`args`（JSON） | — |
+| `status` | `ok` / `error` / `draft` / `cached` |
+| `result_text` | 完整结果，最多 32KB |
+| `result_digest` | 300 字以内的摘要，**由每个工具按固定规则生成，不调用模型**。例如「错题 3 条：#12 定积分换元，#15 …，#19 …」 |
+| `sources`（JSON） | 网页链接、本地对象（类型、ID、标题、页面路由） |
+| `draft_id`、`duration_ms`、`created_at` | — |
+
+**怎么用**：
+- **同一次回复内**：由编解码器原样回放（§3.1）。
+- **后面几轮**：重建历史时，最近 5 轮回复的文字后面各附一段不显示的记录，例如：
+  > [本轮查询记录] web_search「Python 3.14 新特性」→ 3 个来源：docs.python.org/…、…；search_wrong_questions「积分」→ #12 #15 #19（记录 881）
+
+  更早的回复只靠摘要。
+- **再次读取**：模型可以调用 `get_tool_result(881)` 读完整结果，不用重新搜索。例如用户说「第二个来源展开说说」，模型可以读这条记录，或者对那个链接调用 `fetch_url`。
+- **界面**：刷新后，「参考了」的来源和查询过程从这张表恢复（§9.1）。
+
+## 8. 记忆分级
+
+**原则**：规则写在后端，模型只负责给候选打标签（`kind`、`importance`、`sensitive`），由规则决定是否自动生效。
+
+| 情况 | 处理 | 例子 |
+| --- | --- | --- |
+| 用户自己明确说的事实或偏好（`stated`），不敏感，不和已确认的记忆冲突。**即使很重要也自动生效**（10-12 已确认） | **自动生效**，标「自动记住」，可一键撤销 | 「我 11 月 20 日考六级」「我喜欢先看例子」「我晚上 9 点后才有空」 |
+| 短期状态 | 自动生效，带过期时间（14–30 天） | 「这周在复习第三章」 |
+| 会话摘要 | 不算记忆，总是自动生成 | — |
+| AI 推断出来的结论（`inferred`） | **待确认** | 「你在条件概率上比较薄弱」「你适合早上学」 |
+| 改变目标或计划（`plan`），或 `importance=high` | 待确认 | 「把目标从考研改成找工作」 |
+| 和已确认的记忆冲突 | 走现有的冲突处理流程 | — |
+| 敏感内容（健康、情绪、家庭、财务、身份） | 待确认，**永不自动生效** | — |
+
+**怎么使用（方案 B）**：
+- 已确认的和自动生效的记忆正常使用。
+- 待确认的记忆**也能用**：常驻信息里不放，但 `search_memories` 的结果里会带上，并标出 `unconfirmed`。
+- 这一轮如果把待确认的记忆返回给了模型，回答下方就显示：「这次参考了 1 条未确认的记忆：…… [确认] [不对]」（§9.3）。由工具结果直接决定，不需要从回答里解析标记。
+- 已忽略或标为「不准确」的，永远不用。
+
+**数据**：
+- `user_memories` 新增 `confirmed_by`（`user` 或 `auto`）、`memory_kind`、`importance` 三列。
+- 自动生效的记录 `review_status` 仍然写 `confirmed`。这样现有 6 处只读已确认记忆的查询不用改，自动记住的也能被用到。
+- 审计历史用现有的 `record_automatic_memory_declaration`，来源记为 `auto_policy`。
+
+## 9. 前端设计
+
+**新组件**：`features/coach/TurnProcess.tsx`、`DraftCard.tsx`、`MemoryChips.tsx`。
+
+`TurnContext` 扩展后，不再只是前端状态：读取对话详情时，后端为每条回复返回 `process`、`drafts`、`memory_events`。
+
+### 9.1 查询过程
+
+**进行中**：回答上方显示一行实时状态，例如：
+> ⟳ 正在查错题本：积分换元 · 第 3 步
+
+工具全部执行完、开始作答后，这一行消失。
+
+**完成后**：沿用现在回答下方的「参考了」那一行（`features/coach/Turns.tsx` 的 `Consulted`），改成：
+- 收起时：「查了 4 处 · 错题本、笔记、网页 ▸」，后面跟着来源小标签（和现在一样）。
+- 展开后：每一步一行，依次是图标、工具短名、查询内容、结果摘要、耗时。
+  - 网页来源是链接；
+  - 本地对象可以点击跳转，例如 `/wrong?id=`、`/notes?id=`、`/materials?id=`。
+- 碰到闸时，加一行灰字：
+  - 轮数：「查询到上限（30 步），基于已有结果作答」；
+  - 上下文满：「上下文快满了，基于已有结果作答」；
+  - 超时：「查询时间到了，基于已有结果作答」。
+- 刷新页面后，以上内容从后端数据恢复。
+
+### 9.2 草案卡片
+
+- 显示在这条回答里面、正文下方，每个草案一张卡片：
+  - 标题，例如「要写入：3 个任务 → 线性代数」；
+  - 内容预览；
+  - 按钮 [确认写入] [编辑] [不要]。「编辑」打开现有的 `WriteDraftDialog`。
+- 有 2 个及以上的草案时，额外显示「全部确认」。
+- 确认后，卡片收起成「已写入 · 查看」；放弃后收起成「已放弃」。刷新后状态保持。
+
+### 9.3 记忆提示
+
+显示在回答下方、「参考了」那一行之后：
+- 自动记住的：「已记住：晚上 9 点后才有空 · 撤销」；
+- 用到了待确认记忆的：「这次参考了未确认的记忆：…… [确认] [不对]」。
+
+记忆页的列表给每条加标签「自动记住」或「已确认」，并支持按标签筛选。
+
+### 9.4 较早内容已整理
+
+- 发生同步补摘要时，实时状态行显示「正在整理较早的对话…」。
+- 可选（P2）：对话顶部加一行小字「较早的内容已整理成摘要 · 查看」。
+
+### 9.5 设置
+
+**AI 设置 → 高级**：
+- 「上下文上限」：占位文字「默认 258k，用到 80% 时自动整理较早的内容」；
+- 「单次输出上限」：占位文字「默认 128k，是上限，不是每次都输出这么多」；
+- 「每次回复最多查询步数」：默认 30；
+- 已知模型的实际上限时，在输入框下方提示，例如「该模型上下文 200k，实际取较小值」。
+- 不设「每次回复 token 上限」（10-12 用户决定）。
+
+**设置 → 记忆与隐私**：开关「教练可以参考我的其他对话」，默认开。
+
+**所有新文字同时提供英文**，`i18n:audit` 不能新增缺失项。
+
+## 10. 接口与数据库
+
+**`POST /api/chat/send` 新增的 SSE 事件**：
+
+| 事件 | 字段 |
+| --- | --- |
+| `tool_call_started` | `call_id`、`tool`、`label`、`preview` |
+| `tool_call_finished` | `call_id`、`tool`、`status`、`summary`、`sources`、`duration_ms` |
+| `loop_stopped` | `reason`（`max_rounds` / `context_full` / `time_budget`）、`rounds` |
+| `draft_created` | `draft` |
+| `memory_event` | `action`（`auto_saved` / `staged_used`）、`memory` |
+| `context_compacted` | `summarized_messages` |
+
+- 现有事件保留。`web_search_results` 和 `web_search_notice` 再兼容一个版本，之后由 `tool_call_finished` 的 `sources` 取代。
+- 「先检索」模式下，`materials_detected`、`note_context_indicators`、`memory_indicators` 照旧发送。
+
+**其他接口**：
+- `GET /api/conversations/{id}`：每条回复增加 `process`、`drafts`、`memory_events`。
+- `POST /api/chat/drafts/{id}/confirm`（允许带修改后的内容）、`POST /api/chat/drafts/{id}/dismiss`。
+- `POST /api/memory/{id}/undo-auto`：撤销自动记住，等同于「忽略」并记入审计。
+
+**迁移**（一个，编号接在 40 后面）：
+- 新表 `chat_tool_calls`、`chat_action_drafts`、`ai_model_capabilities`；
+- `conversation_summaries` 加列：见 §7.3；
+- `user_memories` 加列：见 §8；
+- 按部署流程，在恢复出来的线上数据副本上演练。
+
+## 11. 删除和替换的旧代码
+
+- `protocol_adapters.py` 里三份 `chat_stream_auto_web_search` 的循环 → 换成工具循环和编解码器。
+- `openai_provider.py` 里的 `chat_stream_with_web_search`、`_chat_stream_with_local_web_search`、`_chat_stream_with_responses_local_web_search`、`_should_force_local_web_search`，以及 `chat.py` 的 `_build_provider_search_summary_prompt` 和它的辅助函数 → 删除。
+- `memory_service.py` 的 `upsert_conversation_summary`（启发式），以及聊天后每轮调用的 `upsert_user_memories_from_turn`、`run_conversation_reflection` → 由 `conversation_digest` 取代。
+- 前端的 `chatHistory`、`HISTORY_LIMIT`，以及发送时带的 history → 删除。
+- **Q0 第 1、2 点的修复**（思考块、推理项）在新的编解码器里重新实现，原来的测试用例要搬进契约测试，一条都不能丢。
+
+## 12. 测试与验收
+
+**契约测试**（每种协议一个「严格的假服务器」，按各家的真实规则校验请求）：
+- Messages：
+  - 历史里有工具块时必须带 `tools`；
+  - 思考块和签名原样、顺序正确；
+  - 并行调用的结果放在同一条 user 消息里，`tool_result` 排在最前面；
+  - 输入加 `max_tokens` 不超过窗口。
+- Responses：
+  - `reasoning` 项跟着 `function_call` 一起回传；
+  - `call_id` 对得上；
+  - `include` 和 `store` 不被支持时能自动重试。
+- Chat Completions：
+  - `tool_call_id` 对得上；
+  - assistant 消息的 `content` 为 `null` 时也能处理；
+  - 中转站只发半截事件时也能处理。
+- 三个编解码器跑同一组场景：不调工具、调 1 轮、并行调用、30 轮触闸、中途停止。
+
+**工具循环**：
+- 碰到每一道闸时，最后一轮都不再调用工具；
+- 重复调用复用结果；
+- 工具连续出错 3 次后不再提供；
+- 写入工具不会真的写入；
+- 中途停止后，已收到的文字和工具记录都保存了。
+
+**上下文**：
+- 默认 258k；模型窗口更小时取窗口；
+- 输入低于 80% 时整段发送；达到 80% 时压缩到 50% 以下，并且只压一次，下一轮不会再压；
+- 回复后超过 70% 时，后台会提前补好摘要；
+- 摘要和原样发送的消息之间有空档时，会同步补摘要，并发出 `context_compacted`；
+- 工具循环中输入达到 80% 时：先把较早轮次的工具结果换成摘要（配对、思考块、推理项保持不变），还不够再压历史，仍然不够就以 `context_full` 停止并作答；
+- 声明的输出上限 = min(128k, 模型最大输出, 有效上下文 − 输入 − 余量)，任何时候「输入 + 输出上限」都不超过窗口；
+- 从报错里学到上限后，重试成功，下次直接用学到的值。
+
+**记忆分级**：表里每一行至少一个用例。
+
+**跨对话搜索**：SQLite 和 PostgreSQL 各跑一遍。
+
+**真实 Key 验收**（需要 §5 的 YunRelay 测试 Key）：
+- 协议覆盖：Claude（Messages）、gpt-5（Responses）、DeepSeek（Chat Completions）、Gemini（OpenAI 兼容端点）。
+- 每种协议都走下面这些场景：
+  1. 问「我最近错的积分题有什么共同点？」→ 调用 `search_wrong_questions`，回答里引用错题编号。
+  2. 问「按我这周的学习情况，把下周计划排好加进去」→ 依次查统计、目标和计划 → 生成草案 → 确认 → 计划页能看到。
+  3. 新开一个对话，问「上次那个换元法的例子再讲一遍」→ 调用 `search_conversations` 找到原对话。
+  4. 长对话：把上下文上限临时调成 8k，聊到触发 80% 压缩（界面出现「正在整理较早的对话…」），再问一个很早之前聊过的细节 → 走摘要，或者调用 `read_conversation` 答出来。
+  5. 联网搜索后问「第二个来源展开说说」→ 用工具记录作答，不重新搜索。
+  6. 说「记住我晚上 9 点后才有空」→ 出现「已记住」；再问「你觉得我是不是不擅长概率」→ 推断进「待确认」。
+  7. 用一个故意每轮都调用工具的假模型，验证第 30 轮停下来并正常作答。
+
+**浏览器检查**：桌面和 390px 宽度，中文和英文，覆盖查询过程、草案卡片、记忆提示、设置页。
+
+## 13. 执行顺序（推广前）
+
+| 批次 | 内容 | 说明 |
+| --- | --- | --- |
+| S1 | 编解码器、模型能力档案、上下文和输出上限、契约测试 | 地基。顺带修掉第 9 个问题；A 的「粘贴即用」也要用档案 |
+| S2 | 工具循环、注册表、只读工具接入教练对话、SSE 事件、前端查询过程 | 完成后「AI 自己查数据」就能用了 |
+| S3 | 从数据库读历史、工具记录、上下文组装和 80% 自动压缩 | — |
+| S4 | AI 会话摘要、记忆分级、记忆提示 | — |
+| S5 | 跨对话：最近对话块、`search_conversations`、`read_conversation` | — |
+| S6 | 写入工具、草案卡片 | — |
+| S7 | 设置页、英文、真实 Key 验收、迁移演练、部署 | 和上线计划里的部署合并成一次 |
+
+**和上线计划的关系**：
+- S1 放在 A 之前（10-12 用户确认：「先完成适配层，这样方便用户去使用」）；
+- 整个 S 放在 P（改名）发布之前；
+- E 和 F 里写的各协议工具循环，由 S1、S2 取代。
+
+**推广后再做**：
+- AgentKernel 迁到统一的工具循环（JSON 协议保留为后备）；
+- 通过 MCP 把同一套只读工具开放给 ChatGPT；
+- 原生 Gemini 协议的工具调用；
+- 对话摘要的向量检索；
+- 错题自动检测并入摘要任务。
+
+## 14. 已确认（10-12）
+
+原来的 6 个待确认项，用户 10-12 全部答复，已写进上文：
+
+1. **单次回复 token 上限：不设。** 由 30 轮和「到 80% 自动压缩」控制（§3.3、§4、§7.2）。输出上限 128k 只是声明的上限，不是每次都输出这么多。
+2. 上下文默认 **258k**（258,000）。
+3. 「教练可以参考我的其他对话」**默认开**。
+4. 用户自己说的事实**即使重要也自动生效**；AI 推断的结论、目标变更和敏感内容需要确认。
+5. 写入工具本期**只新建，不修改、不删除**。
+6. 先兼容三种协议：Chat Completions、Responses、Anthropic Messages；Gemini 的 Key 走 Google 的 OpenAI 兼容端点，实测通过才改。
+7. 执行顺序：**先做适配层（S1），再做 A。**
+
+目前没有待确认项。实施中发现与本文不符的地方，先记在本节，再动手。
+
+### 实施核对记录（2026-10-12）
+
+- 在开始 S1 前核实：当前 `MessagesAdapter.chat_stream_auto_web_search` 的第 4 轮实际调用 `chat_stream`，导致未声明工具及重复转换，和 §1 第 9 项一致；本批修复并增加回归契约测试。
+- 实施环境差异：服务器只有 `backend/venv/bin/python`，不是系统 `python`；原基线全量前端 Vitest 在并发资源限制下出现 3 个 worker 错误，需要用单 worker 复核，不能把它当成断言失败。
+- 独立子代理服务暂时返回执行错误，改为直接修改和验证代码。
+- 对接检查发现：现有 `chat._finalize_chat_context` 在 `max_context_tokens` 为 `None` 时完全跳过窗口约束，`AIProvider.__init__` 对未配置输出仍设旧默认 4096/16000；因此仅添加 profile/codec 文件不足以宣告 S1 完成，需要接入真实请求路径。
+- 迁移决策：§10 预计 S7 用同一批迁移创建多表，而 §3.3 要求 S1 持久化自动学到的模型能力；先留兼容性数据模型和迁移设计，若提前迁移则与 §10 的单次迁移约定不同，应在 S3/S7 做升级顺序核验。
+- S1 测试侧边界：无真实 YunRelay API Key，本批仅以严格模拟中转站和 SQLite 验收（四轮 Claude tools、Responses include/store、输出/上下文上限降额重试）；真实四模型联调保持待办，不宣称已通过。
+- 为满足 S1 `ai_model_capabilities` 持久化要求，新建迁移 `20261012_41`；原 §10 想在 S7 一次建全部表，实施顺序调整为 S1 建能力表，S7 在此版本之后继续迁移。
+- S1 上下文长度 400 降额重试在本次采用“未输出内容时只保留最近连续消息”的安全兜底；不能保留旧历史细节，S3 按 §7.2 改为摘要压缩。
+- S1 的 Codec 现在绑定到 Provider，但现有单轮/联网执行链路仍由旧适配器驱动；S2 统一工具循环才能替换为 Codec.stream，并完成跨轮原样回放与 30 轮闸测试。
+- 供应商 `/models` 对模型尺寸的元数据不一定存在：只有能解析出合法正整数时才记录为 `vendor`，不拿推测数据替代真实上限。

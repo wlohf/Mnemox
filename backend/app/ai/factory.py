@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.base import AIProvider
+from app.ai.model_profile import resolve_profile
 from app.ai.protocol_adapters import (
     ChatCompletionsAdapter,
     GeminiGenerateContentAdapter,
@@ -96,24 +97,24 @@ class AIProviderFactory:
         )
 
         if protocol == CHAT_COMPLETIONS:
-            return ChatCompletionsAdapter(
-                **common,
-                base_url=base_url or None,
-            )
-        if protocol == RESPONSES:
-            return ResponsesAdapter(
-                **common,
-                base_url=base_url or None,
-            )
-        if protocol == MESSAGES:
-            return MessagesAdapter(
-                **common,
-                base_url=base_url or None,
-            )
-        if protocol == GEMINI_GENERATE_CONTENT:
-            return GeminiGenerateContentAdapter(**common)
-
-        raise ValueError(f"不支持的 API 协议: {protocol}")
+            provider = ChatCompletionsAdapter(**common, base_url=base_url or None)
+        elif protocol == RESPONSES:
+            provider = ResponsesAdapter(**common, base_url=base_url or None)
+        elif protocol == MESSAGES:
+            provider = MessagesAdapter(**common, base_url=base_url or None)
+        elif protocol == GEMINI_GENERATE_CONTENT:
+            provider = GeminiGenerateContentAdapter(**common)
+        else:
+            raise ValueError(f"不支持的 API 协议: {protocol}")
+        provider.model_profile = resolve_profile(base_url, model, user={
+            'context_window': max_context_tokens,
+            'max_output': max_output_tokens,
+        })
+        from app.ai.codecs import ChatCompletionsCodec, ResponsesCodec, MessagesCodec
+        codec_map = {CHAT_COMPLETIONS: ChatCompletionsCodec,
+                     RESPONSES: ResponsesCodec, MESSAGES: MessagesCodec}
+        provider.codec = codec_map[protocol]() if protocol in codec_map else None
+        return provider
 
     @staticmethod
     async def create_provider(
@@ -173,7 +174,7 @@ class AIProviderFactory:
                 from app.utils.outbound_url import validate_ai_provider_url
 
                 safe_base_url = await validate_ai_provider_url(row.base_url)
-                return AIProviderFactory.create_provider_from_settings(
+                provider = AIProviderFactory.create_provider_from_settings(
                     provider_name=row.provider_name,
                     api_key=api_key,
                     model=model or row.model,
@@ -184,6 +185,52 @@ class AIProviderFactory:
                     input_price_per_million=row.input_price_per_million,
                     output_price_per_million=row.output_price_per_million,
                 )
+                # DB observations survive restarts and override catalog defaults;
+                # never persist the key or raw endpoint URL.
+                from app.ai.model_capability_store import read_profile
+                provider.model_profile = await read_profile(
+                    db, safe_base_url, provider.model,
+                    user={'context_window': row.max_context_tokens,
+                          'max_output': row.max_output_tokens},
+                )
+                from app.models.ai_model_capability import AIModelCapability
+                import json
+                cap_row = await db.get(AIModelCapability,
+                                       (provider.model_profile.base_url_hash, provider.model))
+                if cap_row is not None:
+                    from app.ai.request_params import seed_parameter_compatibility
+                    seed_parameter_compatibility(provider.api_protocol, provider.model,
+                                                 safe_base_url, json.loads(cap_row.unsupported_parameters or '[]'))
+                    if cap_row.supports_tools is False:
+                        from app.ai.tool_compat import remember_tool_unsupported
+                        remember_tool_unsupported(provider.api_protocol, safe_base_url, provider.model)
+
+                async def _save_model_error(exc, params):
+                    # Streaming responses outlive the request database session;
+                    # use a fresh short transaction for durable observations.
+                    from app.database import async_session_maker
+                    from app.ai.model_capability_store import (
+                        persist_error_observation, remember_unsupported_parameter,
+                    )
+                    from app.ai.request_params import _unsupported_parameter
+                    from app.ai.model_capability_store import classify_capability_error
+                    field = _unsupported_parameter(exc, params)
+                    observation = classify_capability_error(exc)
+                    if not field and not observation:
+                        return
+                    async with async_session_maker() as observation_db:
+                        if observation:
+                            await persist_error_observation(observation_db, safe_base_url,
+                                                            provider.model, exc)
+                        if field:
+                            await remember_unsupported_parameter(
+                                observation_db, safe_base_url, provider.model, field)
+                        await observation_db.commit()
+
+                provider._capability_error_observer = _save_model_error
+                if provider.codec is not None:
+                    provider.codec.on_error = provider.observe_request_error
+                return provider
 
         if user_id is not None:
             raise ValueError("请先在 AI 设置中配置自己的提供商和 API Key")
