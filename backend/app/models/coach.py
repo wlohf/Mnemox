@@ -89,6 +89,7 @@ class CoachPreference(Base):
     user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
     enabled = Column(Boolean, nullable=False, default=True)
     proactive_enabled = Column(Boolean, nullable=False, default=False)
+    cross_conversation_enabled = Column(Boolean, nullable=False, default=True, server_default='1')
     desktop_notifications_enabled = Column(Boolean, nullable=False, default=False)
     time_zone = Column(String(64), nullable=False, default="UTC", server_default="UTC")
     quiet_hours_start = Column(String(5), nullable=True)

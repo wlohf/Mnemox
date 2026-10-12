@@ -683,6 +683,21 @@ async def run_turn(codec, profile, state, tools, limits, emit) -> TurnResult
 - UserMemory 已用 `status=active/staged/ignored` 及 `review_status=confirmed/staged/ignored` 控制读取；新增 `confirmed_by/memory_kind/importance` 不能把以前已确认的记忆默认变成自动记忆。重要的用户自述仍可自动生效，但 AI 对敏感性/真实性的判断可能失误，因此服务端必须核对原文证据，并将不确定信息按待确认处理。
 - `conversation_digest` 路由场景、英文设置尚不存在；新增场景只增加可选路由，缺少配置则沿用 `chat_main`。闲置 10 分钟扫描尚无对应稳定定时器，先实现可复用的扫描函数并在 S7 接调度。
 
+### S5 开始前核对（2026-10-12）
+
+- 现有 `CoachPreference` 存储教练通知与自主性设置，尚无跨对话隐私开关；优先扩展此表而不是使用前端 localStorage，以便后端工具端真正强制执行。默认 true，增加迁移 44。
+- `query_terms` 已提供中英关键词和中文 bigram，`ChatConversation`、`ConversationSummary`、`ChatMessage` 可用用户 ID 做 SQL 范围过滤；第一版按方案采用 owner-scoped SQL，再用关键词相关度和时间排序。
+- 现有 `outbound_url.validate_ai_provider_url` 允许非生产环境访问私网，这是预期的本地 AI 模型场景，但不能复用于 `fetch_url`。对 `fetch_url` 必须新增无条件公网 DNS/IP 检查 + 连接时再次校验并锁定已验证地址、手动逐跳验证重定向，避免 SSRF/DNS rebinding。
+- 原 AgentKernel 的 `search_memories` 只读已确认内容；教练版需单独覆盖查询，包括 staged 并明确标记 `unconfirmed`，不能改变 AgentKernel 原有行为。
+
+### S5 阶段验收记录（2026-10-12）
+
+- 新增迁移 44：`coach_preferences.cross_conversation_enabled` 默认 true，后端 `GET/PUT /api/conversations/coach-privacy`。关闭后，最近对话块不生成，`search_conversations` 与 `read_conversation` 限制当前对话，`get_tool_result` 也不会绕开该限制。
+- 最近 14 天其他对话最多 5 条、总预算约 600 token；SQL 关键词检索重用 `query_terms`，返回摘要和命中消息上下文，旧对话原文通过 `read_conversation` 返回，所有查询都按拥有者过滤。
+- 新增 `read_material`、`get_tool_result`、`get_review_queue`、`get_goals_and_plans`、`get_study_stats`、`fetch_url`，加强 `search_wrong_questions` 筛选，教练专用 `search_memories` 包含 staged 且明确 `unconfirmed`；旧 AgentKernel 工具行为保持不变。
+- `fetch_url` 的私网拒绝不取决于部署环境。URL 限定 HTTP(S)/标准端口，无账号密码、禁内部 DNS 和内网 IP；采用无代理、验证 DNS 后连接时再次校验并绑定 IP 的 HTTP client；逐跳手工校验重定向，超时和正文最多 2MB，HTML 仅输出文本。网络安全及搜索专项测试 20 项通过；生产环境真实公网网页访问尚未实测。
+- 与原计划差异：跨对话检索第一版扫描近期最多 250 个会话、2500 条消息，可能漏掉极早的历史，需要后续引入全文索引并评估规模。
+
 ### S4 阶段验收记录（2026-10-12）
 
 - 新增迁移 43，增量 `conversation_digest` 累计摘要（每四轮或新增内容达到 8k token），新路由场景 `conversation_digest`。旧每轮拼接摘要、每轮记忆提取和每十轮反思已从教练后处理链路移除，保留错题检测及学习事件。

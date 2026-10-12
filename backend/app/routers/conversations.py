@@ -11,6 +11,7 @@ from typing import Any, Optional, List
 from app.database import get_db
 from app.models.chat import ChatConversation, ChatMessage, ChatToolCall, ChatTurn
 from app.models.memory import ChatMemoryEvent, UserMemory
+from app.models.coach import CoachPreference
 from app.auth import get_current_user
 from app.models.user import User
 from app.utils.pydantic_compat import provided_model_fields
@@ -194,6 +195,34 @@ async def create_conversation(
         "created_at": str(conv.created_at or ""),
         "updated_at": str(conv.updated_at or ""),
     }
+
+
+class CoachConversationPrivacy(BaseModel):
+    cross_conversation_enabled: bool = True
+
+
+@router.get('/coach-privacy', response_model=CoachConversationPrivacy)
+async def get_coach_conversation_privacy(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.coach_conversation_search import cross_conversation_enabled
+    return {'cross_conversation_enabled': await cross_conversation_enabled(db, current_user.id)}
+
+
+@router.put('/coach-privacy', response_model=CoachConversationPrivacy)
+async def update_coach_conversation_privacy(
+    body: CoachConversationPrivacy,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    row = await db.get(CoachPreference, current_user.id)
+    if row is None:
+        row = CoachPreference(user_id=current_user.id)
+        db.add(row)
+    row.cross_conversation_enabled = body.cross_conversation_enabled
+    await db.flush()
+    return {'cross_conversation_enabled': row.cross_conversation_enabled}
 
 
 @router.get("/{conversation_id}")

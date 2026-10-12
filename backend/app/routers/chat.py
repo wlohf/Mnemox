@@ -1393,6 +1393,14 @@ async def chat_send(
     history_rows = await load_coach_history(db, current_user.id, body.conversation_id,
                                             exclude_turn_id=str(body.turn_id))
     messages = [entry.wire() for entry in history_rows]
+    from app.services.coach_conversation_search import recent_conversations_block
+    recent = await recent_conversations_block(db, current_user.id, body.conversation_id)
+    if recent:
+        system_prompt += '\n[最近其他学习对话]\n' + wrap_untrusted_context(
+            '近期对话线索', recent, source='recent_conversations') + '\n[/最近其他学习对话]'
+    system_prompt += ('\n需要个人学习数据时优先用只读工具查询，不得编造。'
+                      '使用未确认记忆时必须表明未经用户确认；没有查询结果时说不知道。'
+                      '写入学习数据只能生成待确认草案，用户点击确认前绝不写入。')
 
     # 构建用户消息（支持图片）
     if body.image_data and len(body.image_data) > 0:
@@ -1569,6 +1577,7 @@ async def chat_send(
             enabled_tools = dict(COACH_READ_TOOLS)
             if not search_allowed:
                 enabled_tools.pop('web_search', None)
+                enabled_tools.pop('fetch_url', None)
             supports_tools = (
                 getattr(provider, 'codec', None) is not None
                 and provider.supports_tool_calling()
@@ -1581,7 +1590,9 @@ async def chat_send(
                     provider=provider, messages=messages, system_prompt=system_prompt,
                     user_id=user_id, enabled_tools=enabled_tools,
                     execute=lambda name, args: execute_coach_read_tool(
-                        user_id, name, args, search_settings=search_settings),
+                        user_id, name, args, conversation_id=body.conversation_id,
+                        search_settings={**search_settings,
+                                         'coach_web_search_enabled': search_allowed}),
                     records=runtime_records,
                 )
             else:
@@ -1764,6 +1775,11 @@ async def chat_send_sync(
     history_rows = await load_coach_history(db, current_user.id, body.conversation_id,
                                             exclude_turn_id=str(body.turn_id))
     messages = [entry.wire() for entry in history_rows]
+    from app.services.coach_conversation_search import recent_conversations_block
+    recent = await recent_conversations_block(db, current_user.id, body.conversation_id)
+    if recent:
+        system_prompt += '\n[最近其他学习对话]\n' + wrap_untrusted_context(
+            '近期对话线索', recent, source='recent_conversations')
     messages.append({"role": "user", "content": body.message})
 
     try:

@@ -106,6 +106,65 @@ COACH_READ_TOOLS['web_search'] = ToolSpec(
     label='查网页', enabled_when='coach_web_search_enabled')
 
 
+class MaterialReadArguments(ToolArguments):
+    material_id: int = Field(gt=0)
+    offset: int = Field(default=0, ge=0)
+    length: int = Field(default=4000, ge=1, le=10000)
+
+
+class SearchConversationArguments(ToolArguments):
+    query: str = Field(min_length=1, max_length=2000)
+    since: str | None = None
+    limit: int = Field(default=5, ge=1, le=10)
+
+
+class ReadConversationArguments(ToolArguments):
+    conversation_id: int = Field(gt=0)
+    around_message_id: int | None = Field(default=None, gt=0)
+    max_messages: int = Field(default=10, ge=1, le=20)
+
+
+class ToolReceiptArguments(ToolArguments):
+    record_id: int = Field(gt=0)
+
+
+class RecentDayArguments(ToolArguments):
+    days: Literal[7, 30] = 7
+
+
+class WrongQuestionFilterArguments(SearchArguments):
+    mastery_status: Literal['not_mastered', 'partial', 'mastered'] | None = None
+    since: str | None = None
+
+
+class FetchUrlArguments(ToolArguments):
+    url: str = Field(min_length=10, max_length=2048)
+
+
+COACH_READ_TOOLS.update({
+    'read_material': ToolSpec('read_material', '根据资料ID和偏移量阅读一段资料正文',
+                              MaterialReadArguments, label='读资料原文'),
+    'search_conversations': ToolSpec('search_conversations',
+        '搜索自己的对话记录，包括已压缩的早期消息', SearchConversationArguments, label='查历史对话'),
+    'read_conversation': ToolSpec('read_conversation', '读取一段自己的对话原文',
+                                  ReadConversationArguments, label='读历史原文'),
+    'get_tool_result': ToolSpec('get_tool_result', '读取前几轮工具结果的详细记录',
+                                ToolReceiptArguments, label='复查工具结果', result_cap=32000),
+    'get_review_queue': ToolSpec('get_review_queue', '查询近期应复习项目', ListArguments, label='查复习排期'),
+    'get_goals_and_plans': ToolSpec('get_goals_and_plans',
+                                    '查看学习目标、任务和当天计划', ListArguments, label='查目标计划'),
+    'get_study_stats': ToolSpec('get_study_stats', '汇总近7天或30天的真实学习统计',
+                                RecentDayArguments, label='查学习统计'),
+    'fetch_url': ToolSpec('fetch_url', '安全读取指定公网网页正文',
+                          FetchUrlArguments, label='读网页', timeout_seconds=25,
+                          enabled_when='coach_web_search_enabled'),
+    'search_wrong_questions': ToolSpec('search_wrong_questions', '检索错题、按掌握状态和日期筛选',
+                                       WrongQuestionFilterArguments, label='查错题本'),
+    'search_memories': ToolSpec('search_memories',
+        '检索自己的长期记忆，包括明确标记为未确认的推测', SearchArguments, label='查学习记忆'),
+})
+
+
 def coach_tool_schema(spec: ToolSpec, protocol: str) -> dict[str, Any]:
     """Strictly closed schemas in protocol-native declarations."""
     from app.ai.protocols import MESSAGES, RESPONSES
