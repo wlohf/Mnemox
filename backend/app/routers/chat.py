@@ -1563,23 +1563,45 @@ async def chat_send(
                 logger.warning("读取联网设置失败，改为普通对话: %s", safe_exception_summary(exc))
                 search_settings = {"coach_web_search_enabled": False}
             search_allowed = bool(search_settings.get("coach_web_search_enabled", True))
-            auto_stream = getattr(provider, "chat_stream_auto_web_search", None)
-            if search_allowed and callable(auto_stream):
-                configure_search = getattr(provider, "configure_web_search", None)
-                if callable(configure_search):
-                    # Hosted Responses search is a paid, explicit user choice.
-                    hosted = (
-                        _normalize_web_search_mode(search_settings.get("default_mode"))
-                        == WEB_SEARCH_MODE_PROVIDER_HOSTED
-                    )
-                    configure_search(search_settings, hosted=hosted)
-                stream_method = auto_stream
+            from app.ai.tool_compat import tool_available
+            from app.services.tool_registry import COACH_READ_TOOLS
+            from app.ai.turn_runtime import run_turn
+            from app.services.coach_tools import execute_coach_read_tool
+
+            enabled_tools = dict(COACH_READ_TOOLS)
+            if not search_allowed:
+                enabled_tools.pop('web_search', None)
+            supports_tools = (
+                getattr(provider, 'codec', None) is not None
+                and provider.supports_tool_calling()
+                and tool_available(provider.api_protocol, getattr(provider, 'base_url', ''), provider.model)
+            )
+            # Do not share a live AsyncSession with concurrently running reads.
+            # A separate per-call executor enforces the authenticated owner.
+            if supports_tools:
+                runtime_records: list[dict] = []
+                stream = run_turn(
+                    provider=provider, messages=messages, system_prompt=system_prompt,
+                    user_id=user_id, enabled_tools=enabled_tools,
+                    execute=lambda name, args: execute_coach_read_tool(
+                        user_id, name, args, search_settings=search_settings),
+                    records=runtime_records,
+                )
             else:
-                stream_method = provider.chat_stream
+                auto_stream = getattr(provider, "chat_stream_auto_web_search", None)
+                if search_allowed and callable(auto_stream):
+                    configure_search = getattr(provider, "configure_web_search", None)
+                    if callable(configure_search):
+                        configure_search(search_settings, hosted=(
+                            _normalize_web_search_mode(search_settings.get("default_mode"))
+                            == WEB_SEARCH_MODE_PROVIDER_HOSTED))
+                    stream_method = auto_stream
+                else:
+                    stream_method = provider.chat_stream
+                stream = _stream_chat_with_context_retry(
+                    stream_method, provider, messages, system_prompt, 0.7)
             await db.rollback()
-            async for chunk in durable_chunks(_stream_chat_with_context_retry(
-                stream_method, provider, messages, system_prompt, 0.7,
-            )):
+            async for chunk in durable_chunks(stream):
                 if isinstance(chunk, dict):
                     # Notice and sources are protocol events, never assistant text.
                     yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"

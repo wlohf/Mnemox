@@ -1,7 +1,21 @@
 import type { WebSearchMode } from './aiSettingsApi'
 import { captureApiSession } from './sessionScope'
 
+export interface ToolProcessEntry {
+  call_id: string
+  tool: string
+  label?: string
+  preview?: string
+  status?: string
+  summary?: string
+  duration_ms?: number
+  sources?: WebSearchResult[]
+  round?: number
+}
+
 export interface ChatMessage {
+  process?: ToolProcessEntry[]
+  stop_reason?: string
   status?: 'streaming' | 'interrupted' | 'completed' | 'needs_ai'
   turn_id?: string
   role: 'user' | 'assistant'
@@ -95,6 +109,7 @@ export async function sendMessageStream(
   webSearchProviderName?: string,
   onWebSearchResults?: (results: WebSearchResult[]) => void,
   onWebSearchNotice?: (notice: string) => void,
+  onToolProcess?: (event: ToolProcessEntry & { type: string; reason?: string }) => void,
 ): Promise<void> {
   const session = captureApiSession()
   try {
@@ -212,6 +227,10 @@ export async function sendMessageStream(
           }
           if (parsed.type === 'web_search_notice' && parsed.message) {
             onWebSearchNotice?.(String(parsed.message))
+            continue
+          }
+          if (['tool_call_started', 'tool_call_finished', 'loop_stopped', 'context_compacted'].includes(parsed.type)) {
+            onToolProcess?.(parsed)
             continue
           }
           if (parsed.error) {

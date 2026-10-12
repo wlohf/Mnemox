@@ -9,6 +9,7 @@ import {
   type MemoryIndicator,
   type NoteContextIndicator,
   type WebSearchResult,
+  type ToolProcessEntry,
 } from '../../services/chatApi'
 import {
   appendConversationMessages,
@@ -35,9 +36,11 @@ export interface TurnContext {
   web: WebSearchResult[]
   materials: DetectedMaterial[]
   notice?: string
+  process: ToolProcessEntry[]
+  stopReason?: string
 }
 
-const EMPTY_CTX: TurnContext = { memories: [], notes: [], web: [], materials: [] }
+const EMPTY_CTX: TurnContext = { memories: [], notes: [], web: [], materials: [], process: [] }
 
 const WRITE_TRIGGERS = [
   '记个笔记', '记一条笔记', '记一个笔记', '记个灵感', '记一个灵感', '记录一下', '写入笔记', '存到笔记', '保存到笔记', '记到笔记', '记进笔记', '突然有个想法', '临时有个想法', '有个想法', '有一个想法', '我想到',
@@ -97,6 +100,8 @@ export function useChatController(conversationId: number | null, options: ChatCo
   const mounted = useRef(true)
   const convRef = useRef<number | null>(conversationId)
   const messagesRef = useRef<ChatMessage[]>([])
+  const processRef = useRef<ToolProcessEntry[]>([])
+  const stopReasonRef = useRef<string | undefined>()
   messagesRef.current = messages
 
   useEffect(() => {
@@ -119,6 +124,8 @@ export function useChatController(conversationId: number | null, options: ChatCo
     setBusy(false)
     setStreaming('')
     setTurn(EMPTY_CTX)
+    processRef.current = []
+    stopReasonRef.current = undefined
     setMessages([])
     setLoadingConversation(false)
     convRef.current = conversationId
@@ -185,6 +192,8 @@ export function useChatController(conversationId: number | null, options: ChatCo
     setBusy(true)
     setStreaming('')
     setTurn(EMPTY_CTX)
+    processRef.current = []
+    stopReasonRef.current = undefined
     let acc = ''
     const history = chatHistory(opts.history ?? messagesRef.current)
     const user: ChatMessage = { role: 'user', content: text, image_data: opts.images?.length ? opts.images : undefined }
@@ -196,7 +205,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
       if (!current()) return
       const needsAI = error === '__AI_NOT_CONFIGURED__'
       const replyStatus = needsAI ? 'needs_ai' as const : status
-      const next = acc || status === 'interrupted' ? [...outgoing, { role: 'assistant' as const, content: acc, status: replyStatus }] : outgoing
+      const next = acc || status === 'interrupted' ? [...outgoing, { role: 'assistant' as const, content: acc, status: replyStatus, process: [...processRef.current], stop_reason: stopReasonRef.current }] : outgoing
       messagesRef.current = next
       setMessages(next)
       setStreaming('')
@@ -242,6 +251,18 @@ export function useChatController(conversationId: number | null, options: ChatCo
         getStoredWebSearchMode(), getStoredWebSearchProviderName(),
         web => { if (current()) setTurn(t => ({ ...t, web })) },
         notice => { if (current()) setTurn(t => ({ ...t, notice })) },
+        event => {
+          if (!current()) return
+          if (event.type === 'loop_stopped') {
+            stopReasonRef.current = event.reason
+          } else if (event.type === 'tool_call_started') {
+            processRef.current = [...processRef.current, event]
+          } else if (event.type === 'tool_call_finished') {
+            processRef.current = processRef.current.map(p =>
+              p.call_id === event.call_id ? { ...p, ...event } : p)
+          }
+          setTurn(t => ({ ...t, process: [...processRef.current], stopReason: stopReasonRef.current }))
+        },
       )
     } catch (error) {
       finish('interrupted', error instanceof Error ? error.message : '连接中断，请重试')

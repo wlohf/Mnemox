@@ -660,6 +660,21 @@ async def run_turn(codec, profile, state, tools, limits, emit) -> TurnResult
 - S1 的 Codec 现在绑定到 Provider，但现有单轮/联网执行链路仍由旧适配器驱动；S2 统一工具循环才能替换为 Codec.stream，并完成跨轮原样回放与 30 轮闸测试。
 - 供应商 `/models` 对模型尺寸的元数据不一定存在：只有能解析出合法正整数时才记录为 `vendor`，不拿推测数据替代真实上限。
 
+### S2–S7 开工核对（2026-10-12）
+
+- S2：S1 的三个 Codec 已实现事件解析，但还没有统一工具循环；`ClaudeProvider` 目前使用带 DNS 安全传输的 `httpx` 流式客户端，不是 Anthropic SDK，不能直接把 Codec 的 SDK `stream(client, body)` 接到它上面。S2 应优先保留现有安全网络传输边界，并为工具循环做专门的协议事件桥接；否则会破坏现有出站安全配置。
+- S2：现有 `agent_kernel._execute_tool` 是独立的 12 个只读工具执行器，`ToolSpec` 缺 UI 标签、kind 和结果限制；教练的新循环需要对模型参数严格校验，`user_id` 从认证会话取值而非模型请求。
+- S2：S1 Codec 的 Messages 流式事件还不能完整重建签名思考块；Responses 的 `function_call` 完成项也未作为完整原始项统一回放。连接真实工具链时必须连同严格契约测试一起补齐，不能只测试消息形状。
+- S3：`ChatRequest.history` 仍是当前教练主要历史入口，`ChatMessage` 有 `turn_id/status`，但工具记录表尚不存在；前端仍发 `chatHistory`。迁移要保留旧字段兼容一个版本，且只加载所有权校验后的持久记录。
+- S4–S6：当前记忆后台仍按回合提炼与简单拼接摘要，`ConversationSummary` 没有摘要覆盖游标；暂无 `chat_action_drafts`，写入必须复用现有审核执行层、禁止模型直接执行写入。
+- S7：之前的 `20261012_41` 已独立创建能力表，后续数据库迁移必须接在 41 之后；真实四模型 API 测试需要独立低额度 Key，未提供之前只能做模拟验证，不标记上线完成。
+
+### S2 阶段验收记录（2026-10-12）
+
+- 已将 S1 Codec 接入教练 `POST /api/chat/send` 的多轮调用路径；工具使用会产生 `tool_call_started`、`tool_call_finished`、`loop_stopped` SSE，前端可展开查询步骤。只读工具仍用经过验证的 AgentKernel 执行器，每次并发查询使用独立 DB 会话；同参数调用去重，输入参数严格验证，单轮 30 步、5 分钟查询闸及最终 `tool_choice:none` 已有模拟测试。
+- Claude 继续使用原有 DNS 防护的 HTTP 传输而非未经审核的独立 SDK；补充签名 thinking 块流拼装与重播契约测试。工具回复按不可信上下文包装。
+- 尚需在 S3/S5/S6 完成工具记录持久化与来源恢复、缺失的新增只读工具、草案写入工具。这里是 S2 的可测试运行基础，不把整个 §S 标记为已完成。
+
 ### §A 开始前核对（2026-10-12）
 
 - 当前 `OnboardingDialog` 只有学习闭环步骤和示例路径，未有 AI 连接步骤。`CoachPage`/小球也没有共用 `ConnectAIPanel`；故按 §A 新增共享组件而非拆散旧页面。
