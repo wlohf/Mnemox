@@ -1,4 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { getAllProviders } from '../../services/aiSettingsApi'
+import { qk } from '../../app/queryClient'
+import { ConnectAIPanel } from '../onboarding/ConnectAIPanel'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { BookOpenCheck, Brain, CalendarPlus, Lightbulb, ListTree, MessagesSquare, PanelLeft } from 'lucide-react'
 import { Button, Dialog, Field, IconButton, Input, Skeleton, Textarea, toast } from '../../ui'
@@ -43,6 +47,9 @@ export function CoachPage() {
   const [listHidden, setListHidden] = useState(() => localStorage.getItem('mx_chat_list_hidden') === 'true')
   const [context, setContext] = useState<string | null>(null)
   const [quote, setQuote] = useState<QuoteDraft | null>(null)
+  const [connectAI, setConnectAI] = useState(false)
+  const providers = useQuery({ queryKey: qk.providers, queryFn: getAllProviders, staleTime: 30_000 })
+  const needsAI = !!providers.data && !providers.data.some(p => p.enabled && !!p.model && !!p.api_key_masked && !p.requires_key_confirmation)
 
   useEffect(() => {
     if (params.conversationId !== undefined && routeId === null) navigate('/', { replace: true })
@@ -53,6 +60,16 @@ export function CoachPage() {
     else localStorage.setItem('chat_activeProjectId', String(projectId))
   }, [projectId])
   useEffect(() => localStorage.setItem('mx_chat_list_hidden', String(listHidden)), [listHidden])
+
+  // Onboarding can prefill the first question without sending it.
+  useEffect(() => {
+    const draft = searchParams.get('draft')
+    if (!draft) return
+    composerRef.current?.fill(draft)
+    const next = new URLSearchParams(searchParams)
+    next.delete('draft')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams])
 
   // Handoff from 今天 / command palette: /?ask=…&context=…
   useEffect(() => {
@@ -171,6 +188,7 @@ export function CoachPage() {
                     onRegenerate={chat.busy ? undefined : () => void chat.regenerate(i)}
                     onBranch={chat.busy ? undefined : () => void chat.branchAt(i)}
                     onQuote={() => setQuote({ title: `对话摘录 ${new Date().toLocaleDateString('zh-CN')}`, content: m.content, saving: false })}
+                    onConnectAI={() => setConnectAI(true)}
                   />
                 ),
               )}
@@ -179,6 +197,13 @@ export function CoachPage() {
           )}
         </div>
 
+        {needsAI && (
+          <div role="status" style={{ display: 'flex', justifyContent: 'space-between', gap: 12,
+            padding: '8px 14px', alignItems: 'center', fontSize: 13 }}>
+            <span>还没连接 AI · 可以先浏览资料、复习或专注</span>
+            <Button size="sm" onClick={() => setConnectAI(true)}>粘贴 Key 连接</Button>
+          </div>
+        )}
         <Composer
           ref={composerRef}
           busy={chat.busy || chat.writeBusy}
@@ -196,6 +221,10 @@ export function CoachPage() {
           }
         />
       </section>
+
+      <Dialog open={connectAI} onOpenChange={setConnectAI} title="连接 AI" width={38}>
+        <ConnectAIPanel onConnected={() => setConnectAI(false)} onSkip={() => setConnectAI(false)} />
+      </Dialog>
 
       <WriteDraftDialog
         draft={chat.writeDraft}

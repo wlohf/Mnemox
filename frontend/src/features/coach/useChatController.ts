@@ -194,7 +194,9 @@ export function useChatController(conversationId: number | null, options: ChatCo
     const current = () => mounted.current && abortRef.current === controller && !scope.signal.aborted
     const finish = (status: 'completed' | 'interrupted', error?: string) => {
       if (!current()) return
-      const next = acc || status === 'interrupted' ? [...outgoing, { role: 'assistant' as const, content: acc, status }] : outgoing
+      const needsAI = error === '__AI_NOT_CONFIGURED__'
+      const replyStatus = needsAI ? 'needs_ai' as const : status
+      const next = acc || status === 'interrupted' ? [...outgoing, { role: 'assistant' as const, content: acc, status: replyStatus }] : outgoing
       messagesRef.current = next
       setMessages(next)
       setStreaming('')
@@ -202,7 +204,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
       sendingRef.current = false
       abortRef.current = null
       refreshLists()
-      if (error) {
+      if (error && !needsAI) {
         const title = controller.signal.aborted ? '已停止生成' : '回复未完成'
         const description = acc ? `已保留收到的内容。${error}` : error
         if (controller.signal.aborted) toast.info(title, { description })

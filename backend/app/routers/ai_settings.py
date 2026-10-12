@@ -772,6 +772,126 @@ async def probe_provider_connection(
         )
 
 
+class QuickConnectRequest(BaseModel):
+    api_key: str
+    base_url: Optional[str] = None
+    provider_hint: Optional[str] = None
+    model: Optional[str] = None
+
+
+class QuickConnectResult(BaseModel):
+    provider_name: str
+    display_name: str
+    api_protocol: str
+    model: str
+    models: List[str]
+    recommended_models: List[str]
+    detected: bool = True
+    connected: bool = True
+    # Deliberately never return an API Key or raw upstream response.
+
+
+@router.post("/quick-connect", response_model=QuickConnectResult)
+async def quick_connect_provider(
+    body: QuickConnectRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Identify, verify, and atomically activate a user-owned AI provider."""
+    from app.ai.quick_connect import detect_candidate, choose_chat_model
+    from app.ai.factory import AIProviderFactory
+    from app.ai.model_capability_store import persist_observations
+
+    api_key = body.api_key.strip()
+    if not api_key or len(api_key) > 2000:
+        raise HTTPException(status_code=400, detail={
+            'code': 'invalid_key', 'message': '请粘贴完整且有效的 API Key'})
+    candidate = detect_candidate(api_key, base_url=(body.base_url or '').strip(),
+                                 provider_hint=(body.provider_hint or '').strip())
+    if candidate is None:
+        raise HTTPException(status_code=400, detail={
+            'code': 'unknown_provider', 'message': '无法确定 Key 的供应商，请在高级选项中选择供应商或填写 Base URL。'})
+    base_url = await validate_ai_provider_url(candidate.base_url)
+    protocols = [candidate.protocol]
+    if candidate.name == 'custom':
+        protocols += [MESSAGES, RESPONSES]
+    selected_protocol = None
+    models: List[str] = []
+    selected_model = ''
+    metadata: dict[str, dict[str, int]] = {}
+    last_reason = '连接失败，请检查 Key 和 Base URL'
+    for protocol in protocols:
+        metadata = {}
+        try:
+            models = await _fetch_model_catalog(protocol, api_key, base_url,
+                                                (body.model or '').strip(), metadata_out=metadata)
+        except Exception as exc:
+            last_reason = format_ai_provider_error(exc).replace(api_key, '[REDACTED]')
+            continue
+        cleaned = list(dict.fromkeys(item.strip() for item in models
+                       if isinstance(item, str) and item.strip() and api_key not in item))
+        selected_model = choose_chat_model(cleaned, body.model or '')
+        if not selected_model:
+            last_reason = '无法取得可用聊天模型，请在高级选项中填写模型名称后重试'
+            continue
+        try:
+            provider = AIProviderFactory.create_provider_from_settings(
+                provider_name=candidate.name, api_key=api_key, model=selected_model,
+                base_url=base_url, api_protocol=protocol,
+            )
+            answer = await provider.chat(messages=[{'role': 'user', 'content': 'Reply with ok.'}],
+                                         temperature=0.0)
+            if not answer.strip():
+                last_reason = '模型没有返回内容，请换个模型重试'
+                continue
+        except Exception as exc:
+            last_reason = format_ai_provider_error(exc).replace(api_key, '[REDACTED]')
+            continue
+        selected_protocol = protocol
+        models = cleaned
+        break
+
+    if selected_protocol is None:
+        raise HTTPException(status_code=400, detail={
+            'code': 'connection_failed', 'message': last_reason})
+
+    name = await _unique_provider_name(db, current_user.id, candidate.name)
+    result = await db.execute(select(AIProviderSetting).where(
+        AIProviderSetting.user_id == current_user.id))
+    for other in result.scalars().all():
+        other.is_active = False
+    row = AIProviderSetting(
+        user_id=current_user.id,
+        provider_name=name,
+        display_name=candidate.display_name,
+        api_protocol=selected_protocol,
+        api_key=encrypt_secret(api_key),
+        credential_source='user',
+        base_url=base_url,
+        model=selected_model,
+        available_models=_dump_available_models(models, selected_model),
+        is_active=True,
+        enabled=True,
+    )
+    db.add(row)
+    # Explicit chat routing takes precedence over the "active" row.
+    route_result = await db.execute(select(AIRoutingSetting).where(
+        AIRoutingSetting.user_id == current_user.id,
+        AIRoutingSetting.scenario == 'chat_main'))
+    route = route_result.scalar_one_or_none()
+    if route is not None:
+        route.provider_name = name
+        route.model = selected_model
+    for model_name, observed in metadata.items():
+        await persist_observations(db, base_url, model_name, observed, source='vendor')
+    await db.commit()
+    return QuickConnectResult(
+        provider_name=name, display_name=candidate.display_name,
+        api_protocol=selected_protocol, model=selected_model, models=models,
+        recommended_models=recommended_in_catalog(models),
+    )
+
+
 @router.post("/", response_model=ProviderOut)
 async def create_provider(
     body: ProviderCreate,

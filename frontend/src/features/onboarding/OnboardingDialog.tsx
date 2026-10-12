@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { ConnectAIPanel } from './ConnectAIPanel'
+import { getAllProviders } from '../../services/aiSettingsApi'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, BookOpen, Check, Compass, Library, Sparkles } from 'lucide-react'
 import { Button, Dialog, toast } from '../../ui'
@@ -22,6 +24,9 @@ export function OnboardingDialog() {
   const qc = useQueryClient()
   const status = useQuery({ queryKey: qk.onboarding, queryFn: getOnboardingStatus, staleTime: 30_000 })
   const [seeding, setSeeding] = useState(false)
+  const [skipAI, setSkipAI] = useState(false)
+  const providers = useQuery({ queryKey: qk.providers, queryFn: getAllProviders, staleTime: 30_000 })
+  const hasAI = (providers.data ?? []).some(p => p.enabled && !!p.model && !!p.api_key_masked && !p.requires_key_confirmation)
   const done = new Set(status.data?.completed_steps ?? [])
   const counts = status.data?.counts ?? {}
 
@@ -55,6 +60,10 @@ export function OnboardingDialog() {
       title={<span className="mx-serif">先跑通一个学习闭环</span>}
       description="Mnemox 不是一个聊天框。它把资料、计划、专注和复盘连起来，每条建议都能追溯到你自己的学习记录。"
     >
+      {!hasAI && !skipAI ? (
+        <ConnectAIPanel onSkip={() => setSkipAI(true)}
+          onConnected={() => go('/?draft=' + encodeURIComponent('我想在 4 周内学完线性代数，帮我定个计划'))} />
+      ) : <>
       <ol className={s.loop} role="list">
         {LOOP.map((step, i) => (
           <li key={step.key} className={s.step} data-done={isDone(step.key, done, counts) || undefined}>
@@ -111,6 +120,7 @@ export function OnboardingDialog() {
           稍后再说
         </Button>
       </div>
+      </>}
     </Dialog>
   )
 }

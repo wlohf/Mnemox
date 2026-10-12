@@ -38,6 +38,11 @@ class PublicConfigOut(BaseModel):
     app_name: str
     source_code_url: str
     license: str
+    ai_setup_guide_url: str = ""
+    ai_setup_guide_name: str = ""
+    ai_setup_guide_base_url: str = ""
+    community_group_text: str = ""
+    mcp_public_url: str = ""
 
 
 @router.get("/public-config", response_model=PublicConfigOut)
@@ -47,6 +52,11 @@ async def public_config() -> PublicConfigOut:
         app_name="启问",
         source_code_url=settings.SOURCE_CODE_URL,
         license="MIT",
+        ai_setup_guide_url=settings.AI_SETUP_GUIDE_URL,
+        ai_setup_guide_name=settings.AI_SETUP_GUIDE_NAME,
+        ai_setup_guide_base_url=settings.AI_SETUP_GUIDE_BASE_URL,
+        community_group_text=settings.COMMUNITY_GROUP_TEXT,
+        mcp_public_url=settings.MCP_PUBLIC_URL,
     )
 
 

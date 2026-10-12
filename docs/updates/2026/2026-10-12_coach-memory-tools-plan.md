@@ -659,3 +659,11 @@ async def run_turn(codec, profile, state, tools, limits, emit) -> TurnResult
 - S1 上下文长度 400 降额重试在本次采用“未输出内容时只保留最近连续消息”的安全兜底；不能保留旧历史细节，S3 按 §7.2 改为摘要压缩。
 - S1 的 Codec 现在绑定到 Provider，但现有单轮/联网执行链路仍由旧适配器驱动；S2 统一工具循环才能替换为 Codec.stream，并完成跨轮原样回放与 30 轮闸测试。
 - 供应商 `/models` 对模型尺寸的元数据不一定存在：只有能解析出合法正整数时才记录为 `vendor`，不拿推测数据替代真实上限。
+
+### §A 开始前核对（2026-10-12）
+
+- 当前 `OnboardingDialog` 只有学习闭环步骤和示例路径，未有 AI 连接步骤。`CoachPage`/小球也没有共用 `ConnectAIPanel`；故按 §A 新增共享组件而非拆散旧页面。
+- `chat._ai_configuration_error` 现有错误码为 `AI_PROVIDER_NOT_CONFIGURED`（HTTP 400），而 §A 新建议 `ai_not_configured`；本批应兼容旧码，不突然破坏老客户端。
+- `AIProviderFactory` 用户级路由可能绑定 `chat_main`，只设置 `is_active` 不保证教练用到新模型；快速连接时须同步将主路由指向新供应商。
+- `AI_SETUP_GUIDE_*` 等部署选项当前不存在；本批默认留空、公开配置隐藏营销卡片；只有部署者显式配置才显示。
+- 模糊 `sk-` Key 若依方案直接跨多家外部供应商探测，可能把凭证提交给不相关的厂商。优先明确前缀或用户填写的 Base URL；不确定时必须要求用户手选或显式确认，避免无提示泄露密钥。

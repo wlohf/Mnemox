@@ -868,7 +868,9 @@ async def _enrich_streamed_chat_turn(
 def _is_ai_configuration_error(exc: Exception) -> bool:
     text = str(exc)
     return ("API Key 未配置" in text or "不支持的 AI 提供商" in text
-            or "请先在 AI 设置中选择模型" in text)
+            or "请先在 AI 设置中选择模型" in text
+            or "请先在 AI 设置中配置自己的提供商" in text
+            or "已禁用" in text)
 
 
 def _ai_configuration_error(exc: Exception) -> HTTPException:
@@ -879,8 +881,7 @@ def _ai_configuration_error(exc: Exception) -> HTTPException:
             "code": "AI_PROVIDER_NOT_CONFIGURED",
             "message": (
                 f"AI 提供商未配置或不可用：{safe_error}。"
-                "请先在设置中检查并启用当前供应商的 API Key、Base URL 和模型配置。"
-                "如果你开启了联网搜索，也不会额外使用单独的搜索 Key。"
+                "需要先连接 AI。请在设置中填写 API Key 并选择模型。"
             ),
         },
     )

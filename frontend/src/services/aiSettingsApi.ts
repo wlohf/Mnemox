@@ -393,3 +393,29 @@ export async function retryRetrievalProjection(materialId: number): Promise<Retr
     method: 'POST',
   })
 }
+
+
+export interface QuickConnectResult {
+  provider_name: string
+  display_name: string
+  api_protocol: AIProtocol
+  model: string
+  models: string[]
+  recommended_models: string[]
+  detected: boolean
+  connected: boolean
+}
+
+/** Never send provider keys to analytics, loggers or localStorage. */
+export async function quickConnectAI(data: {
+  api_key: string
+  base_url?: string
+  provider_hint?: string
+  model?: string
+}): Promise<QuickConnectResult> {
+  return await apiFetch<QuickConnectResult>(`${API_BASE}/quick-connect`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  })
+}

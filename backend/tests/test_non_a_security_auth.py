@@ -87,9 +87,20 @@ class PublicConfigTests(unittest.IsolatedAsyncioTestCase):
             "app_name": "启问",
             "source_code_url": "https://github.com/wlohf/Maieutor",
             "license": "MIT",
+            "ai_setup_guide_url": "",
+            "ai_setup_guide_name": "",
+            "ai_setup_guide_base_url": "",
+            "community_group_text": "",
+            "mcp_public_url": "",
         })
         self.assertEqual(hidden.status_code, 200, hidden.text)
         self.assertEqual(hidden.json()["source_code_url"], "")
+        with patch.object(settings, "AI_SETUP_GUIDE_URL", "https://example.com/guide"), \
+             patch.object(settings, "AI_SETUP_GUIDE_NAME", "示例供应商"):
+            from app.routers.system import public_config
+            public = await public_config()
+        self.assertEqual(public.ai_setup_guide_url, "https://example.com/guide")
+        self.assertEqual(public.ai_setup_guide_name, "示例供应商")
 
 
 class LogoutScopeTests(unittest.IsolatedAsyncioTestCase):

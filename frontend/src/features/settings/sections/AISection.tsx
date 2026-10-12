@@ -44,6 +44,7 @@ import {
   type WebSearchMode,
 } from '../../../services/aiSettingsApi'
 import { getApiErrorMessage } from '../../../services/apiClient'
+import { ConnectAIPanel } from '../../onboarding/ConnectAIPanel'
 import { qk } from '../../../app/queryClient'
 import { Group, Row, Rows, settingsStyles as s } from '../SettingsDialog'
 
@@ -222,6 +223,12 @@ export function AISection() {
           {getApiErrorMessage(providers.error, '请确认本地服务已启动')}
         </Notice>
       )}
+
+      <Group title="粘贴 Key 连接 AI" desc="首次使用只需要粘贴 Key，识别、连通性测试与模型选择会自动完成。">
+        <ConnectAIPanel onConnected={result => {
+          void refresh({ providerName: result.provider_name, model: result.model, resetChatModel: true })
+        }} />
+      </Group>
 
       <Group title="默认模型供应商" desc="场景没有单独指定时，教练会使用这里的供应商和它的默认模型。">
         <Rows>

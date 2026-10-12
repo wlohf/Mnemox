@@ -97,6 +97,7 @@ export const CoachTurn = memo(function CoachTurn({
   onRegenerate,
   onBranch,
   onQuote,
+  onConnectAI,
 }: {
   content: string
   streaming?: boolean
@@ -106,16 +107,24 @@ export const CoachTurn = memo(function CoachTurn({
   onRegenerate?: () => void
   onBranch?: () => void
   onQuote?: () => void
+  onConnectAI?: () => void
 }) {
   const [copied, setCopied] = useState(false)
-  const incomplete = !streaming && (status === 'interrupted' || status === 'streaming')
+  const needsAI = status === 'needs_ai'
+  const incomplete = !streaming && !needsAI && (status === 'interrupted' || status === 'streaming')
   return (
     <div className={s.turnCoach} data-last={last || undefined}>
       <span className={s.seal} aria-hidden>
         <BrandMark size={15} />
       </span>
       <div className={s.coachBody}>
-        {content ? (
+        {needsAI ? (
+          <div role="alert" style={{ display: 'grid', gap: 8, padding: 12 }}>
+            <strong>需要先连接 AI</strong>
+            <p>教练需要你自己的 API Key。连接后可以重新发送这条问题。</p>
+            <div><Button size="sm" onClick={onConnectAI}>粘贴 Key 连接</Button></div>
+          </div>
+        ) : content ? (
           <Prose streaming={streaming}>{content}</Prose>
         ) : incomplete ? <p>这次回复未能生成正文。</p> : (
           <span className={s.thinking} role="status">

@@ -2,7 +2,7 @@ import type { WebSearchMode } from './aiSettingsApi'
 import { captureApiSession } from './sessionScope'
 
 export interface ChatMessage {
-  status?: 'streaming' | 'interrupted' | 'completed'
+  status?: 'streaming' | 'interrupted' | 'completed' | 'needs_ai'
   turn_id?: string
   role: 'user' | 'assistant'
   content: string
@@ -149,6 +149,10 @@ export async function sendMessageStream(
       const err = await res.json().catch(() => null)
       session.assertActive()
       const detail = err?.detail
+      if (detail?.code === 'AI_PROVIDER_NOT_CONFIGURED' || detail?.code === 'ai_not_configured') {
+        onError('__AI_NOT_CONFIGURED__')
+        return
+      }
       const rawMessage =
         typeof detail === 'string' ? detail : detail?.message || `请求失败 (${res.status})`
       onError(enhanceChatErrorMessage(rawMessage))
