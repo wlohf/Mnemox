@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 from app.models.user import User
 from app.routers.chat import ChatRequest, chat_send, chat_send_sync
+from app.services.coach_chat_store import HistoryMessage
 
 
 class _FakeScalarResult:
@@ -12,8 +13,10 @@ class _FakeScalarResult:
 
 
 class _FakeDb:
-    def __init__(self):
+    def __init__(self, persisted_history=None):
         self.rollback = AsyncMock()
+        # The server, not the browser, supplies model history after S3.
+        self.persisted_history = persisted_history or []
 
     async def execute(self, *_args, **_kwargs):
         return _FakeScalarResult()
@@ -103,6 +106,34 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
         search.start()
         self.addCleanup(search.stop)
 
+        async def load_persisted_history(db, user_id, conversation_id, *, exclude_turn_id=None):
+            assert user_id == 1 and conversation_id == 1
+            entries = [item.model_dump() if hasattr(item, 'model_dump') else item
+                       for item in db.persisted_history]
+            history = [
+                HistoryMessage(id=i + 1, role=item['role'], content=item['content'])
+                for i, item in enumerate(entries)
+                if item.get('role') in ('user', 'assistant') and item.get('content', '').strip()
+            ]
+            first_user = next((i for i, item in enumerate(history) if item.role == 'user'), len(history))
+            return history[first_user:]
+
+        async def uncompressed_context(db, user_id, conversation_id,
+                                       history, current, system_prompt, provider, **kwargs):
+            return [item.wire() for item in history] + [current], system_prompt, 0
+
+        for name, mock in (
+            ('app.services.coach_chat_store.load_coach_history',
+             AsyncMock(side_effect=load_persisted_history)),
+            ('app.services.coach_chat_store.prepare_context_window',
+             AsyncMock(side_effect=uncompressed_context)),
+            ('app.services.coach_conversation_search.recent_conversations_block',
+             AsyncMock(return_value='')),
+        ):
+            patcher = patch(name, mock)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
     async def test_chat_send_releases_request_db_session_before_streaming(self):
         db = _FakeDb()
         current_user = User(id=1, username="u", email="u@example.com", hashed_password="x")
@@ -142,7 +173,7 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
     async def test_chat_send_trims_old_history_when_context_token_budget_is_set(self):
         db = _FakeDb()
         provider = _FakeProvider()
-        provider.max_context_tokens = 100
+        provider.max_context_tokens = 1000
         current_user = User(id=1, username="u", email="u@example.com", hashed_password="x")
         body = ChatRequest(
             message="current question",
@@ -155,6 +186,7 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
             ],
             web_search_enabled=False,
         )
+        db.persisted_history = body.history
 
         with (
             patch("app.routers.chat._resolve_materials_and_build_prompt", AsyncMock(return_value=("", [], []))),
@@ -186,7 +218,7 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
             patch("app.routers.chat.detect_progress_feedback", AsyncMock(return_value=None)),
             patch("app.routers.chat.AIProviderFactory.create_provider", AsyncMock(return_value=provider)),
         ):
-            response = await chat_send(body, db=_FakeDb(), current_user=current_user)
+            response = await chat_send(body, db=_FakeDb(persisted_history=history), current_user=current_user)
             chunks = [chunk async for chunk in response.body_iterator]
 
         self.assertTrue(any("ok" in chunk for chunk in chunks))
@@ -218,11 +250,11 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
             {"role": "assistant", "content": "large older answer " + ("y " * 1200)},
             {"role": "user", "content": "recent question"},
             {"role": "assistant", "content": "recent answer"},
-        ], max_context_tokens=100)
+        ], max_context_tokens=450)
         leading_reply = await self._send_with_history([
             {"role": "user", "content": "large older question " + ("x " * 1200)},
             {"role": "assistant", "content": "short older answer"},
-        ], max_context_tokens=100)
+        ], max_context_tokens=450)
 
         # The older question must not survive without its answer.
         self.assertEqual([message["content"] for message in gap], ["recent question", "recent answer", "current question"])
@@ -242,7 +274,7 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
             patch("app.routers.chat.search_note_context", AsyncMock(return_value=[])),
             patch("app.routers.chat.AIProviderFactory.create_provider", AsyncMock(return_value=provider)),
         ):
-            response = await chat_send_sync(body, db=_FakeDb(), current_user=current_user)
+            response = await chat_send_sync(body, db=_FakeDb(persisted_history=body.history), current_user=current_user)
 
         self.assertEqual(response.reply, "sync ok")
         self.assertEqual([message["content"] for message in provider.messages], ["first question", "current question"])

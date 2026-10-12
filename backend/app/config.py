@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     DATABASE_URL: str = _DEFAULT_DB_URL
 
     # MCP is an optional adapter in this API, not a separate server.
+    COACH_IDLE_DIGEST_ENABLED: bool = True
+    COACH_IDLE_DIGEST_POLL_SECONDS: int = Field(default=60, ge=30, le=3600)
     MCP_ENABLED: bool = False
     MCP_DEV_NO_AUTH: bool = False
     MCP_DEV_USER_ID: int | None = Field(default=None, gt=0)

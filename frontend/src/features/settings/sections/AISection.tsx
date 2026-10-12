@@ -44,6 +44,8 @@ import {
   type WebSearchMode,
 } from '../../../services/aiSettingsApi'
 import { getApiErrorMessage } from '../../../services/apiClient'
+import { getCoachPrivacy, updateCoachPrivacy } from '../../../services/conversationApi'
+import { localeTag } from '../../../i18n'
 import { ConnectAIPanel } from '../../onboarding/ConnectAIPanel'
 import { qk } from '../../../app/queryClient'
 import { Group, Row, Rows, settingsStyles as s } from '../SettingsDialog'
@@ -318,11 +320,83 @@ export function AISection() {
         </Rows>
       </Group>
 
+      <CoachToolPrivacyGroup />
       <WebSearchGroup />
       <RagGroup />
 
       <AddProviderDialog open={adding} onOpenChange={setAdding} onCreated={async p => { await refresh({ providerName: p.provider_name, model: p.model, availableModels: p.available_models }); setOpenName(p.provider_name) }} />
     </>
+  )
+}
+
+/* ---------------------------------------------------------------------------
+   Coach recall and bounded tools
+--------------------------------------------------------------------------- */
+function CoachToolPrivacyGroup() {
+  const english = localeTag() === 'en-US'
+  const client = useQueryClient()
+  const query = useQuery({ queryKey: ['coach', 'privacy'], queryFn: getCoachPrivacy })
+  const [enabled, setEnabled] = useState(true)
+  const [rounds, setRounds] = useState('30')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!query.data) return
+    setEnabled(query.data.cross_conversation_enabled)
+    setRounds(String(query.data.max_tool_rounds))
+  }, [query.data])
+
+  const save = async (nextEnabled = enabled, nextRounds = rounds) => {
+    const count = Number(nextRounds)
+    if (!Number.isInteger(count) || count < 1 || count > 30) {
+      toast.warning(english ? 'Tool rounds must be between 1 and 30' : '工具轮数需为 1–30 的整数')
+      return
+    }
+    setBusy(true)
+    try {
+      await updateCoachPrivacy({ cross_conversation_enabled: nextEnabled, max_tool_rounds: count })
+      await client.invalidateQueries({ queryKey: ['coach', 'privacy'] })
+      toast.success(english ? 'Coach preferences saved' : '教练设置已保存')
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, english ? 'Failed to save' : '保存失败'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Group
+      title={english ? 'Coach memory and tools' : '教练记忆与工具'}
+      desc={english
+        ? 'Control cross-chat recall and tool steps. Context is summarized near 80% usage; your source messages remain saved.'
+        : '控制跨对话引用和工具查询轮数。上下文使用到约 80% 会整理较早内容，原始聊天记录仍保留。'}
+    >
+      <Rows>
+        <SwitchField
+          label={english ? 'Let the coach refer to my other conversations' : '允许教练参考我的其他对话'}
+          description={english ? 'On by default. Disable to limit reads to this conversation.' : '默认开启。关闭后，跨对话搜索和原文读取都会被服务端限制。'}
+          checked={enabled}
+          disabled={busy || query.isLoading}
+          onCheckedChange={v => { setEnabled(v); void save(v, rounds) }}
+        />
+        <Row label={english ? 'Maximum tool rounds' : '单轮最多工具查询次数'}
+          hint={english ? '1–30 rounds, default 30. Final response is tool-free.' : '1–30，默认 30。触达上限后直接回答，不再调用工具。'}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Input inputMode="numeric" value={rounds} onChange={e => setRounds(e.target.value)}
+              aria-label={english ? 'Tool rounds' : '工具查询轮数'} style={{ width: 100 }} />
+            <Button variant="ghost" size="sm" loading={busy} onClick={() => void save()}>
+              {english ? 'Save' : '保存'}
+            </Button>
+          </div>
+        </Row>
+        <Row label={english ? 'Default context budget' : '上下文默认上限'}
+          hint={english ? '258,000 tokens, capped by actual model limit' : '258,000 tokens，模型有更低硬上限时自动降至模型上限。'}>
+          <span>258k</span>
+        </Row>
+        <Row label={english ? 'Default output ceiling' : '输出默认上限'}
+          hint={english ? '128,000 token ceiling, not a target; capped by remaining room' : '128,000 tokens 是上限而非目标长度，受模型能力和剩余窗口限制。'}>
+          <span>128k</span>
+        </Row>
+      </Rows>
+    </Group>
   )
 }
 
@@ -512,10 +586,10 @@ function ProviderCard({
           </Field>
           <div className={s.grid2}>
             <Field label="上下文上限（tokens）" optional htmlFor={`ctx-${provider.provider_name}`}>
-              <Input id={`ctx-${provider.provider_name}`} inputMode="numeric" placeholder="32000" value={ctxTokens} onChange={e => setCtxTokens(e.target.value)} />
+              <Input id={`ctx-${provider.provider_name}`} inputMode="numeric" placeholder="默认 258000（到 80% 自动整理）" value={ctxTokens} onChange={e => setCtxTokens(e.target.value)} />
             </Field>
             <Field label="输出上限（tokens）" optional htmlFor={`out-${provider.provider_name}`}>
-              <Input id={`out-${provider.provider_name}`} inputMode="numeric" placeholder="自动（推理模型 16000）" value={outTokens} onChange={e => setOutTokens(e.target.value)} />
+              <Input id={`out-${provider.provider_name}`} inputMode="numeric" placeholder="默认 128000（不超出模型上限）" value={outTokens} onChange={e => setOutTokens(e.target.value)} />
             </Field>
             <Field label="输入价格（美元 / 百万 tokens）" optional htmlFor={`inp-${provider.provider_name}`}>
               <Input id={`inp-${provider.provider_name}`} inputMode="decimal" value={inPrice} onChange={e => setInPrice(e.target.value)} />

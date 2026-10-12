@@ -5,7 +5,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc, or_, func
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Any, Optional, List
 
 from app.database import get_db
@@ -200,6 +200,12 @@ async def create_conversation(
 
 class CoachConversationPrivacy(BaseModel):
     cross_conversation_enabled: bool = True
+    max_tool_rounds: int = Field(default=30, ge=1, le=30)
+
+
+class CoachConversationPrivacyUpdate(BaseModel):
+    cross_conversation_enabled: bool = True
+    max_tool_rounds: Optional[int] = Field(default=None, ge=1, le=30)
 
 
 @router.get('/coach-privacy', response_model=CoachConversationPrivacy)
@@ -208,12 +214,14 @@ async def get_coach_conversation_privacy(
     current_user: User = Depends(get_current_user),
 ):
     from app.services.coach_conversation_search import cross_conversation_enabled
-    return {'cross_conversation_enabled': await cross_conversation_enabled(db, current_user.id)}
+    row = await db.get(CoachPreference, current_user.id)
+    return {'cross_conversation_enabled': await cross_conversation_enabled(db, current_user.id),
+            'max_tool_rounds': row.max_tool_rounds if row else 30}
 
 
 @router.put('/coach-privacy', response_model=CoachConversationPrivacy)
 async def update_coach_conversation_privacy(
-    body: CoachConversationPrivacy,
+    body: CoachConversationPrivacyUpdate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -222,8 +230,11 @@ async def update_coach_conversation_privacy(
         row = CoachPreference(user_id=current_user.id)
         db.add(row)
     row.cross_conversation_enabled = body.cross_conversation_enabled
+    if body.max_tool_rounds is not None:
+        row.max_tool_rounds = body.max_tool_rounds
     await db.flush()
-    return {'cross_conversation_enabled': row.cross_conversation_enabled}
+    return {'cross_conversation_enabled': row.cross_conversation_enabled,
+            'max_tool_rounds': row.max_tool_rounds}
 
 
 @router.get("/{conversation_id}")

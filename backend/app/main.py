@@ -50,6 +50,15 @@ def _outbox_worker_allowed() -> bool:
     return bool(settings.OUTBOX_WORKER_ENABLED and not _is_sqlite())
 
 
+def _coach_idle_digest_worker_allowed() -> bool:
+    """Use the server PostgreSQL scheduler, not the desktop SQLite process.
+
+    SQLite already receives post-turn digest and 70% pre-compaction; periodic
+    multi-process scans would create competing SQLite writers.
+    """
+    return bool(settings.COACH_IDLE_DIGEST_ENABLED and not _is_sqlite())
+
+
 def _agent_runtime_worker_allowed() -> bool:
     """The server scheduler is a PostgreSQL production capability.
 
@@ -132,6 +141,8 @@ async def lifespan(app: FastAPI):
     agent_job_recovery_worker = None
     knowledge_extraction_worker = None
     knowledge_projection_worker = None
+    coach_idle_digest_worker = None
+    app.state.coach_idle_digest_worker = None
     app.state.projection_outbox_worker = None
     app.state.agent_runtime_worker = None
     app.state.agent_job_recovery_worker = None
@@ -289,6 +300,13 @@ async def lifespan(app: FastAPI):
         agent_job_recovery_worker = create_agent_job_recovery_worker(async_session_maker)
         app.state.agent_job_recovery_worker = agent_job_recovery_worker
         agent_job_recovery_worker.start()
+        if _coach_idle_digest_worker_allowed():
+            from app.services.coach_idle_digest_worker import CoachIdleDigestWorker
+            coach_idle_digest_worker = CoachIdleDigestWorker(
+                async_session_maker, interval=settings.COACH_IDLE_DIGEST_POLL_SECONDS)
+            app.state.coach_idle_digest_worker = coach_idle_digest_worker
+            coach_idle_digest_worker.start()
+            logger.info('idle conversation digest worker started')
         if _outbox_worker_allowed():
             outbox_worker = create_projection_outbox_worker(async_session_maker)
             app.state.projection_outbox_worker = outbox_worker
@@ -337,6 +355,11 @@ async def lifespan(app: FastAPI):
             await drain_background_runners(timeout=BACKGROUND_DRAIN_TIMEOUT_SECONDS)
         except Exception as exc:
             logger.warning("后台任务收尾失败: %s", safe_exception_summary(exc))
+        if coach_idle_digest_worker is not None:
+            try:
+                await coach_idle_digest_worker.stop()
+            except Exception as exc:
+                logger.warning('idle digest worker shutdown failed: %s', safe_exception_summary(exc))
         if knowledge_projection_worker is not None:
             try:
                 await knowledge_projection_worker.stop()

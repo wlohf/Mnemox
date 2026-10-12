@@ -136,6 +136,23 @@ async def tool_process_for_messages(db: AsyncSession, user_id: int, conversation
     return result
 
 
+async def proactive_compact_conversation(db: AsyncSession, user_id: int,
+                                         conversation_id: int) -> bool:
+    """Best-effort after-reply 70% digest, idempotent via coverage cursor."""
+    history = await load_coach_history(db, user_id, conversation_id)
+    if len(history) < 4:
+        return False
+    from app.ai.factory import AIProviderFactory
+    provider = await AIProviderFactory.create_provider(
+        db=db, user_id=user_id, scenario='chat_main')
+    # Precompaction runs off-stream with an intentionally small system prompt.
+    _, _, count = await prepare_context_window(
+        db, user_id, conversation_id, history,
+        {'role': 'user', 'content': ''},
+        '你是学习教练。', provider, trigger_ratio=0.7)
+    return count > 0
+
+
 async def get_tool_receipt(db: AsyncSession, user_id: int, receipt_id: int):
     return await db.scalar(select(ChatToolCall).where(
         ChatToolCall.id == receipt_id, ChatToolCall.user_id == user_id))
@@ -143,7 +160,8 @@ async def get_tool_receipt(db: AsyncSession, user_id: int, receipt_id: int):
 
 async def prepare_context_window(db: AsyncSession, user_id: int, conversation_id: int | None,
                                  history: list[HistoryMessage], current: dict,
-                                 system_prompt: str, provider) -> tuple[list[dict], str, int]:
+                                 system_prompt: str, provider, *,
+                                 trigger_ratio: float = 0.8) -> tuple[list[dict], str, int]:
     """At 80% compact older turns to an AI digest, targeting 50%.
 
     No original database content is deleted. Summary is advanced *only after*
@@ -171,7 +189,7 @@ async def prepare_context_window(db: AsyncSession, user_id: int, conversation_id
     input_tokens = estimate_tokens(system_prompt + prefix) + sum(
         estimate_tokens(str(m.content)) + 6 for m in pending) + estimate_tokens(
             json.dumps(current, ensure_ascii=False)) + 32
-    if input_tokens < budget.compress_at:
+    if input_tokens < int(budget.effective_context * trigger_ratio):
         return [m.wire() for m in pending] + [current], system_prompt + prefix, 0
 
     target = budget.compact_to - estimate_tokens(system_prompt + prefix) - (

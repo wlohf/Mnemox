@@ -58,6 +58,21 @@ export interface ChatProject {
 
 // ---- Conversation API ----
 
+export interface CoachPrivacySettings {
+  cross_conversation_enabled: boolean
+  max_tool_rounds: number
+}
+
+export async function getCoachPrivacy(): Promise<CoachPrivacySettings> {
+  return apiFetch<CoachPrivacySettings>('/api/conversations/coach-privacy')
+}
+
+export async function updateCoachPrivacy(value: CoachPrivacySettings): Promise<CoachPrivacySettings> {
+  return apiFetch<CoachPrivacySettings>('/api/conversations/coach-privacy', {
+    method: 'PUT', body: JSON.stringify(value),
+  })
+}
+
 export async function listConversations(params?: {
   project_id?: number
   search?: string

@@ -4,13 +4,22 @@ import type { ChatActionDraft } from '../../services/chatApi'
 import type { AgentWriteDraftResponse, AgentWriteIntent } from '../../services/agentApi'
 import { WriteDraftDialog } from './WriteDraftDialog'
 import { toast } from '../../ui'
+import { useLocaleStore } from '../../i18n'
 
-const title: Record<ChatActionDraft['intent'], string> = {
+const titleZh: Record<ChatActionDraft['intent'], string> = {
   create_note: '准备创建笔记',
   create_goal_tasks: '准备创建学习任务',
   add_daily_plan_items: '准备添加今日计划',
   create_review_cards: '准备创建复习卡',
   add_wrong_question: '准备加入错题本',
+}
+
+const titleEn: Record<ChatActionDraft['intent'], string> = {
+  create_note: 'Create a note',
+  create_goal_tasks: 'Create learning tasks',
+  add_daily_plan_items: 'Add items to the daily plan',
+  create_review_cards: 'Create review cards',
+  add_wrong_question: 'Add a mistake to the notebook',
 }
 
 const existingEditor = new Set(['create_note', 'create_goal_tasks', 'add_daily_plan_items'])
@@ -23,6 +32,8 @@ async function decide(draft: ChatActionDraft, action: 'confirm' | 'dismiss', pay
 }
 
 export function ActionDraftCards({ drafts }: { drafts: ChatActionDraft[] }) {
+  const en = useLocaleStore(s => s.locale) === 'en-US'
+  const title = en ? titleEn : titleZh
   const [changed, setChanged] = useState<Record<number, ChatActionDraft>>({})
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState<ChatActionDraft | null>(null)
@@ -42,10 +53,10 @@ export function ActionDraftCards({ drafts }: { drafts: ChatActionDraft[] }) {
     setBusy(true)
     try {
       await act(draft, action, payload)
-      if (action === 'confirm') toast.success('已按确认内容写入')
+      if (action === 'confirm') toast.success(en ? 'Saved after confirmation' : '已按确认内容写入')
       setEditing(null)
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '草案操作失败')
+      toast.error(e instanceof Error ? e.message : (en ? 'Could not update draft' : '草案操作失败'))
     } finally {
       setBusy(false)
     }
@@ -58,18 +69,18 @@ export function ActionDraftCards({ drafts }: { drafts: ChatActionDraft[] }) {
   const pending = resolved.filter(d => d.status === 'pending')
 
   return (
-    <div style={{ display: 'grid', gap: 9, margin: '12px 0' }} aria-label="写入草案">
+    <div style={{ display: 'grid', gap: 9, margin: '12px 0' }} aria-label={en ? 'Write drafts' : '写入草案'}>
       {resolved.length > 1 && pending.length > 1 && (
         <div><button type="button" disabled={busy} onClick={() => {
           setBusy(true)
           void (async () => {
             try {
               for (const item of pending) await act(item, 'confirm')
-              toast.success('已确认所有待写入草案')
-            } catch { toast.error('部分草案写入失败，请逐条核对') }
+              toast.success(en ? 'All pending drafts confirmed' : '已确认所有待写入草案')
+            } catch { toast.error(en ? 'Some drafts failed; review each one' : '部分草案写入失败，请逐条核对') }
             finally { setBusy(false) }
           })()
-        }}>全部确认（{pending.length} 项）</button></div>
+        }}>{en ? `Confirm all (${pending.length})` : `全部确认（${pending.length} 项）`}</button></div>
       )}
       {resolved.map(draft => (
         <div key={draft.id} style={{ padding: 12, borderRadius: 10, border: '1px solid var(--mx-border, #ccc)' }}>
@@ -79,12 +90,12 @@ export function ActionDraftCards({ drafts }: { drafts: ChatActionDraft[] }) {
           </p>
           {draft.status === 'pending' ? (
             <div style={{ display: 'flex', gap: 12, fontSize: 13 }}>
-              <button type="button" disabled={busy} onClick={() => void perform(draft, 'confirm')}>确认写入</button>
-              <button type="button" disabled={busy} onClick={() => openEdit(draft)}>编辑</button>
-              <button type="button" disabled={busy} onClick={() => void perform(draft, 'dismiss')}>不要</button>
+              <button type="button" disabled={busy} onClick={() => void perform(draft, 'confirm')}>{en ? 'Confirm & save' : '确认写入'}</button>
+              <button type="button" disabled={busy} onClick={() => openEdit(draft)}>{en ? 'Edit' : '编辑'}</button>
+              <button type="button" disabled={busy} onClick={() => void perform(draft, 'dismiss')}>{en ? 'Dismiss' : '不要'}</button>
             </div>
           ) : <span style={{ fontSize: 12 }}>
-            {draft.status === 'confirmed' ? '已写入' : draft.status === 'dismissed' ? '已放弃' : '已过期'}
+            {draft.status === 'confirmed' ? (en ? 'Saved' : '已写入') : draft.status === 'dismissed' ? (en ? 'Dismissed' : '已放弃') : (en ? 'Expired' : '已过期')}
           </span>}
         </div>
       ))}
@@ -103,20 +114,20 @@ export function ActionDraftCards({ drafts }: { drafts: ChatActionDraft[] }) {
         />
       )}
       {editing && !existingEditor.has(editing.intent) && (
-        <div role="dialog" aria-modal="true" aria-label="修改写入草案"
+        <div role="dialog" aria-modal="true" aria-label={en ? 'Edit write draft' : '修改写入草案'}
           style={{ border: '1px solid var(--mx-border, #bbb)', padding: 12, borderRadius: 10 }}>
-          <p>请核对并编辑草案字段，只有确认后才会写入。</p>
+          <p>{en ? 'Review and edit these fields. Nothing is saved until you confirm.' : '请核对并编辑草案字段，只有确认后才会写入。'}</p>
           <textarea style={{ width: '100%', minHeight: 180 }} value={raw}
-            onChange={e => setRaw(e.target.value)} aria-label="草案 JSON 内容" />
+            onChange={e => setRaw(e.target.value)} aria-label={en ? 'Draft JSON content' : '草案 JSON 内容'} />
           <div style={{ display: 'flex', gap: 12, marginTop: 8 }}>
             <button type="button" disabled={busy} onClick={() => {
               try {
                 const parsed = JSON.parse(raw)
                 if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error()
                 void perform(editing, 'confirm', parsed)
-              } catch { toast.error('草案格式必须是 JSON 对象') }
-            }}>确认写入修改稿</button>
-            <button type="button" disabled={busy} onClick={() => setEditing(null)}>取消</button>
+              } catch { toast.error(en ? 'Draft must be a JSON object' : '草案格式必须是 JSON 对象') }
+            }}>{en ? 'Save edited draft' : '确认写入修改稿'}</button>
+            <button type="button" disabled={busy} onClick={() => setEditing(null)}>{en ? 'Cancel' : '取消'}</button>
           </div>
         </div>
       )}

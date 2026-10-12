@@ -855,6 +855,14 @@ async def _enrich_streamed_chat_turn(
                 logger.warning('对话摘要合并任务失败: %s', safe_exception_summary(e))
 
             try:
+                from app.services.coach_chat_store import proactive_compact_conversation
+                await proactive_compact_conversation(enrich_db, user_id, conversation_id)
+                await enrich_db.commit()
+            except Exception as e:
+                await enrich_db.rollback()
+                logger.warning('后台上下文预整理失败: %s', safe_exception_summary(e))
+
+            try:
                 await _detect_and_create_wrong_questions(
                     message,
                     full_reply,
@@ -1630,6 +1638,9 @@ async def chat_send(
             # Do not share a live AsyncSession with concurrently running reads.
             # A separate per-call executor enforces the authenticated owner.
             if supports_tools:
+                from app.models.coach import CoachPreference
+                tool_round_limit = await db.scalar(select(CoachPreference.max_tool_rounds).where(
+                    CoachPreference.user_id == user_id)) or 30
                 from app.services.coach_drafts import create_action_draft
 
                 async def dispatch_coach_tool(name, args, *, call_id=None):
@@ -1647,6 +1658,7 @@ async def chat_send(
                 stream = run_turn(
                     provider=provider, messages=messages, system_prompt=system_prompt,
                     user_id=user_id, enabled_tools=enabled_tools,
+                    max_rounds=tool_round_limit,
                     execute=dispatch_coach_tool,
                     records=runtime_records,
                 )
@@ -1666,6 +1678,9 @@ async def chat_send(
             await db.rollback()
             async for chunk in durable_chunks(stream):
                 if isinstance(chunk, dict):
+                    if chunk.get('type') == 'heartbeat':
+                        yield ': ping\n\n'
+                        continue
                     # Typed process events are never appended to assistant text.
                     if chunk.get('type') == 'loop_stopped':
                         runtime_stop_reason = chunk.get('reason')
