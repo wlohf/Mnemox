@@ -227,6 +227,15 @@ class AIProviderFactory:
                                 observation_db, safe_base_url, provider.model, field)
                         await observation_db.commit()
 
+                async def _save_tools_unsupported():
+                    from app.database import async_session_maker
+                    from app.ai.model_capability_store import persist_observations
+                    async with async_session_maker() as observation_db:
+                        await persist_observations(observation_db, safe_base_url,
+                                                   provider.model, {'supports_tools': False})
+                        await observation_db.commit()
+
+                provider._on_tool_unsupported = _save_tools_unsupported
                 provider._capability_error_observer = _save_model_error
                 if provider.codec is not None:
                     provider.codec.on_error = provider.observe_request_error

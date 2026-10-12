@@ -35,13 +35,13 @@ class ToolSpec:
     description: str
     arguments: type[ToolArguments]
     permission: str = "owner_read"
-    risk_level: Literal['read_only', 'pending_write'] = 'read_only'
+    risk_level: Literal['read_only', 'pending_write', 'bounded_write'] = 'read_only'
     timeout_seconds: float = 20
     requires_confirmation: bool = False
     version: int = 1
     idempotent: bool = True
     retry_policy: str = "no_automatic_retry"
-    kind: Literal['read', 'write_draft'] = 'read'
+    kind: Literal['read', 'write_draft', 'memory_direct'] = 'read'
     label: str = ''
     result_cap: int = 8000
     parallel_safe: bool = True
@@ -163,6 +163,18 @@ COACH_READ_TOOLS.update({
     'search_memories': ToolSpec('search_memories',
         '检索自己的长期记忆，包括明确标记为未确认的推测', SearchArguments, label='查学习记忆'),
 })
+
+
+class RememberArguments(ToolArguments):
+    key: str = Field(min_length=1, max_length=100)
+    value: str = Field(min_length=1, max_length=1000)
+    category: Literal['preference', 'goal', 'weakness', 'style'] = 'preference'
+
+
+COACH_READ_TOOLS['remember'] = ToolSpec(
+    'remember', '仅当用户本条消息明确要求记住某事实时立即保存；敏感或冲突记忆等待确认',
+    RememberArguments, permission='owner_write_explicit', risk_level='bounded_write',
+    kind='memory_direct', parallel_safe=False, label='记住用户明确陈述')
 
 
 class CreateNoteArguments(ToolArguments):

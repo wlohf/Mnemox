@@ -314,6 +314,9 @@ jobs:
       - name: Run frontend tests
         run: npm test
 
+      - name: Audit English UI coverage
+        run: npm run i18n:audit
+
       - name: Build frontend
         run: npm run build
 

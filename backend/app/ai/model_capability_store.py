@@ -94,20 +94,27 @@ def classify_capability_error(exc: Exception) -> dict[str, Any]:
             pass
     lower = detail.lower()
     digits = r'([1-9][0-9,]{2,8})'
-    # Numbers must be explicitly called a maximum/supported window, not merely
-    # the invalid requested value printed in the error message.
-    maximum = re.search(r'(?:max(?:imum)?|limit|supports?\s+up\s+to|up\s+to)\s*(?:of\s+)?' + digits, lower)
-    if not maximum:
-        maximum = re.search(r'(?:max(?:imum)?\s+(?:is|allowed|supported)\s*[:=]?\s*)' + digits, lower)
-    if not maximum:
+    # Prefer the *supported* limit, never the (often larger) requested value.
+    patterns = (
+        r'valid\s+range\s+of\s+max_\w+\s+is\s*\[\s*\d+\s*,\s*' + digits + r'\s*\]',
+        r'supports?\s+at\s+most\s+' + digits + r'\s+(?:completion|output|input)\s+tokens?',
+        r'>\s*' + digits + r'\s*,\s*which\s+is\s+the\s+maximum\s+allowed',
+        r'maximum\s+context\s+length\s+is\s+' + digits + r'\s+tokens?',
+        r'(?:max(?:imum)?|limit|supports?\s+up\s+to|up\s+to)\s*(?:of\s+)?' + digits,
+        r'max(?:imum)?\s+(?:is|allowed|supported)\s*[:=]?\s*' + digits,
+    )
+    maximum = next((m for pattern in patterns if (m := re.search(pattern, lower))), None)
+    if maximum is None:
         return {}
     limit = int(maximum.group(1).replace(',', ''))
     if not 512 <= limit <= 2_000_000:
         return {}
+    # Context errors must take priority when an error mentions both requested
+    # max_tokens and the model's maximum *context* length.
+    if any(mark in lower for mark in ('maximum context length', 'context window', 'context length', 'context_length', 'input tokens')):
+        return {'context_window': limit}
     if any(mark in lower for mark in ('max_output_tokens', 'max_completion_tokens', 'max_tokens', 'output tokens', 'completion tokens')):
         return {'max_output': limit}
-    if any(mark in lower for mark in ('context window', 'context length', 'context_length', 'input tokens')):
-        return {'context_window': limit}
     return {}
 
 

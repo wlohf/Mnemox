@@ -269,6 +269,15 @@ export function useChatController(conversationId: number | null, options: ChatCo
           draftsRef.current = [...draftsRef.current.filter(d => d.id !== draft.id), draft]
           setTurn(t => ({ ...t, drafts: [...draftsRef.current] }))
         },
+        memory => {
+          if (!current()) return
+          void qc.invalidateQueries({ queryKey: ['memories'] })
+          if (memory.status === 'auto_remembered') {
+            toast.success(`已记住：${memory.value}`)
+          } else if (memory.status === 'needs_confirmation') {
+            toast.info(`记忆待确认：${memory.value}`)
+          }
+        },
       )
     } catch (error) {
       finish('interrupted', error instanceof Error ? error.message : '连接中断，请重试')

@@ -55,7 +55,7 @@ async def load_coach_history(db: AsyncSession, user_id: int, conversation_id: in
     for message in rows:
         content = message.content
         if message.id in receipt_by_id:
-            summaries = [f'{receipt.tool_name}: {receipt.result_digest} (记录 {receipt.id})'
+            summaries = [f'{receipt.result_digest}（记录 #{receipt.id}；可用 get_tool_result 展开）'
                          for receipt in receipt_by_id[message.id]]
             content += '\n\n[本轮查询记录]\n' + '\n'.join(summaries) + '\n[/本轮查询记录]'
         out.append(HistoryMessage(message.id, message.role, content))
@@ -126,9 +126,11 @@ async def tool_process_for_messages(db: AsyncSession, user_id: int, conversation
             sources = json.loads(entry.sources or '[]')
         except ValueError:
             args, sources = {}, []
+        from app.services.tool_registry import COACH_READ_TOOLS, COACH_DRAFT_TOOLS
+        spec = COACH_READ_TOOLS.get(entry.tool_name) or COACH_DRAFT_TOOLS.get(entry.tool_name)
         result[entry.message_id].append({
             'call_id': entry.call_id, 'tool': entry.tool_name,
-            'label': entry.tool_name, 'preview': str(args.get('query', ''))[:160],
+            'label': (spec.label if spec else entry.tool_name), 'preview': str(args.get('query', ''))[:160],
             'status': entry.status, 'summary': entry.result_digest,
             'duration_ms': entry.duration_ms, 'round': entry.round,
             'sources': sources if isinstance(sources, list) else [],
@@ -226,7 +228,9 @@ async def prepare_context_window(db: AsyncSession, user_id: int, conversation_id
     else:
         summary.summary = updated[:600]
         summary.covers_until_message_id = cursor
-    await db.commit()
+    # Caller owns the request transaction. Streaming chat explicitly commits
+    # this durable coverage cursor before it releases its DB session.
+    await db.flush()
     rewritten = system_prompt + '\n[较早对话的 AI 累计摘要]\n' + wrap_untrusted_context(
         '对话历史摘要', updated, source='conversation_digest') + '\n[/较早对话的 AI 累计摘要]'
     return [m.wire() for m in kept] + [current], rewritten, len(dropped)

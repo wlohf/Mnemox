@@ -89,8 +89,8 @@ def validate_public_web_url(raw: str) -> str:
     parsed = urlsplit(str(raw or '').strip())
     if parsed.scheme not in ('http', 'https') or not parsed.hostname:
         raise ValueError('只允许公网HTTP/HTTPS网址')
-    if parsed.username or parsed.password or parsed.fragment:
-        raise ValueError('网页地址不能包含身份凭证或片段')
+    if parsed.username or parsed.password:
+        raise ValueError('网页地址不能包含身份凭证')
     try:
         port = parsed.port
     except ValueError as exc:
@@ -107,7 +107,9 @@ def validate_public_web_url(raw: str) -> str:
     if literal_ip is not None and not literal_ip.is_global:
         raise ValueError('禁止内网和保留网段IP地址')
     # DNS is *also* resolved and pinned immediately before TCP connects.
-    return str(raw).strip()
+    # URL fragments are client-side anchors, never sent over HTTP. Allow links
+    # found in search results while removing the fragment before DNS/connect.
+    return parsed._replace(fragment='').geturl()
 
 
 async def validate_ai_provider_url(value: str | None) -> str:

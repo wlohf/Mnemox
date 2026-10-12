@@ -12,7 +12,7 @@ class MessagesCodec:
     def build_request(self, *, model: str, messages: list[dict], tools: list[dict],
                       profile: ModelProfile, tool_choice: str = 'auto', input_tokens: int = 0,
                       tool_tokens: int = 0, temperature: float | None = 0.7,
-                      system_prompt: str | None = None) -> dict:
+                      system_prompt: str | None = None, base_url: str = '') -> dict:
         choice = tool_choice_value(tool_choice)
         if any(block.get('type') in ('tool_use', 'tool_result')
                for msg in messages for block in (msg.get('content') if isinstance(msg.get('content'), list) else []) if isinstance(block, dict)) and not tools:
@@ -38,7 +38,7 @@ class MessagesCodec:
                     continue
                 break
         body = {'model': model, 'messages': wire_messages, 'stream': True,
-                **request_parameters(self.protocol, model, temperature, budget.output_limit)}
+                **request_parameters(self.protocol, model, temperature, budget.output_limit, base_url=base_url)}
         if system_prompt:
             body['system'] = [{'type': 'text', 'text': system_prompt, 'cache_control': {'type': 'ephemeral'}}] if profile.prompt_cache == 'anthropic' else system_prompt
         if tools:

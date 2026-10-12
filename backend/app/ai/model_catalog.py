@@ -24,6 +24,40 @@ CATALOG = (
     CatalogEntry(r'(?i)(?:^|[/])claude-haiku-4[.-]5(?:[.-]|$)', 200_000, 64_000, 'anthropic', True),
     # https://platform.openai.com/docs/models/gpt-5
     CatalogEntry(r'(?i)(?:^|[/])gpt-5(?:[.-]|$)', 400_000, 128_000, 'auto', True),
+    # Older Anthropic generations have smaller default output ceilings.
+    # https://platform.claude.com/docs/en/about-claude/models/overview
+    CatalogEntry(r'(?i)(?:^|[/])claude-(?:sonnet|opus)-4(?:[-.]0)?(?:[-.]|$)', 200_000, 64_000, 'anthropic', True),
+    CatalogEntry(r'(?i)(?:^|[/])claude-opus-4[-.]1(?:[-.]|$)', 200_000, 32_000, 'anthropic', True),
+    # Legacy Claude 3.7 Sonnet had a 64k default output limit (retired on
+    # Claude's own API in Feb 2026; some third-party relays still expose it).
+    CatalogEntry(r'(?i)(?:^|[/])claude-3[-.]7[-.]sonnet(?:[-.]|$)', 200_000, 64_000, 'anthropic', True),
+    CatalogEntry(r'(?i)(?:^|[/])claude-(?:3|3[.-]5)[-.](?:opus|sonnet|haiku)(?:[-.]|$)', 200_000, 8_192, 'anthropic', True),
+    # https://platform.openai.com/docs/models/gpt-4o
+    # https://platform.openai.com/docs/models/gpt-4.1
+    CatalogEntry(r'(?i)(?:^|[/])gpt-4o(?:[-.]|$)', 128_000, 16_384),
+    CatalogEntry(r'(?i)(?:^|[/])gpt-4[.-]1(?:[-.]|$)', 1_047_576, 32_768),
+    CatalogEntry(r'(?i)(?:^|[/])(?:o1|o3|o4-mini)(?:[-.]|$)', 200_000, 100_000, 'auto', True),
+    # Legacy DeepSeek IDs (the official DeepSeek V4 API uses newer IDs/limits).
+    # https://api-docs.deepseek.com/quick_start/pricing
+    CatalogEntry(r'(?i)(?:^|[/])deepseek-(?:chat|reasoner)(?:[-.]|$)', 64_000, 8_192, 'auto', True),
+    CatalogEntry(r'(?i)(?:^|[/])deepseek-v3(?:[.-]|$)', 128_000, 8_192, 'auto', True),
+    # https://help.aliyun.com/zh/model-studio/qwen-plus
+    # https://help.aliyun.com/zh/model-studio/qwen-max
+    CatalogEntry(r'(?i)(?:^|[/])qwen-plus(?:[-.]|$)', 1_000_000, 32_768, 'auto', True),
+    CatalogEntry(r'(?i)(?:^|[/])qwen-max(?:[-.]|$)', 32_768, 8_192),
+    CatalogEntry(r'(?i)(?:^|[/])qwen-turbo(?:[-.]|$)', 131_072, 8_192),
+    # https://ai.google.dev/gemini-api/docs/models
+    CatalogEntry(r'(?i)(?:^|[/])gemini-2[.-]0(?:[-.]|$)', 1_048_576, 8_192),
+    CatalogEntry(r'(?i)(?:^|[/])gemini-2[.-]5(?:[-.]|$)', 1_048_576, 65_536, 'auto', True),
+    CatalogEntry(r'(?i)(?:^|[/])gemini-3(?:[.-]|$)', 1_048_576, 65_536, 'auto', True),
+    # Narrow conservative ceilings for relay-exposed Kimi/GLM/Grok families.
+    # Endpoint observations override these estimates; no wildcard model match.
+    CatalogEntry(r'(?i)(?:^|[/])kimi-k2(?:[-.]|$)', 131_072, 16_384, 'auto', True),
+    CatalogEntry(r'(?i)(?:^|[/])moonshot-v1-8k(?:[-.]|$)', 8_192, 4_096),
+    CatalogEntry(r'(?i)(?:^|[/])moonshot-v1-32k(?:[-.]|$)', 32_768, 8_192),
+    CatalogEntry(r'(?i)(?:^|[/])glm-4[.-]5(?:[-.]|$)', 128_000, 8_192, 'auto', True),
+    CatalogEntry(r'(?i)(?:^|[/])grok-3(?:[-.]|$)', 131_072, 16_384),
+    CatalogEntry(r'(?i)(?:^|[/])grok-4(?:[-.]|$)', 256_000, 16_384, 'auto', True),
 )
 
 

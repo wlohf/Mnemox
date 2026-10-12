@@ -12,13 +12,13 @@ class ResponsesCodec:
     def build_request(self, *, model: str, messages: list[dict], tools: list[dict],
                       profile: ModelProfile, tool_choice: str = 'auto', input_tokens: int = 0,
                       tool_tokens: int = 0, temperature: float | None = 0.7,
-                      supported_optional: set[str] | None = None) -> dict:
+                      supported_optional: set[str] | None = None, base_url: str = '') -> dict:
         choice = tool_choice_value(tool_choice)
         budget = compute_budget(profile, input_tokens=input_tokens, tool_tokens=tool_tokens)
         if budget.output_limit <= 0:
             raise ValueError('No output tokens fit in the model context')
         body = {'model': model, 'input': messages, 'stream': True,
-                **request_parameters(self.protocol, model, temperature, budget.output_limit)}
+                **request_parameters(self.protocol, model, temperature, budget.output_limit, base_url=base_url)}
         optional = {'store', 'include'} if supported_optional is None else supported_optional
         if 'store' in optional:
             body['store'] = False
@@ -75,7 +75,9 @@ class ResponsesCodec:
         while True:
             emitted = False
             try:
-                async with client.responses.stream(**options) as streaming:
+                # The SDK streams by virtue of responses.stream(); passing the
+                # REST body field `stream` as a Python keyword raises TypeError.
+                async with client.responses.stream(**{k: v for k, v in options.items() if k != 'stream'}) as streaming:
                     async for event in streaming:
                         event_dict = event.model_dump(exclude_none=True) if hasattr(event, 'model_dump') else event
                         for normalized in assembler.accept(self.parse_event(event_dict)):

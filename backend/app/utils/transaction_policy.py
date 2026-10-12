@@ -26,6 +26,26 @@ class TransactionOwner:
 
 
 TRANSACTION_OWNERS: dict[str, TransactionOwner] = {
+    "app.services.coach_remember.remember_direct_statement": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Uses an independent owned conversation session to atomically save an explicitly requested evidence-backed memory and its review audit before returning a tool result.",
+    ),
+    "app.services.coach_chat_store.persist_tool_receipts": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Uses an independent short session to durably commit completed or interrupted tool receipts after the chat streaming response has released its request transaction.",
+    ),
+    "app.services.coach_drafts.create_action_draft": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Owns a separate user-scoped transaction to persist pending tool proposals before emitting draft_created, without modifying any domain learning records.",
+    ),
+    "app.services.coach_drafts.decide_action_draft": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Explicit authenticated confirmation owns the locked proposal and its domain changes in one atomic transaction, preventing repeated writes on retry.",
+    ),
+    "app.services.coach_idle_digest_worker.run_idle_digest_iteration": TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        "Owns an independent PostgreSQL advisory-lock transaction per idle conversation; commits a completed digest cursor and facts together after inference succeeds.",
+    ),
     "app.services.agent_memory_learning_service.run_agent_memory_learning_if_due": TransactionOwner(
         TransactionOwnerKind.INDEPENDENT_WORKER,
         "Owns a separate short session for scheduled learning and commits its checkpoint before releasing the per-user lock; never commits the caller session.",

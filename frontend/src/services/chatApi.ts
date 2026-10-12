@@ -135,6 +135,7 @@ export async function sendMessageStream(
   onWebSearchNotice?: (notice: string) => void,
   onToolProcess?: (event: ToolProcessEntry & { type: string; reason?: string }) => void,
   onDraftCreated?: (draft: ChatActionDraft) => void,
+  onMemoryCreated?: (memory: { id: number; status: string; value: string }) => void,
 ): Promise<void> {
   const session = captureApiSession()
   try {
@@ -247,6 +248,14 @@ export async function sendMessageStream(
           }
           if (parsed.type === 'web_search_results') {
             onWebSearchResults?.((parsed.results || []) as WebSearchResult[])
+            continue
+          }
+          if (parsed.type === 'tool_fallback_notice' && parsed.message) {
+            onWebSearchNotice?.(String(parsed.message))
+            continue
+          }
+          if (parsed.type === 'memory_created' && parsed.memory) {
+            onMemoryCreated?.(parsed.memory)
             continue
           }
           if (parsed.type === 'web_search_notice' && parsed.message) {

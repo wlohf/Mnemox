@@ -1452,7 +1452,9 @@ async def chat_send(
             '近期对话线索', recent, source='recent_conversations') + '\n[/最近其他学习对话]'
     system_prompt += ('\n需要个人学习数据时优先用只读工具查询，不得编造。'
                       '使用未确认记忆时必须表明未经用户确认；没有查询结果时说不知道。'
-                      '写入学习数据只能生成待确认草案，用户点击确认前绝不写入。')
+                      '新增笔记、目标、计划、错题等只能生成待确认草案。'
+                      '用户明确以“记住…”提出要求时，可调用 remember 即时记录原话；'
+                      '敏感或冲突信息仍需用户确认，绝不替用户编造记忆。')
 
     # 构建用户消息（支持图片）
     if body.image_data and len(body.image_data) > 0:
@@ -1486,6 +1488,10 @@ async def chat_send(
     messages, system_prompt, compacted_messages = await prepare_context_window(
         db, current_user.id, body.conversation_id, history_rows,
         messages[-1], system_prompt, provider)
+    if compacted_messages:
+        # The streaming request rolls back its read session before yielding;
+        # commit only the successfully generated digest coverage checkpoint.
+        await db.commit()
     system_prompt, messages, context_bundle = _finalize_chat_context(system_prompt, messages, provider, context_builder)
     selected_sources = {item.source for item in context_bundle.items}
     note_context_hits = [hit for hit in note_context_hits if f"note:{hit.id}" in selected_sources]
@@ -1644,6 +1650,10 @@ async def chat_send(
                 from app.services.coach_drafts import create_action_draft
 
                 async def dispatch_coach_tool(name, args, *, call_id=None):
+                    if name == 'remember':
+                        from app.services.coach_remember import remember_direct_statement
+                        return await remember_direct_statement(
+                            user_id, body.conversation_id, str(body.turn_id), args)
                     if name in COACH_DRAFT_TOOLS:
                         if not call_id:
                             raise ValueError('tool_call_id_missing')

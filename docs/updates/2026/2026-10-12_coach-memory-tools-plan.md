@@ -759,3 +759,101 @@ async def run_turn(codec, profile, state, tools, limits, emit) -> TurnResult
 - `AIProviderFactory` 用户级路由可能绑定 `chat_main`，只设置 `is_active` 不保证教练用到新模型；快速连接时须同步将主路由指向新供应商。
 - `AI_SETUP_GUIDE_*` 等部署选项当前不存在；本批默认留空、公开配置隐藏营销卡片；只有部署者显式配置才显示。
 - 模糊 `sk-` Key 若依方案直接跨多家外部供应商探测，可能把凭证提交给不相关的厂商。优先明确前缀或用户填写的 Base URL；不确定时必须要求用户手选或显式确认，避免无提示泄露密钥。
+
+## 15. 10-12 复核结果（代码 `aa6df84`，推广前必须修完）
+
+**怎么查的**：
+- 全量测试：后端 1179 项通过、55 项跳过、**1 项失败**；前端 483 项通过，类型检查、lint、构建都通过。
+- 自写的严格假服务器：用**真实的 OpenAI SDK 和 httpx** 加本机 HTTP，按各家真实规则和真实报错格式校验请求，直接驱动 `run_turn`。已提交的测试都是注入假数据流，绕过了 SDK 和 HTTP，所以下面 P0 的问题没有被发现。
+- 隔离实例全链路：临时 SQLite 加 uvicorn，没碰线上。依次走了注册、示例数据、配置供应商、两轮对话（查询工具 + 写入草案）、刷新恢复、重复确认、跨用户访问。
+- 脚本在 `output/s-verify-20261012/`（不进 git）：`strict_e2e.py`、`responses_e2e.py`、`full_e2e.py`。在 `backend/` 下用 `venv/bin/python ../output/s-verify-20261012/<脚本>` 运行。**修完后三个脚本必须全部通过**，并且要改写成仓库里的正式测试：用本机严格服务器加真实 SDK，不用注入的数据流。
+
+**已确认正常的**：
+- 三种协议的回放：Claude 带签名的思考块；Responses 的推理项排在函数调用前面一起回传。
+- 最后一轮仍然声明工具，并设为 `none`。§1 第 9 个问题已修好。
+- 30 轮上限（31 次请求，最后一次不调用工具）。
+- 历史只从数据库读，前端伪造的 history 被忽略。
+- 工具过程刷新后能恢复。
+- 下一轮带上工具记录。
+- 草案确认前不写入，重复确认只写一次。
+- 其他用户读不到对话、也确认不了草案。
+- `fetch_url` 的内网防护。
+- 记忆分级规则。
+
+### P0：不修的话，大部分用户第一条消息就失败
+
+1. **Responses 协议完全不可用**。
+   - 现象：`codecs/responses.py` 把 `stream: True` 放进请求体，再传给 `client.responses.stream(**options)`，SDK（3.20.0，旧版也一样）直接抛出 `TypeError: unexpected keyword argument 'stream'`。
+   - 影响：所有官方 OpenAI Key（「粘贴即用」把 `sk-proj-` 识别为 Responses）的教练对话都会失败。
+   - 修法：调用 `responses.stream()` 前去掉 `stream`。复核时在测试脚本里临时去掉它，完整流程就通过了。
+
+2. **输出上限 128k 被原样声明给所有不在目录里的模型，失败后不会恢复**。
+   - 目录（`model_catalog.py`）里只有 Claude 4.5 及以上和 gpt-5。其余模型都声明 `max_tokens=128000`。实测在 DeepSeek 风格（上限 8192）、GPT-4o 风格（上限 16384）、Claude Sonnet 4（上限 64000）的严格服务器上，第一条消息都是 400。
+   - 无法自愈的三个原因：
+     - 工具循环的请求绕过了 `request_with_parameter_retry`，没有任何重试；
+     - 编解码器调用 `request_parameters(...)` 时没传 `base_url`，所以之前学到的「不支持的参数」也用不上；
+     - `classify_capability_error` 对真实报错格式全部返回空，学不到上限。实测了四种格式：
+       - DeepSeek：`valid range of max_tokens is [1, 8192]`
+       - OpenAI：`supports at most 16384 completion tokens`
+       - Anthropic：`max_tokens: 128000 > 64000, which is the maximum allowed …`
+       - OpenAI：`maximum context length is 128000 tokens`
+   - 修法：
+     1. 编解码器的请求走同一个「失败一次 → 学习 → 重试一次 → 持久化」的包装，前提是还没有输出任何内容。至少覆盖 `max_tokens` 过大、上下文过大、不支持的参数（含 temperature）三类。
+     2. `request_parameters` 传入 `base_url`。
+     3. 识别规则至少覆盖上面四种格式，并补成测试用例。
+     4. 目录补充常见家族，数值按官方文档：DeepSeek、通义、GPT-4o / 4.1、o 系列、Gemini 2.x / 3、Claude 3.x / 4.0 / 4.1、Grok、Kimi、GLM。
+   - 用户的决定不变：默认上限仍是 128k，只是「声明值超过模型能力时自动降下来并记住」。
+
+3. **端点不支持工具时，每条消息都失败**。
+   - 旧代码会记住「不支持」并改走普通对话；新的工具循环直接把 400 抛给用户，下一条消息照样失败。
+   - 修法：第一轮在还没有输出时，识别出「不支持工具」的 400 → 持久化 `supports_tools=false` → 本次改走「先检索」流程，并给前端一个提示事件。
+
+### P1
+
+4. **CI 会红**：`tests/test_transaction_ownership_architecture.py` 失败。下面 5 处服务函数内部提交了事务，但没有登记：
+   - `coach_chat_store.persist_tool_receipts`、`coach_chat_store.prepare_context_window`；
+   - `coach_drafts.create_action_draft`、`coach_drafts.decide_action_draft`；
+   - `coach_idle_digest_worker.run_idle_digest_iteration`。
+
+   按该测试的规则登记理由。其中 `prepare_context_window` 在请求中途提交了请求自己的会话，要重点说明理由，或者改成由调用方提交。
+5. **英文缺失翻译从 27 条涨到 84 条**。其中 `ConnectAIPanel` 占 27 条，它在新手引导里，属于 Q3「前 3 分钟必须英文干净」的页面。其余主要在 `AISection`（21 条）、`SystemSection`（9 条）、`ActionDraftCards`（7 条）。按 §9 的要求补齐，并把 `i18n:audit` 加进 CI。
+6. **Claude 工具循环出错时看不到原因**：`turn_runtime._messages_http_stream` 在 `raise_for_status()` 之前没有 `await response.aread()`。实测用户只能看到「400 Bad Request」，看不到上游给出的原因。这是 F4 在新路径上的回退。
+
+### P2
+
+7. **带进下一轮的工具记录没有内容**。现在是「search_wrong_questions: search_wrong_questions: 已返回结果 (记录 1)」：工具名重复，而且没有任何事实。§7.4 要求按工具生成带要点的摘要，例如「错题 3 条：#12 定积分换元…」。现在模型要先调用 `get_tool_result` 才知道上一轮查到了什么。
+8. 刷新后，中文界面的查询过程显示英文工具名。`tool_process_for_messages` 把 `label` 设成了 `tool_name`，应该用注册表里的 `label`。
+9. 没有实现 `remember` 工具。用户说「记住……」后，要等摘要任务才生效：每 4 轮或 8k token 一次；闲置扫描只在 PostgreSQL 上运行，桌面版 SQLite 没有。
+10. `compact_plain_history_with_ai` 用 `'\\n'.join`，拼出来的是字面的反斜杠 n，不是换行。
+11. `fetch_url` 遇到带 `#片段` 的网址直接拒绝。搜索结果里常有这类网址，应该去掉片段后再读。
+12. 工具阶段 5 分钟的计时包含了模型思考时间，而方案写的是工具阶段。可以接受，但要在文档里写清楚。
+
+**修完后的验收**：
+- 上面三个脚本全部通过；
+- 后端全量测试无失败；
+- `i18n:audit` 不超过 27 条（Q3 的范围内为 0）；
+- 再按 §12 用真实 Key 验收。
+
+### §15 实施与复验记录（2026-10-12，修复 P0→P1→P2）
+
+- **P0-1 Responses**：`ResponsesCodec.stream` 传入 SDK 时剔除 REST-only 的 `stream` 字段，保留 wire 体原样语义；正式 HTTP 测试真实运行 OpenAI SDK 3.20.0，验证签名推理项与函数调用次序。
+- **P0-2 模型能力**：为三编解码器传入真实 `base_url` 作为参数兼容性缓存键；工具循环在**没有收到任何模型事件**时允许一次 400 更正/重试，调用原有观察器持久化上限和不支持的参数；补四种上游报错识别并扩充精确型号目录。128k 仍为全局输出上限，实际请求受到模型/来源上限约束。Claude 3.7 的旧 64k 输出上限仅用于仍在第三方中转可用的历史模型。
+- **P0-3 无工具模型**：首轮明确的 `tools` 400 将 `supports_tools=false` 写入能力表并记入进程缓存，使用有权限的只读工具最多预检索两次后按普通对话重试，前端收到 `tool_fallback_notice`；不会把猜测的工具错误误判为不支持。
+- **P1-4 事务**：新增四个服务提交所有权登记；`prepare_context_window` 改为 `flush`，由 `chat_send` 在释放/回滚流式请求会话前提交成功的摘要游标；另登记了 P2 `remember_direct_statement` 的独立事务。
+- **P1-5 国际化**：补齐当前审计发现的 84 条及新增的 2 条；`npm run i18n:audit` **缺失 0 条**（阈值 ≤27，新手引导 0）。将该命令加入 `.github/workflows/ci.yml` 的 frontend job。
+- **P1-6 Claude 报错**：`_messages_http_stream` 对 400/其他 HTTP 错误先 `await response.aread()` 再抛出，保留上游 JSON 详情供判断，避免仅显示 HTTP 状态。
+- **P2-7/8**：跨轮工具摘要保留错题编号、标题、前三条事实与数量，缓存命中保留原有摘要和来源；移除重复工具名称；重开历史 UI 标签使用注册表中文描述。
+- **P2-9 remember**：增加带严格参数 Schema 的 `remember` 工具；只接受当前有所有权的原始用户消息，需明确「记住……」意图和原文逐字证据，拒绝模型编造/否定语句；非敏感无冲突可直接记录，敏感/冲突进入确认并发出 `memory_created` SSE，保留记忆审计。此工具不授予任意领域写入权限。
+- **P2-10/11**：历史 AI 摘要输入用真正 `\n` 分隔，不再发文字反斜杠；`fetch_url` 公网 URL 允许 `#fragment` 并在安全验证后剥离，仍拒绝私网和内网。
+- **P2-12 时间口径**：当前 300 秒限制按**整个工具调用循环的墙钟时间**计算，包含模型生成/思考、工具执行、网络等待，并非仅统计工具函数自身的执行时间。目的为限制请求总耗时；如果以后需要单独累计工具用时，应另设独立指标与测试。
+
+**正式仓库测试**：
+
+- `backend/tests/test_coach_sdk_http_e2e.py`：真实 OpenAI SDK、127.0.0.1 严格 Uvicorn 端点，Chat Completions、Responses 和 Claude 专用 httpx；无 `stream_transport` 注入；保留签名 thinking/加密 reasoning 的协议复核。
+- `backend/tests/test_coach_full_http_e2e.py`：真实 Uvicorn 隔离 FastAPI 应用 + 新建临时 SQLite + 本机模型 HTTP 服务；覆盖注册、模型配置、真实 SDK 工具请求、数据库历史重读、草案确认幂等和跨用户拒绝。
+- `backend/tests/test_coach_remember_s15.py` 与 `backend/tests/test_coach_s15_regressions.py`：记忆证据/敏感性、模型 400 错误解析、目录上限、工具摘要和网址片段。
+- 原始 `output/s-verify-20261012/` 三脚本保持原样，最终复跑均成功；正式仓库测试由 pytest 自动在 CI 运行。
+
+**最终验收**：后端按全量 `tests/test_*.py` 文件四组执行（避免环境单次命令超时），分别 `319/316/297/280` 通过、`4/31/4/5` 跳过，合计 **1212 passed, 44 skipped, 0 failed**，另外 205 subtests 通过；前端 Vitest **483/483**，TypeScript/生产构建、ESLint 均通过；国际化缺失 **0**。模型目录的最终逐项校正另由专项 HTTP/目录回归复验；完整四组结果记录位于服务器 `/tmp/s15-backend-group-{0,1,2,3}.log`。
+
+**发布范围**：只提交 Git，不部署、不迁移生产库、不 push；真实外部提供商 Key 的 §12 用户验收与恢复的真实 PostgreSQL 副本升级演练仍是独立上线前工作，不以本机严格测试冒充真实公网联调。
