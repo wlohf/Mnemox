@@ -88,7 +88,7 @@ function enhanceChatErrorMessage(error: string) {
  */
 export async function sendMessageStream(
   message: string,
-  history: ChatMessage[],
+  _history: ChatMessage[],
   onChunk: (chunk: string) => void,
   onDone: () => void,
   onError: (error: string) => void,
@@ -116,7 +116,6 @@ export async function sendMessageStream(
     const payload: any = {
       turn_id: crypto.randomUUID(),
       message,
-      history: history.map(m => ({ role: m.role, content: m.content })),
     }
     if (materialIds && materialIds.length > 0) {
       payload.material_ids = materialIds

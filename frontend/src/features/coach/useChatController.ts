@@ -49,11 +49,7 @@ const WRITE_TRIGGERS = [
 ]
 export const shouldCheckAgentWrite = (text: string) => WRITE_TRIGGERS.some(t => text.includes(t))
 
-/** Prior turns sent as model context: the latest ones, never a failed (empty) reply. */
-export const HISTORY_LIMIT = 100
-export const chatHistory = (messages: ChatMessage[], limit = HISTORY_LIMIT): ChatMessage[] =>
-  messages.filter(m => m.content.trim()).slice(-limit)
-
+/** The server builds prior context from the authenticated conversation ID. */
 function studySessionId(): number | undefined {
   try {
     const raw = localStorage.getItem('study_active_session_id')
@@ -195,7 +191,6 @@ export function useChatController(conversationId: number | null, options: ChatCo
     processRef.current = []
     stopReasonRef.current = undefined
     let acc = ''
-    const history = chatHistory(opts.history ?? messagesRef.current)
     const user: ChatMessage = { role: 'user', content: text, image_data: opts.images?.length ? opts.images : undefined }
     const outgoing = [...(opts.replace ?? messagesRef.current), user]
     messagesRef.current = outgoing
@@ -234,7 +229,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
         }).then(() => { if (current()) void qc.invalidateQueries({ queryKey: qk.coachNudges }) })
       }
       await sendMessageStream(
-        text, history,
+        text, [],
         chunk => { if (current()) { acc += chunk; setStreaming(acc) } },
         () => finish('completed'),
         error => finish('interrupted', error),

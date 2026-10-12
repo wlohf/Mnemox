@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from typing import Any, Optional, List
 
 from app.database import get_db
-from app.models.chat import ChatConversation, ChatMessage
+from app.models.chat import ChatConversation, ChatMessage, ChatToolCall, ChatTurn
 from app.auth import get_current_user
 from app.models.user import User
 from app.utils.pydantic_compat import provided_model_fields
@@ -72,6 +72,8 @@ class MessageOut(BaseModel):
     image_data: Optional[List[str]] = None
     status: str = "completed"
     turn_id: Optional[str] = None
+    process: List[dict] = []
+    stop_reason: Optional[str] = None
     created_at: str
 
     model_config = {"from_attributes": True}
@@ -226,6 +228,15 @@ async def get_conversation(
         select(func.count(ChatMessage.id)).where(ChatMessage.conversation_id == conversation_id)
     )
     total_messages = count_result.scalar() or 0
+    from app.services.coach_chat_store import tool_process_for_messages
+    process_by_message = await tool_process_for_messages(db, current_user.id, conversation_id, messages)
+    turn_ids = [m.turn_id for m in messages if m.role == 'assistant' and m.turn_id]
+    stopped = {}
+    if turn_ids:
+        turns = (await db.scalars(select(ChatTurn).where(
+            ChatTurn.user_id == current_user.id, ChatTurn.conversation_id == conversation_id,
+            ChatTurn.id.in_(turn_ids)))).all()
+        stopped = {item.id: item.stop_reason for item in turns if item.stop_reason}
 
     return {
         "id": conv.id,
@@ -242,6 +253,8 @@ async def get_conversation(
                 "content": m.content,
                 "image_data": _parse_message_image_data(m.image_data),
                 "status": m.status, "turn_id": m.turn_id,
+                "process": process_by_message.get(m.id, []),
+                "stop_reason": stopped.get(m.turn_id),
                 "created_at": str(m.created_at or ""),
             }
             for m in messages
@@ -375,20 +388,42 @@ async def fork_conversation(
         user_id=current_user.id,
         title=body.title or f"{source.title or '新对话'} 的分支",
         project_id=source.project_id,
-        summary=source.summary if body.up_to_index is None else None,
+        # Forked histories need their own digest cursor; never reuse a summary
+        # which may cover messages not present in this branch.
+        summary=None,
     )
     db.add(fork)
     await db.flush()
 
+    forked_messages = []
     for msg in messages_to_copy:
-        db.add(ChatMessage(
+        copy = ChatMessage(
             conversation_id=fork.id,
             role=msg.role,
             content=msg.content,
             image_data=msg.image_data,
             status=msg.status,
-        ))
+        )
+        db.add(copy)
+        forked_messages.append((msg, copy))
 
+    await db.flush()
+    mapping = {original.id: clone.id for original, clone in forked_messages}
+    if mapping:
+        original_receipts = (await db.scalars(select(ChatToolCall).where(
+            ChatToolCall.user_id == current_user.id,
+            ChatToolCall.conversation_id == conversation_id,
+            ChatToolCall.message_id.in_(mapping.keys())))).all()
+        for receipt in original_receipts:
+            db.add(ChatToolCall(
+                user_id=current_user.id, conversation_id=fork.id,
+                message_id=mapping[receipt.message_id],
+                turn_id=f'fork-{fork.id}-{receipt.message_id}',
+                call_id=receipt.call_id, round=receipt.round, call_index=receipt.call_index,
+                tool_name=receipt.tool_name, args=receipt.args, status=receipt.status,
+                result_text=receipt.result_text, result_digest=receipt.result_digest,
+                sources=receipt.sources, draft_id=None, duration_ms=receipt.duration_ms,
+            ))
     await db.flush()
     await db.refresh(fork)
     return {

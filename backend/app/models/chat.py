@@ -1,5 +1,5 @@
 """AI 对话相关模型：项目、对话、消息"""
-from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, ForeignKey, Index
+from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, ForeignKey, Index, UniqueConstraint
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.database import Base
@@ -70,6 +70,34 @@ class ChatMessage(Base):
     conversation = relationship("ChatConversation", back_populates="messages")
 
 
+class ChatToolCall(Base):
+    """Durable per-owner receipts for one model-invoked tool step."""
+    __tablename__ = "chat_tool_calls"
+    __table_args__ = (
+        UniqueConstraint("user_id", "conversation_id", "turn_id", "call_id",
+                         name="uq_chat_tool_call_turn"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    conversation_id = Column(Integer, ForeignKey("chat_conversations.id", ondelete="CASCADE"),
+                             nullable=False, index=True)
+    message_id = Column(Integer, ForeignKey("chat_messages.id", ondelete="SET NULL"), nullable=True, index=True)
+    turn_id = Column(String(64), nullable=False)
+    call_id = Column(String(128), nullable=False)
+    round = Column(Integer, nullable=False)
+    call_index = Column(Integer, nullable=False)
+    tool_name = Column(String(80), nullable=False)
+    args = Column(Text, nullable=False, default="{}")
+    status = Column(String(20), nullable=False)
+    result_text = Column(Text, nullable=False, default="")
+    result_digest = Column(String(300), nullable=False, default="")
+    sources = Column(Text, nullable=False, default="[]")
+    draft_id = Column(Integer, nullable=True)
+    duration_ms = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, server_default=func.now())
+
+
 class ChatTurn(Base):
     """Durable stream identity; progress is committed before its SSE payload."""
     __tablename__ = "chat_turns"
@@ -79,4 +107,5 @@ class ChatTurn(Base):
     study_session_id = Column(Integer, ForeignKey("study_sessions.id", ondelete="CASCADE"))
     request_hash = Column(String(64), nullable=False)
     status = Column(String(20), nullable=False)
+    stop_reason = Column(String(24), nullable=True)
     updated_at = Column(DateTime, nullable=False)

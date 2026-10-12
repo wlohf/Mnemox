@@ -17,6 +17,7 @@ class ConversationSummary(Base):
     key_points = Column(Text, comment="JSON 列表，关键点")
     todo_items = Column(Text, comment="JSON 列表，后续待办")
     message_count = Column(Integer, default=0, comment="摘要时的消息数")
+    covers_until_message_id = Column(Integer, nullable=True, comment="累计摘要完整覆盖的最后一条消息 ID")
     last_message_at = Column(DateTime, comment="摘要时最后一条消息时间")
     created_at = Column(DateTime, server_default=func.now(), comment="创建时间")
     questions_asked = Column(Text, comment="JSON: 用户提出的关键问题")

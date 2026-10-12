@@ -1401,7 +1401,10 @@ async def chat_send(
         memory_indicators = await get_relevant_memories(db, topic=body.message, limit=5, user_id=current_user.id)
     except Exception:
         memory_indicators = []
-    messages = _history_messages(body.history)
+    from app.services.coach_chat_store import load_coach_history, prepare_context_window
+    history_rows = await load_coach_history(db, current_user.id, body.conversation_id,
+                                            exclude_turn_id=str(body.turn_id))
+    messages = [entry.wire() for entry in history_rows]
 
     # 构建用户消息（支持图片）
     if body.image_data and len(body.image_data) > 0:
@@ -1432,6 +1435,9 @@ async def chat_send(
             detail=f"无法创建 AI 提供商：{format_ai_provider_error(e)}",
         )
 
+    messages, system_prompt, compacted_messages = await prepare_context_window(
+        db, current_user.id, body.conversation_id, history_rows,
+        messages[-1], system_prompt, provider)
     system_prompt, messages, context_bundle = _finalize_chat_context(system_prompt, messages, provider, context_builder)
     selected_sources = {item.source for item in context_bundle.items}
     note_context_hits = [hit for hit in note_context_hits if f"note:{hit.id}" in selected_sources]
@@ -1450,6 +1456,7 @@ async def chat_send(
         )
 
     request_hash = chat_request_hash(body)
+    runtime_records: list[dict] = []
     progress = await save_chat_progress(body=body, user_id=user_id, request_hash=request_hash)
 
     async def durable_chunks(source):
@@ -1520,6 +1527,9 @@ async def chat_send(
                 yield f"data: {json.dumps({'error': '该请求已提交但回复未完成，请查看历史记录后发起新的提问。'}, ensure_ascii=False)}\n\n"
             return
         finished = False
+        runtime_stop_reason = None
+        if compacted_messages:
+            yield f"data: {json.dumps({'type': 'context_compacted', 'summarized_messages': compacted_messages}, ensure_ascii=False)}\n\n"
         # 先发送自动命中的资料信息（标题匹配 + 项目资料 + 读取资料库意图）
         merged_detected = []
         seen_ids = set()
@@ -1579,7 +1589,6 @@ async def chat_send(
             # Do not share a live AsyncSession with concurrently running reads.
             # A separate per-call executor enforces the authenticated owner.
             if supports_tools:
-                runtime_records: list[dict] = []
                 stream = run_turn(
                     provider=provider, messages=messages, system_prompt=system_prompt,
                     user_id=user_id, enabled_tools=enabled_tools,
@@ -1603,7 +1612,9 @@ async def chat_send(
             await db.rollback()
             async for chunk in durable_chunks(stream):
                 if isinstance(chunk, dict):
-                    # Notice and sources are protocol events, never assistant text.
+                    # Typed process events are never appended to assistant text.
+                    if chunk.get('type') == 'loop_stopped':
+                        runtime_stop_reason = chunk.get('reason')
                     yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
                 else:
                     data = json.dumps({"content": chunk}, ensure_ascii=False)
@@ -1639,6 +1650,10 @@ async def chat_send(
                     full_reply=full_reply,
                     user_id=user_id,
                 )
+                from app.services.coach_chat_store import persist_tool_receipts
+                await persist_tool_receipts(user_id, body.conversation_id,
+                                            str(body.turn_id), runtime_records,
+                                            stop_reason=runtime_stop_reason)
             except Exception:
                 error_data = json.dumps(
                     {"error": "AI 回复已生成，但消息保存失败。请重试，本次回复未确认持久化。"},
@@ -1677,6 +1692,15 @@ async def chat_send(
                             request_hash=request_hash)
                     except Exception as exc:
                         logger.warning("保存聊天中断状态失败: %s", safe_exception_summary(exc))
+                if runtime_records or runtime_stop_reason:
+                    from app.services.coach_chat_store import persist_tool_receipts
+                    with anyio.move_on_after(5, shield=True):
+                        try:
+                            await persist_tool_receipts(user_id, body.conversation_id,
+                                                        str(body.turn_id), runtime_records,
+                                                        stop_reason=runtime_stop_reason)
+                        except Exception as exc:
+                            logger.warning('保存已执行的工具记录失败: %s', safe_exception_summary(exc))
 
     return StreamingResponse(
         event_stream(),
@@ -1748,7 +1772,10 @@ async def chat_send_sync(
     except Exception:
         logger.warning("构建同步对话笔记上下文失败")
 
-    messages = _history_messages(body.history)
+    from app.services.coach_chat_store import load_coach_history, prepare_context_window
+    history_rows = await load_coach_history(db, current_user.id, body.conversation_id,
+                                            exclude_turn_id=str(body.turn_id))
+    messages = [entry.wire() for entry in history_rows]
     messages.append({"role": "user", "content": body.message})
 
     try:
@@ -1767,6 +1794,9 @@ async def chat_send_sync(
             detail=f"无法创建 AI 提供商：{format_ai_provider_error(e)}",
         )
 
+    messages, system_prompt, _ = await prepare_context_window(
+        db, current_user.id, body.conversation_id, history_rows,
+        messages[-1], system_prompt, provider)
     system_prompt, messages, context_bundle = _finalize_chat_context(system_prompt, messages, provider, context_builder)
     selected_sources = {item.source for item in context_bundle.items}
     note_context_hits = [hit for hit in note_context_hits if f"note:{hit.id}" in selected_sources]
