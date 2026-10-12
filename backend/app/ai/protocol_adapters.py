@@ -266,45 +266,61 @@ class MessagesAdapter(ClaudeProvider):
                 }
                 if system_prompt:
                     payload["system"] = system_prompt
+                # Preserve the streamed assistant content in wire order. In particular,
+                # Claude requires thinking/redacted_thinking (including signatures and
+                # empty thinking text) unchanged when a tool result is returned.
                 blocks: Dict[int, Dict[str, Any]] = {}
-                reply_text: list[str] = []
+                tool_input_fragments: Dict[int, str] = {}
                 async for event in self._messages_tool_events(payload, temperature):
                     event_type = event.get("type")
                     index = event.get("index", 0)
                     if event_type == "content_block_start":
                         block = event.get("content_block") or {}
+                        blocks[index] = dict(block)
+                        if block.get("type") == "thinking":
+                            blocks[index].setdefault("thinking", "")
                         if block.get("type") == "tool_use":
-                            blocks[index] = {"type": "tool_use", "id": block.get("id", ""),
-                                             "name": block.get("name", ""), "input_raw": "",
-                                             "initial_input": block.get("input") or {}}
+                            tool_input_fragments[index] = ""
                     elif event_type == "content_block_delta":
                         delta = event.get("delta") or {}
-                        if delta.get("type") == "text_delta" and delta.get("text"):
-                            text = str(delta["text"])
-                            reply_text.append(text)
-                            emitted = True
-                            yield text
-                        if delta.get("type") == "input_json_delta" and index in blocks:
-                            blocks[index]["input_raw"] += delta.get("partial_json", "")
+                        delta_type = delta.get("type")
+                        if delta_type == "text_delta":
+                            text = str(delta.get("text") or "")
+                            if text:
+                                block = blocks.setdefault(index, {"type": "text", "text": ""})
+                                block["text"] = str(block.get("text") or "") + text
+                                emitted = True
+                                yield text
+                        elif delta_type == "thinking_delta":
+                            block = blocks.setdefault(index, {"type": "thinking", "thinking": ""})
+                            block["thinking"] = str(block.get("thinking") or "") + str(delta.get("thinking") or "")
+                        elif delta_type == "signature_delta":
+                            block = blocks.setdefault(index, {"type": "thinking", "thinking": ""})
+                            block["signature"] = str(block.get("signature") or "") + str(delta.get("signature") or "")
+                        elif delta_type == "input_json_delta" and index in tool_input_fragments:
+                            tool_input_fragments[index] += str(delta.get("partial_json") or "")
                     elif event_type == "message_delta":
                         self.last_response_truncated = (event.get("delta") or {}).get("stop_reason") == "max_tokens"
-                if not blocks:
+
+                tool_indices = [i for i in sorted(blocks) if blocks[i].get("type") == "tool_use"]
+                if not tool_indices:
                     return
-                assistant_blocks: list[Dict[str, Any]] = []
-                if reply_text:
-                    assistant_blocks.append({"type": "text", "text": "".join(reply_text)})
+                # Only tool inputs need reconstruction; all other blocks stay
+                # intact and in their original indexed positions.
                 result_blocks: list[Dict[str, Any]] = []
-                for index in sorted(blocks):
+                for index in tool_indices:
                     block = blocks[index]
+                    raw_input = tool_input_fragments.get(index, "")
                     try:
-                        arguments = json.loads(block["input_raw"]) if block["input_raw"] else block["initial_input"]
+                        arguments = json.loads(raw_input) if raw_input else block.get("input") or {}
                     except (ValueError, TypeError):
                         arguments = {}
-                    assistant_blocks.append({"type": "tool_use", "id": block["id"],
-                                             "name": block["name"], "input": arguments})
+                    if not isinstance(arguments, dict):
+                        arguments = {}
+                    block["input"] = arguments
                     emitted = True
                     yield {"type": "web_search_notice", "message": "正在搜索网页…"}
-                    if block["name"] == "web_search":
+                    if block.get("name") == "web_search":
                         query = str(arguments.get("query") or "").strip()
                         if query:
                             try:
@@ -322,6 +338,7 @@ class MessagesAdapter(ClaudeProvider):
                     for search_event in self.pop_web_search_events():
                         yield search_event
                     result_blocks.append({"type": "tool_result", "tool_use_id": block["id"], "content": result})
+                assistant_blocks = [blocks[i] for i in sorted(blocks)]
                 conversation.extend([{"role": "assistant", "content": assistant_blocks},
                                      {"role": "user", "content": result_blocks}])
         except Exception as exc:

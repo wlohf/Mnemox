@@ -1073,6 +1073,22 @@ class OpenAIProvider(AIProvider):
                     "content": result,
                 })
 
+    @staticmethod
+    def _responses_output_item_dict(value: Any) -> Any:
+        """Keep full response output items (including opaque reasoning fields)."""
+        if hasattr(value, "model_dump"):
+            return value.model_dump(exclude_none=True)
+        if isinstance(value, dict):
+            return {key: OpenAIProvider._responses_output_item_dict(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [OpenAIProvider._responses_output_item_dict(item) for item in value]
+        if hasattr(value, "__dict__"):
+            return {
+                key: OpenAIProvider._responses_output_item_dict(item)
+                for key, item in vars(value).items() if not key.startswith("_")
+            }
+        return value
+
     async def _auto_search_responses(
         self, messages: List[Dict[str, Any]], system_prompt: Optional[str],
         temperature: float,
@@ -1088,6 +1104,8 @@ class OpenAIProvider(AIProvider):
                     yield text
                 return
             function_calls: Dict[int, Dict[str, Any]] = {}
+            stream_output: Dict[int, Any] = {}
+            completed_output: list[Any] | None = None
             answer: list[str] = []
             async for event in self._responses_events(
                 temperature, model=self.model, input=cast(Any, input_items),
@@ -1102,10 +1120,18 @@ class OpenAIProvider(AIProvider):
                         yield str(delta)
                 elif event_type in ("response.output_item.added", "response.output_item.done"):
                     item = self._get_attr_or_key(event, "item", None)
+                    if item is None:
+                        continue
+                    try:
+                        index = int(self._get_attr_or_key(event, "output_index", 0))
+                    except (TypeError, ValueError):
+                        index = 0
+                    if event_type == "response.output_item.done":
+                        stream_output[index] = item
+                    else:
+                        stream_output.setdefault(index, item)
                     if self._get_attr_or_key(item, "type") == "function_call":
-                        self._merge_response_function_call_item(
-                            function_calls, self._get_attr_or_key(event, "output_index", 0), item
-                        )
+                        self._merge_response_function_call_item(function_calls, index, item)
                 elif event_type == "response.function_call_arguments.delta":
                     self._merge_response_function_call_delta(
                         function_calls, self._get_attr_or_key(event, "output_index", 0),
@@ -1119,15 +1145,44 @@ class OpenAIProvider(AIProvider):
                     call = function_calls.setdefault(idx, {"type": "function_call", "name": "web_search"})
                     if self._get_attr_or_key(event, "arguments", None) is not None:
                         call["arguments"] = self._get_attr_or_key(event, "arguments")
+                elif event_type == "response.completed":
+                    response = self._get_attr_or_key(event, "response", None)
+                    output = self._get_attr_or_key(response, "output", None)
+                    if output is not None:
+                        completed_output = list(output)
+            # The completed response is authoritative, including reasoning,
+            # encrypted_content, assistant messages and every function call.
+            # Intermediate deltas are only a fallback for relay implementations
+            # that do not expose response.output.
+            if completed_output is not None:
+                for index, item in enumerate(completed_output):
+                    if self._get_attr_or_key(item, "type") == "function_call":
+                        self._merge_response_function_call_item(function_calls, index, item)
             if not function_calls:
                 return
-            if answer:
-                input_items.append({
-                    "type": "message", "role": "assistant",
-                    "content": [{"type": "output_text", "text": "".join(answer)}],
-                })
             finalized = self._finalize_response_function_calls(function_calls)
-            input_items.extend(finalized)
+            if completed_output is not None:
+                input_items.extend(self._responses_output_item_dict(item) for item in completed_output)
+            else:
+                output_by_index = {
+                    index: self._responses_output_item_dict(item)
+                    for index, item in stream_output.items()
+                }
+                for index, call in function_calls.items():
+                    if index not in output_by_index:
+                        output_by_index[index] = call
+                    elif output_by_index[index].get("type") == "function_call":
+                        # Some relays only emit a partial output_item.added.
+                        output_by_index[index] = {**call, **{
+                            key: value for key, value in output_by_index[index].items()
+                            if value not in ("", None)
+                        }}
+                if answer and not any(item.get("type") == "message" for item in output_by_index.values()):
+                    input_items.append({
+                        "type": "message", "role": "assistant",
+                        "content": [{"type": "output_text", "text": "".join(answer)}],
+                    })
+                input_items.extend(output_by_index[index] for index in sorted(output_by_index))
             for call in finalized:
                 yield {"type": "web_search_notice", "message": "正在搜索网页…"}
                 if self._response_tool_call_name(call) != "web_search":

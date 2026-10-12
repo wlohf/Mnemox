@@ -31,7 +31,7 @@ def is_modern_claude_model(model: str) -> bool:
     if re.search(r"(?<![a-z0-9])(?:claude[-_./])?(?:fable|mythos)(?=$|[.\-_\[\s\d])", name):
         return True
     match = re.search(
-        r"(?<![a-z0-9])(?:claude[-_./])?(?:opus|sonnet|haiku)[-_./](\d+)"
+        r"(?<![a-z0-9])(?:claude[-_./])?(?:opus|sonnet|haiku)[-_./](\d{1,2})(?!\d)"
         r"(?:[.-](\d{1,2})(?!\d))?", name,
     )
     if not match:

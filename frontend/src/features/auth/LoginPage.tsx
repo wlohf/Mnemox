@@ -6,6 +6,7 @@ import { useAuthStore } from '../../stores/authStore'
 import { register } from '../../services/authApi'
 import { clearSavedLogin, getSavedLogin, isDesktopAuthAvailable } from '../../services/desktopAuth'
 import { tr, useLocaleStore } from '../../i18n'
+import { useSourceCodeUrl } from '../../app/useSourceCodeUrl'
 import s from './login.module.css'
 
 type Mode = 'login' | 'register'
@@ -55,6 +56,7 @@ export function LoginPage() {
   const login = useAuthStore(st => st.login)
   const isAuthenticated = useAuthStore(st => st.isAuthenticated)
   const desktop = isDesktopAuthAvailable()
+  const sourceCodeUrl = useSourceCodeUrl()
   const [mode, setMode] = useState<Mode>('login')
   const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
@@ -320,7 +322,10 @@ export function LoginPage() {
               </>
             )}
           </p>
-          <p className={s.foot}><a href="/privacy">隐私说明</a></p>
+          <p className={s.foot}>
+            <a href="/privacy">隐私说明</a>
+            {sourceCodeUrl && <> · <a href={sourceCodeUrl} target="_blank" rel="noopener noreferrer">源代码（MIT）</a></>}
+          </p>
         </div>
       </main>
     </div>

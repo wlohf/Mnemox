@@ -36,6 +36,16 @@ export interface Candidate {
   recall?: string
 }
 
+/** A setup task is not a study session and should not suggest a Pomodoro. */
+export function shouldOfferFocusTimer(candidate: Candidate): boolean {
+  if (candidate.kind === 'review') return false
+  const setupRoute = ['/goals', '/materials', '/settings'].some(route =>
+    candidate.route === route || candidate.route.startsWith(`${route}?`))
+  const setupTitle = /^(?:先|请|去)?(?:创建|新建|设置|添加|完善|选择)(?:一个|一项|一份)?(?:当前|你的)?(?:学习)?(?:目标|资料|偏好|计划)/.test(candidate.title) ||
+    /^(?:先|请|去)?(?:导入|上传)(?:一份|一些)?资料/.test(candidate.title)
+  return !(setupRoute && setupTitle)
+}
+
 export interface QueueItem {
   key: string
   kind: 'review' | 'task' | 'wrong' | 'focus'

@@ -74,6 +74,24 @@ class RateLimitBehaviorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second.status_code, 429)
 
 
+class PublicConfigTests(unittest.IsolatedAsyncioTestCase):
+    async def test_mit_source_link_is_public_and_can_be_disabled(self):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api_app),
+                                     base_url="http://test") as client:
+            with patch.object(settings, "SOURCE_CODE_URL", "https://github.com/wlohf/Maieutor"):
+                shown = await client.get("/api/system/public-config")
+            with patch.object(settings, "SOURCE_CODE_URL", ""):
+                hidden = await client.get("/api/system/public-config")
+        self.assertEqual(shown.status_code, 200, shown.text)
+        self.assertEqual(shown.json(), {
+            "app_name": "启问",
+            "source_code_url": "https://github.com/wlohf/Maieutor",
+            "license": "MIT",
+        })
+        self.assertEqual(hidden.status_code, 200, hidden.text)
+        self.assertEqual(hidden.json()["source_code_url"], "")
+
+
 class LogoutScopeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.engine = create_async_engine("sqlite+aiosqlite:///:memory:")
@@ -99,6 +117,31 @@ class LogoutScopeTests(unittest.IsolatedAsyncioTestCase):
         await self.two.aclose()
         api_app.dependency_overrides.pop(get_db, None)
         await self.engine.dispose()
+
+    async def test_legacy_token_without_jti_logs_out_and_clears_cookie(self):
+        password = token_urlsafe(24)
+        reg = await self.one.post("/api/auth/register", json={
+            "username": "legacy", "email": "legacy@example.com", "password": password,
+        })
+        self.assertEqual(reg.status_code, 200, reg.text)
+        login = await self.one.post("/api/auth/login", data={
+            "username": "legacy", "password": password,
+        })
+        self.assertEqual(login.status_code, 200, login.text)
+        payload = jwt.decode(login.json()["access_token"], settings.SECRET_KEY, algorithms=["HS256"])
+        payload.pop("jti")
+        legacy_token = jwt.encode(payload, settings.SECRET_KEY, algorithm="HS256")
+        self.one.cookies.clear()
+        self.one.cookies.set(settings.AUTH_COOKIE_NAME, legacy_token, domain="test.local", path="/")
+        self.assertEqual((await self.one.get("/api/auth/me")).status_code, 200)
+
+        out = await self.one.post("/api/auth/logout")
+        self.assertEqual(out.status_code, 200, out.text)
+        self.assertEqual(out.json(), {"ok": True})
+        self.assertIn(f"{settings.AUTH_COOKIE_NAME}=", out.headers["set-cookie"])
+        self.assertIn("max-age=0", out.headers["set-cookie"].lower())
+        self.assertNotIn(settings.AUTH_COOKIE_NAME, self.one.cookies)
+        self.assertEqual((await self.one.get("/api/auth/me")).status_code, 401)
 
     async def test_logout_current_device_preserves_other_device_until_logout_all(self):
         password = token_urlsafe(24)  # Synthetic ephemeral test credential; not stored in the repo.

@@ -291,6 +291,7 @@ class Settings(BaseSettings):
 
     # App Update
     APP_VERSION: str = "1.3.0"
+    SOURCE_CODE_URL: str = "https://github.com/wlohf/Maieutor"
     APP_UPDATE_MANIFEST_URL: str = _DEFAULT_UPDATE_MANIFEST_URL
 
     # Local packaged app

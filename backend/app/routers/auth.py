@@ -219,12 +219,14 @@ async def logout(
         expires_at = datetime.utcfromtimestamp(int(payload["exp"]))
     except (InvalidTokenError, TypeError, ValueError, KeyError) as exc:
         raise HTTPException(status_code=401, detail="登录状态已失效") from exc
-    if not jti or len(str(jti)) > 64:
-        raise HTTPException(status_code=400, detail="当前登录令牌不支持单设备退出")
-    # Opportunistically purge only expired revocations, keeping the table bounded.
-    await db.execute(delete(RevokedSessionToken).where(RevokedSessionToken.expires_at < datetime.utcnow()))
-    db.add(RevokedSessionToken(user_id=current_user.id, jti=str(jti), expires_at=expires_at))
-    await db.commit()
+    if jti:
+        if len(str(jti)) > 64:
+            raise HTTPException(status_code=400, detail="当前登录令牌的会话标识无效")
+        # New tokens can be revoked server-side. Legacy tokens have no jti,
+        # so we clear their cookie without attempting a revocation.
+        await db.execute(delete(RevokedSessionToken).where(RevokedSessionToken.expires_at < datetime.utcnow()))
+        db.add(RevokedSessionToken(user_id=current_user.id, jti=str(jti), expires_at=expires_at))
+        await db.commit()
     response.delete_cookie(key=settings.AUTH_COOKIE_NAME, path="/")
     response.headers["Cache-Control"] = "no-store"
     return {"ok": True}

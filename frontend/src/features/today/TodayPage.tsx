@@ -36,7 +36,7 @@ import { usePageChrome, useShell } from '../../app/shell/shellStore'
 import { qk } from '../../app/queryClient'
 import { useCompanion } from '../companion/companionStore'
 import { EvidencePanel } from './EvidencePanel'
-import { useTodayData, type Candidate, type DraftCard, type QueueItem } from './useTodayData'
+import { shouldOfferFocusTimer, useTodayData, type Candidate, type DraftCard, type QueueItem } from './useTodayData'
 import s from './today.module.css'
 
 const QUEUE_ICON: Record<QueueItem['kind'], JSX.Element> = {
@@ -371,7 +371,7 @@ function OneThing({ data, current, pick, onPick, activeCite, onCite }: {
         <Button variant="primary" icon={<Play />} onClick={() => navigate(current.route)}>
           {current.cta}
         </Button>
-        {current.kind !== 'review' && (
+        {shouldOfferFocusTimer(current) && (
           <Button variant="secondary" icon={<Timer />} onClick={() => navigate('/pomodoro')}>
             {focusLabel}
           </Button>

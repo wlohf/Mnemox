@@ -58,7 +58,9 @@ class RequestParameterRulesTests(unittest.TestCase):
     def test_legacy_models_are_not_misclassified(self):
         names = [
             "claude-opus-4-6-thinking", "claude-sonnet-4.6", "claude-haiku-4-5",
-            "claude-opus-4-20250514", "gpt-4o", "gpt-4.1", "gpt-4o-mini",
+            "claude-opus-4-20250514", "claude-3-5-sonnet-20241022",
+            "claude-3-opus-20240229", "claude-sonnet-4-20250514",
+            "gpt-4o", "gpt-4.1", "gpt-4o-mini",
             "deepseek-chat", "deepseek-reasoner", "qwen3-max", "gemini-2.5-flash",
             "gpt-4o-custom", "legacy-40-mini",
         ]
@@ -66,6 +68,8 @@ class RequestParameterRulesTests(unittest.TestCase):
             with self.subTest(model=model):
                 self.assertFalse(omit_sampling_parameters(model), model)
                 self.assertEqual(request_parameters(CHAT_COMPLETIONS, model, .2, 4000)["temperature"], .2)
+                self.assertEqual(default_output_tokens(model, None),
+                                 16000 if is_thinking_model(model) else 4096)
 
     def test_protocol_specific_output_names_and_sampling(self):
         for protocol, model, output_field in [

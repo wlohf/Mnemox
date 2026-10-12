@@ -1,5 +1,15 @@
 import { apiFetch } from './apiClient'
 
+export interface PublicSystemConfig {
+  app_name: string
+  source_code_url: string
+  license: string
+}
+
+export async function getPublicSystemConfig(): Promise<PublicSystemConfig> {
+  return await apiFetch<PublicSystemConfig>('/api/system/public-config')
+}
+
 export interface SystemVersionInfo {
   app_name: string
   current_version: string

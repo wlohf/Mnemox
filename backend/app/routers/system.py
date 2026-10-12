@@ -34,6 +34,22 @@ from app.utils.utc import to_utc_iso, utc_now_db
 router = APIRouter()
 
 
+class PublicConfigOut(BaseModel):
+    app_name: str
+    source_code_url: str
+    license: str
+
+
+@router.get("/public-config", response_model=PublicConfigOut)
+async def public_config() -> PublicConfigOut:
+    """The public source code URL is available without an account."""
+    return PublicConfigOut(
+        app_name="启问",
+        source_code_url=settings.SOURCE_CODE_URL,
+        license="MIT",
+    )
+
+
 class VersionInfoOut(BaseModel):
     app_name: str
     current_version: str

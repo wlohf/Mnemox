@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { buildToday } from './useTodayData'
+import { buildToday, shouldOfferFocusTimer } from './useTodayData'
 import type { AgentAction } from '../../services/agentApi'
 import type { GoalTaskItem } from '../../services/goalApi'
 import type { ReviewTaskItem } from '../../services/reviewApi'
@@ -16,6 +16,16 @@ const ctx = (focus?: Record<string, unknown>) => ({ today_focus: focus ?? null }
 const review = (n: number, type = 'chapter') => Array.from({ length: n }, (_, i) => ({ id: i + 1, item_type: type, chapter_title: `第 ${i + 1} 章` })) as unknown as ReviewTaskItem[]
 const task = (id: number, title: string, status = 'pending') => ({ id, goal_id: 1, title, status, chapter_title: null }) as unknown as GoalTaskItem
 const drill = { id: 'weakness_drill', title: '针对薄弱点专项练习：极限', reason: '最近三次都在这里出错', route: '/wrong-questions', explainability: { data_signals: [] } } as unknown as AgentAction
+
+it('does not offer a focus timer for creating a goal or other setup steps', () => {
+  const setup = { key: 'focus', kind: 'focus' as const, title: '先创建一个当前学习目标', reason: '',
+    cta: '创建目标', route: '/goals', cites: [] as number[] }
+  expect(shouldOfferFocusTimer(setup)).toBe(false)
+  expect(shouldOfferFocusTimer({ ...setup, title: '先上传一份资料', route: '/materials' })).toBe(false)
+  expect(shouldOfferFocusTimer({ ...setup, title: '学习 Agent Tool Calling' })).toBe(true)
+  expect(shouldOfferFocusTimer({ ...setup, title: '做二十五分钟练习', kind: 'task' })).toBe(true)
+  expect(shouldOfferFocusTimer({ ...setup, title: '到期复习', kind: 'review' })).toBe(false)
+})
 
 it('suggests reviewing only when something is due, and puts it first', () => {
   const withDue = buildToday(dash(), ctx(), [], review(3), [task(1, '读第二章')], [])

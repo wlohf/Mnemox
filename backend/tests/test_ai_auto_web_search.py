@@ -156,5 +156,124 @@ class AutoSearchTests(unittest.IsolatedAsyncioTestCase):
         search.assert_awaited_once()
 
 
+    async def test_claude_search_round_trips_thinking_redacted_text_and_tool_in_wire_order(self):
+        captured = []
+
+        def handler(request):
+            body = json.loads(request.content)
+            captured.append(body)
+            if len(captured) == 1:
+                events = [
+                    {"type": "content_block_start", "index": 0,
+                     "content_block": {"type": "thinking", "thinking": ""}},
+                    {"type": "content_block_delta", "index": 0,
+                     "delta": {"type": "thinking_delta", "thinking": "private thought"}},
+                    {"type": "content_block_delta", "index": 0,
+                     "delta": {"type": "signature_delta", "signature": "opaque_signature"}},
+                    {"type": "content_block_start", "index": 1,
+                     "content_block": {"type": "redacted_thinking", "data": "opaque_redacted_data"}},
+                    {"type": "content_block_start", "index": 2,
+                     "content_block": {"type": "thinking", "thinking": ""}},
+                    {"type": "content_block_delta", "index": 2,
+                     "delta": {"type": "signature_delta", "signature": "empty_thinking_signature"}},
+                    {"type": "content_block_start", "index": 3,
+                     "content_block": {"type": "text", "text": ""}},
+                    {"type": "content_block_delta", "index": 3,
+                     "delta": {"type": "text_delta", "text": "Checking sources. "}},
+                    {"type": "content_block_start", "index": 4,
+                     "content_block": {"type": "tool_use", "id": "toolu_think",
+                                       "name": "web_search", "input": {}}},
+                    {"type": "content_block_delta", "index": 4,
+                     "delta": {"type": "input_json_delta", "partial_json": '{"query":"Anthropic docs"}'}},
+                    {"type": "message_delta", "delta": {"stop_reason": "tool_use"}},
+                ]
+            else:
+                events = [
+                    {"type": "content_block_start", "index": 0,
+                     "content_block": {"type": "text", "text": ""}},
+                    {"type": "content_block_delta", "index": 0,
+                     "delta": {"type": "text_delta", "text": "Final answer"}},
+                    {"type": "message_delta", "delta": {"stop_reason": "end_turn"}},
+                ]
+            return httpx.Response(200, content="".join(
+                "data: " + json.dumps(event) + "\n\n" for event in events
+            ))
+
+        provider = MessagesAdapter(api_key="test", model="claude-sonnet-5")
+        provider._http_client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        with patch("app.services.web_search.search_web", new=AsyncMock(return_value=self.results)):
+            chunks = [chunk async for chunk in provider.chat_stream_auto_web_search(self.messages)]
+        self.assertEqual([chunk for chunk in chunks if isinstance(chunk, str)],
+                         ["Checking sources. ", "Final answer"])
+        self.assertEqual(len(captured), 2)
+        self.assertEqual(captured[1]["messages"][-2]["content"], [
+            {"type": "thinking", "thinking": "private thought", "signature": "opaque_signature"},
+            {"type": "redacted_thinking", "data": "opaque_redacted_data"},
+            {"type": "thinking", "thinking": "", "signature": "empty_thinking_signature"},
+            {"type": "text", "text": "Checking sources. "},
+            {"type": "tool_use", "id": "toolu_think", "name": "web_search",
+             "input": {"query": "Anthropic docs"}},
+        ])
+        self.assertEqual(captured[1]["messages"][-1]["content"][0]["tool_use_id"], "toolu_think")
+
+    async def test_responses_search_preserves_completed_reasoning_and_output_order(self):
+        provider = ResponsesAdapter(api_key="test", model="gpt-5",
+                                    base_url="https://relay.example/v1")
+        provider.configure_web_search({"coach_web_search_enabled": True})
+        raw_output = [
+            NS(type="reasoning", id="rs_1", summary=[], encrypted_content="opaque_reasoning"),
+            NS(type="message", id="msg_1", role="assistant", status="completed",
+               content=[NS(type="output_text", text="Looking this up", annotations=[])]),
+            NS(type="function_call", id="fc_1", call_id="call_search_1",
+               name="web_search", arguments='{"query":"OpenAI documentation"}', status="completed"),
+        ]
+        ep = _ResponsesEndpoint([
+            NS(type="response.output_text.delta", delta="Looking this up"),
+            NS(type="response.output_item.added", output_index=2, item=raw_output[2]),
+            NS(type="response.completed", response=NS(status="completed", output=raw_output)),
+        ], [
+            NS(type="response.output_text.delta", delta="Answered"),
+            NS(type="response.completed", response=NS(status="completed", output=[])),
+        ])
+        provider.client.responses = ep
+        with patch("app.services.web_search.search_web", new=AsyncMock(return_value=self.results)):
+            chunks = [item async for item in provider.chat_stream_auto_web_search(self.messages)]
+
+        self.assertEqual([item for item in chunks if isinstance(item, str)],
+                         ["Looking this up", "Answered"])
+        self.assertEqual(len(ep.requests), 2)
+        second_items = ep.requests[1]["input"]
+        self.assertEqual(second_items[1:4], [
+            {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "opaque_reasoning"},
+            {"type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
+             "content": [{"type": "output_text", "text": "Looking this up", "annotations": []}]},
+            {"type": "function_call", "id": "fc_1", "call_id": "call_search_1",
+             "name": "web_search", "arguments": '{"query":"OpenAI documentation"}', "status": "completed"},
+        ])
+        self.assertEqual(second_items[4]["type"], "function_call_output")
+        self.assertEqual(second_items[4]["call_id"], "call_search_1")
+        self.assertEqual(len([i for i in second_items if i.get("type") == "function_call"]), 1)
+
+    async def test_responses_search_preserves_reasoning_when_completed_output_missing(self):
+        provider = ResponsesAdapter(api_key="test", model="gpt-5",
+                                    base_url="https://relay.example/v1")
+        provider.configure_web_search({"coach_web_search_enabled": True})
+        ep = _ResponsesEndpoint([
+            NS(type="response.output_item.done", output_index=0,
+               item=NS(type="reasoning", id="rs_2", encrypted_content="opaque_2", summary=[])),
+            NS(type="response.output_item.done", output_index=1,
+               item=NS(type="function_call", id="fc_2", call_id="call_2",
+                       name="web_search", arguments='{"query":"test"}')),
+            NS(type="response.completed", response=NS(status="completed")),
+        ], [
+            NS(type="response.output_text.delta", delta="result"),
+        ])
+        provider.client.responses = ep
+        with patch("app.services.web_search.search_web", new=AsyncMock(return_value=self.results)):
+            _ = [chunk async for chunk in provider.chat_stream_auto_web_search(self.messages)]
+        self.assertEqual([x["type"] for x in ep.requests[1]["input"][-3:]],
+                         ["reasoning", "function_call", "function_call_output"])
+        self.assertEqual(ep.requests[1]["input"][-3]["encrypted_content"], "opaque_2")
+
 if __name__ == "__main__":
     unittest.main()
