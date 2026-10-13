@@ -61,7 +61,7 @@ export function SystemSection() {
       setInfo(sys)
       if (d) setDesk(d)
       localStorage.setItem(LAST_KEY, JSON.stringify(sys))
-      if (!hasDownloadableUpdate(sys, d)) toast.success('已经是最新版本')
+      if (sys.latest_version && !hasDownloadableUpdate(sys, d)) toast.success('已经是最新版本')
     } catch (e) {
       toast.error(getApiErrorMessage(e, '检查更新失败'))
     } finally {

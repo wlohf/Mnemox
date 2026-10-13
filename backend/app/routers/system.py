@@ -631,6 +631,15 @@ async def check_update(db: AsyncSession = Depends(get_db), current_user: User = 
             response = await client.get(manifest_url)
             response.raise_for_status()
             payload = _parse_manifest(response.json())
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            # A private/unpublished Maieutor manifest is expected before launch.
+            # No update toast and no bell notification are warranted.
+            return UpdateInfoOut(
+                has_update=False, current_version=settings.APP_VERSION,
+                latest_version=None, checked_at=checked_at,
+            )
+        raise HTTPException(status_code=502, detail=f"更新源访问失败: {exc}")
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"更新源访问失败: {exc}")
     except ValueError:

@@ -389,8 +389,8 @@ v1.1.0 重点补齐了更适合公开试用的联网搜索和 token 预算配置
 然后：
 
 ```bash
-git clone https://github.com/wlohf/Mnemox.git
-cd Mnemox
+git clone https://github.com/wlohf/Maieutor.git
+cd Maieutor
 ```
 
 在 Windows 文件管理器里双击：
@@ -434,8 +434,8 @@ stop.bat
 **1. 克隆项目**
 
 ```bash
-git clone https://github.com/wlohf/Mnemox.git
-cd Mnemox
+git clone https://github.com/wlohf/Maieutor.git
+cd Maieutor
 ```
 
 **2. 创建根目录 `.env`**
@@ -488,8 +488,8 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml down
 **1. 克隆项目**
 
 ```bash
-git clone https://github.com/wlohf/Mnemox.git
-cd Mnemox
+git clone https://github.com/wlohf/Maieutor.git
+cd Maieutor
 ```
 
 **2. 配置后端环境变量**
