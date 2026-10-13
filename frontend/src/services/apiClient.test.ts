@@ -1,12 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('antd', () => ({
-  message: {
-    error: vi.fn(),
-    warning: vi.fn(),
-  },
-}))
-
 import { apiFetch, getApiErrorMessage, loginUrlFor } from './apiClient'
 import { useLocaleStore } from '../i18n'
 import { getDashboard } from './learningApi'

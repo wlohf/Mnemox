@@ -19,7 +19,7 @@ import {
   type ObsidianVaultSyncResult,
 } from '../../services/obsidianImportApi'
 import type { OfflineNoteItem } from '../../hooks/useOfflineNotes'
-import type { MarkdownLiveEditorHandle } from '../../components/MarkdownLiveEditor'
+import type { MarkdownLiveEditorHandle } from '../../ui/MarkdownLiveEditor'
 import { syncEngine } from '../../sync/SyncEngine'
 import { useShell } from '../../app/shell/shellStore'
 import s from './notes.module.css'

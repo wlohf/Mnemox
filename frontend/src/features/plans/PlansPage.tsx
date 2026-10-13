@@ -24,7 +24,7 @@ import { confirmCoachNudgeDraft, getCoachNudgeDraft } from '../../services/coach
 import { getApiErrorMessage } from '../../services/apiClient'
 import { usePageChrome } from '../../app/shell/shellStore'
 import { localDay } from '../../lib/dates'
-import type { MarkdownLiveEditorHandle } from '../../components/MarkdownLiveEditor'
+import type { MarkdownLiveEditorHandle } from '../../ui/MarkdownLiveEditor'
 import {
   appendTasks,
   checklistOf,
@@ -41,7 +41,7 @@ import {
 import { usePlanDoc } from './usePlanDoc'
 import s from './plans.module.css'
 
-const MarkdownLiveEditor = lazy(() => import('../../components/MarkdownLiveEditor').then(m => ({ default: m.MarkdownLiveEditor })))
+const MarkdownLiveEditor = lazy(() => import('../../ui/MarkdownLiveEditor').then(m => ({ default: m.MarkdownLiveEditor })))
 
 const WEEK = ['一', '二', '三', '四', '五', '六', '日']
 

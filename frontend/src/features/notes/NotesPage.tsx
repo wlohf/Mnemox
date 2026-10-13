@@ -4,14 +4,14 @@ import { Eye, FilePlus2, FolderSync, Import, Pencil, Save, Search, Trash2, Undo2
 import { Button, Chip, Confirm, Empty, IconButton, Input, Menu, Segmented, Skeleton, toast } from '../../ui'
 import { Prose } from '../../ui/Prose'
 import { uploadImage } from '../../services/imageApi'
-import type { MarkdownLiveEditorHandle, MarkdownLiveEditorImageResult } from '../../components/MarkdownLiveEditor'
+import type { MarkdownLiveEditorHandle, MarkdownLiveEditorImageResult } from '../../ui/MarkdownLiveEditor'
 import { usePageChrome } from '../../app/shell/shellStore'
 import { excerpt, useNotesEditor, type FolderKey } from './useNotesEditor'
 import { ImportDialog, NoteContextPanel, VaultDialog } from './NotePanels'
 import { getObsidianCapabilities } from '../../services/obsidianImportApi'
 import s from './notes.module.css'
 
-const MarkdownLiveEditor = lazy(() => import('../../components/MarkdownLiveEditor').then(m => ({ default: m.MarkdownLiveEditor })))
+const MarkdownLiveEditor = lazy(() => import('../../ui/MarkdownLiveEditor').then(m => ({ default: m.MarkdownLiveEditor })))
 
 function when(iso: string | null | undefined) {
   if (!iso) return ''

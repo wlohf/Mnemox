@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { usePomodoroStore } from '../stores/pomodoroStore'
+import { usePomodoroStore } from '../../stores/pomodoroStore'
 
 export function PomodoroTicker() {
   const isRunning = usePomodoroStore((s) => s.isRunning)

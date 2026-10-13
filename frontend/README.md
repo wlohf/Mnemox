@@ -97,9 +97,10 @@ frontend/
 │   ├── App.tsx                 # 路由、主题、同步引擎启动和系统更新检查
 │   ├── main.tsx                # React 入口
 │   ├── index.css               # 全局样式和主题变量
-│   ├── components/             # 通用组件、聊天组件、设置弹窗、侧栏和布局
-│   ├── components/Layout/      # 主布局、统计弹窗、今日聚焦动作
-│   ├── pages/                  # 业务页面
+│   ├── app/                    # App shell、路由与共享应用状态
+│   ├── features/               # 业务功能、页面、功能级组件
+│   ├── ui/                     # 共享控件和独立懒加载编辑器
+│   ├── lib/                    # 纯工具与编辑器辅助逻辑
 │   ├── services/               # API 客户端和各业务接口封装
 │   ├── stores/                 # Zustand 状态管理
 │   ├── db/                     # Dexie 本地数据库定义
@@ -152,7 +153,7 @@ frontend/
 ## 开发约定
 
 - 组件文件使用 PascalCase。
-- 页面组件放在 `src/pages`，可复用组件放在 `src/components`。
+- 页面与功能组件放在 `src/features`，跨功能可复用组件放在 `src/ui`，共享逻辑放在 `src/lib`。
 - API 响应和请求类型尽量在对应 `services` 文件中定义。
 - 新增离线模块时，需要同时扩展 Dexie 表、同步适配器、队列入队逻辑和 UI 同步状态。
 - 样式优先复用现有主题变量和布局模式，避免引入新的全局视觉语言。

@@ -5,7 +5,7 @@ import '@toast-ui/editor/dist/toastui-editor.css'
 import './MarkdownLiveEditor.css'
 import 'highlight.js/styles/github-dark.css'
 import 'katex/dist/katex.min.css'
-import '../ui/markdownEditor.css'
+import './markdownEditor.css'
 
 type ImageHookCallback = (url: string, text?: string) => void
 

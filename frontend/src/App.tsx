@@ -15,7 +15,7 @@ import { ankiCardsSyncAdapter } from './sync/adapters/ankiCardsSyncAdapter'
 import { wrongQuestionsSyncAdapter } from './sync/adapters/wrongQuestionsSyncAdapter'
 import { useAuthStore } from './stores/authStore'
 import { usePomodoroStore } from './stores/pomodoroStore'
-import { PomodoroTicker } from './components/PomodoroTicker'
+import { PomodoroTicker } from './features/focus/PomodoroTicker'
 import { AuthGate } from './app/AuthGate'
 import { SettingsRedirect } from './app/SettingsRedirect'
 
