@@ -673,11 +673,11 @@ async def create_goal_plan(
     goal = goal_result.scalar_one_or_none()
     if not goal:
         raise HTTPException(status_code=404, detail="目标不存在")
-    
+
     # Validate chapter if provided
     if body.current_chapter_id:
         await _ensure_user_chapter(db, body.current_chapter_id, int(current_user.id))
-    
+
     # Update goal with plan settings
     from datetime import date
     today = date.today()
@@ -686,12 +686,12 @@ async def create_goal_plan(
     goal.plan_study_days_per_week = body.study_days_per_week
     goal.plan_start_date = today
     goal.plan_last_generated_week = today
-    
+
     await db.flush()
-    
+
     # Generate this week's tasks
     tasks = await _generate_weekly_tasks(goal, db, today)
-    
+
     return {
         "goal_id": goal.id,
         "plan_set": True,
@@ -711,22 +711,22 @@ async def generate_next_week_tasks(
     goal = goal_result.scalar_one_or_none()
     if not goal:
         raise HTTPException(status_code=404, detail="目标不存在")
-    
+
     if not goal.plan_start_date:
         raise HTTPException(status_code=400, detail="请先设定学习计划")
-    
+
     # Calculate next week start
     from datetime import timedelta
     today = date.today()
     next_monday = today + timedelta(days=(7 - today.weekday()))
-    
+
     # Update last generated week
     goal.plan_last_generated_week = next_monday
     await db.flush()
-    
+
     # Generate next week's tasks
     tasks = await _generate_weekly_tasks(goal, db, next_monday)
-    
+
     return {
         "goal_id": goal.id,
         "week_start": str(next_monday),
@@ -738,10 +738,10 @@ async def generate_next_week_tasks(
 async def _generate_weekly_tasks(goal: Goal, db: AsyncSession, week_start: date) -> list:
     """根据学习计划生成一周的任务"""
     from datetime import timedelta
-    
+
     if not goal.material_id:
         return []
-    
+
     # Get all chapters for this material
     ch_result = await db.execute(
         select(Chapter)
@@ -749,10 +749,10 @@ async def _generate_weekly_tasks(goal: Goal, db: AsyncSession, week_start: date)
         .order_by(Chapter.order_index)
     )
     chapters = ch_result.scalars().all()
-    
+
     if not chapters:
         return []
-    
+
     # Find current chapter index
     current_idx = 0
     if goal.plan_current_chapter_id:
@@ -760,11 +760,11 @@ async def _generate_weekly_tasks(goal: Goal, db: AsyncSession, week_start: date)
             if ch.id == goal.plan_current_chapter_id:
                 current_idx = i
                 break
-    
+
     # Calculate how many chapters to cover this week
     study_days = goal.plan_study_days_per_week or 5
     chapters_this_week = chapters[current_idx:current_idx + study_days]
-    
+
     # Get existing tasks for this week to avoid duplicates
     week_end = week_start + timedelta(days=6)
     existing_result = await db.execute(
@@ -775,18 +775,18 @@ async def _generate_weekly_tasks(goal: Goal, db: AsyncSession, week_start: date)
         )
     )
     existing_chapter_ids = {t.chapter_id for t in existing_result.scalars().all() if t.chapter_id}
-    
+
     # Generate tasks for this week
     tasks = []
     day_offset = 0
     for ch in chapters_this_week:
         if ch.id in existing_chapter_ids:
             continue
-        
+
         # Skip weekends (assuming Monday=0, Sunday=6)
         while (week_start + timedelta(days=day_offset)).weekday() >= 5:
             day_offset += 1
-        
+
         planned_date = week_start + timedelta(days=day_offset)
         task = Task(
             goal_id=goal.id,
@@ -804,12 +804,12 @@ async def _generate_weekly_tasks(goal: Goal, db: AsyncSession, week_start: date)
             "planned_date": str(planned_date),
         })
         day_offset += 1
-    
+
     if tasks:
         await db.flush()
         # Update current chapter to the last one generated
         if chapters_this_week:
             goal.plan_current_chapter_id = chapters_this_week[-1].id
             await db.flush()
-    
+
     return tasks

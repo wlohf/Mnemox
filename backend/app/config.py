@@ -60,10 +60,10 @@ class Settings(BaseSettings):
             if not values or any(not value.strip() or "*" in value.removesuffix(":*") for value in values):
                 raise ValueError("MCP host/origin lists must name explicit hosts; only port wildcards are allowed")
         return self
-    
+
     # AI 提供商配置
     DEFAULT_AI_PROVIDER: str = "openai"
-    
+
     # OpenAI
     OPENAI_API_KEY: str = ""
     OPENAI_MODEL: str = "gpt-4"
@@ -73,16 +73,16 @@ class Settings(BaseSettings):
     OPENCODE_API_KEY_GGBOOM: str = ""
     OPENCODE_MODEL_GGBOOM: str = ""
     OPENCODE_BASE_URL_GGBOOM: str = ""
-    
+
     # Claude
     CLAUDE_API_KEY: str = ""
     CLAUDE_MODEL: str = "claude-opus-4-5-20251101"
     CLAUDE_BASE_URL: str = "https://api.anthropic.com"
-    
+
     # Gemini
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = "gemini-1.5-flash"
-    
+
     # DeepSeek
     DEEPSEEK_API_KEY: str = ""
     DEEPSEEK_MODEL: str = "deepseek-chat"
@@ -92,7 +92,7 @@ class Settings(BaseSettings):
     QWEN_API_KEY: str = ""
     QWEN_MODEL: str = "qwen-turbo"
     QWEN_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-    
+
     # RAG 知识库配置（LlamaIndex + ChromaDB）
     RAG_ENABLED: bool = True
     RAG_EMBEDDING_MODEL: str = "text-embedding-3-small"
@@ -229,7 +229,7 @@ class Settings(BaseSettings):
         max_length=80,
     )
     COACH_INTERVENTION_EXPERIMENT_SPLIT_PERCENT: int = Field(default=50, ge=1, le=99)
-    
+
     # 服务器配置
     HOST: str = "127.0.0.1"
     PORT: int = 8000
@@ -273,7 +273,7 @@ class Settings(BaseSettings):
     )
     # Obsidian vault 同步根目录白名单；生产环境必须配置后才允许 vault 同步（决策 D6）
     OBSIDIAN_VAULT_ROOT: str = ""
-    
+
     # CORS
     CORS_ORIGINS: List[str] = ["http://localhost:5173", "http://localhost:3000"]
 
@@ -304,7 +304,7 @@ class Settings(BaseSettings):
     # Local packaged app
     SERVE_FRONTEND: bool = False
     FRONTEND_DIST_DIR: str = ""
-    
+
     @model_validator(mode="after")
     def apply_opencode_defaults(self):
         if not self.OPENAI_API_KEY and self.OPENCODE_API_KEY_GGBOOM:

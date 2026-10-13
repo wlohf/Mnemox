@@ -63,7 +63,7 @@ DEFAULT_RESPONSES_INSTRUCTIONS = "你是一个有帮助的 AI 助手。"
 
 class OpenAIProvider(AIProvider):
     """OpenAI (GPT-4, GPT-3.5) 提供商"""
-    
+
     def __init__(
         self,
         api_key: str,
@@ -757,10 +757,10 @@ class OpenAIProvider(AIProvider):
             content = self._get_attr_or_key(delta, "content", None)
             if content:
                 yield str(content)
-    
+
     async def chat(
-        self, 
-        messages: List[Dict[str, Any]], 
+        self,
+        messages: List[Dict[str, Any]],
         system_prompt: Optional[str] = None,
         temperature: float = 0.7
     ) -> str:
@@ -771,7 +771,7 @@ class OpenAIProvider(AIProvider):
             messages = [{"role": "system", "content": system_prompt}] + messages
 
         normalized_messages = self._normalize_messages(messages)
-        
+
         async def _send(params):
             return await self.client.chat.completions.create(
                 model=self.model, messages=cast(Any, normalized_messages), **params,
@@ -795,10 +795,10 @@ class OpenAIProvider(AIProvider):
             total_tokens=self._get_attr_or_key(usage, "total_tokens", 0),
         )
         return response.choices[0].message.content or ""
-    
+
     async def chat_stream(
-        self, 
-        messages: List[Dict[str, Any]], 
+        self,
+        messages: List[Dict[str, Any]],
         system_prompt: Optional[str] = None,
         temperature: float = 0.7
     ) -> AsyncIterator[str]:
@@ -808,7 +808,7 @@ class OpenAIProvider(AIProvider):
             messages = [{"role": "system", "content": system_prompt}] + messages
 
         normalized_messages = self._normalize_messages(messages)
-        
+
         self.last_response_truncated = False
 
         async def _chunks(params):

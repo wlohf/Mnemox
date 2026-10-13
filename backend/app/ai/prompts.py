@@ -146,11 +146,11 @@ O: 掌握高等数学第三章"导数与微分"
 def get_prompt(prompt_type: str, **kwargs) -> str:
     """
     获取格式化后的 Prompt
-    
+
     Args:
         prompt_type: Prompt 类型 (review, explain, feynman, socratic, quiz, error_analysis, summary, okr)
         **kwargs: Prompt 中需要填充的变量
-    
+
     Returns:
         格式化后的 Prompt
     """
@@ -164,8 +164,8 @@ def get_prompt(prompt_type: str, **kwargs) -> str:
         "summary": SUMMARY_PROMPT,
         "okr": OKR_DECOMPOSE_PROMPT
     }
-    
+
     if prompt_type not in prompts:
         raise ValueError(f"未知的 Prompt 类型: {prompt_type}")
-    
+
     return prompts[prompt_type].format(**kwargs)

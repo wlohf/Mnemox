@@ -265,7 +265,7 @@ async def get_conversation(
         .offset(offset)
     )
     messages = msg_result.scalars().all()
-    
+
     # 获取消息总数用于前端分页
     count_result = await db.execute(
         select(func.count(ChatMessage.id)).where(ChatMessage.conversation_id == conversation_id)

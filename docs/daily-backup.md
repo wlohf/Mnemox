@@ -23,10 +23,10 @@ Requires=docker.service
 After=docker.service
 [Service]
 Type=oneshot
-WorkingDirectory=/home/cloudcli/projects/mnemox
+WorkingDirectory=/opt/maieutor
 Environment=MNEMOX_BACKUP_DIR=/var/backups/mnemox
 Environment=MNEMOX_BACKUP_KEEP=14
-ExecStart=/usr/bin/bash /home/cloudcli/projects/mnemox/scripts/backup_db.sh
+ExecStart=/usr/bin/bash /opt/maieutor/scripts/backup_db.sh
 ```
 
 `/etc/systemd/system/mnemox-db-backup.timer`:

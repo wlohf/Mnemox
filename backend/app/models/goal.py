@@ -8,7 +8,7 @@ from app.database import Base
 class Goal(Base):
     """学习目标表"""
     __tablename__ = "goals"
-    
+
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True, comment="所属用户")
     material_id = Column(Integer, ForeignKey("materials.id"), comment="关联资料")
@@ -17,14 +17,14 @@ class Goal(Base):
     target_level = Column(String(50), comment="目标掌握程度")
     deadline = Column(Date, comment="截止日期")
     status = Column(String(20), default="active", index=True, comment="状态: active, completed, paused")
-    
+
     # 学习计划字段
     plan_total_days = Column(Integer, comment="计划总天数")
     plan_current_chapter_id = Column(Integer, ForeignKey("chapters.id"), comment="当前进度章节")
     plan_study_days_per_week = Column(Integer, comment="每周学习天数")
     plan_start_date = Column(Date, comment="计划开始日期")
     plan_last_generated_week = Column(Date, comment="最后生成任务的周起始日期")
-    
+
     created_at = Column(DateTime, server_default=func.now(), comment="创建时间")
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), comment="更新时间")
     sync_version = Column(Integer, nullable=False, server_default=text("1"), default=1, comment="离线同步版本")
@@ -39,7 +39,7 @@ class Goal(Base):
 class Task(Base):
     """OKR 任务表"""
     __tablename__ = "tasks"
-    
+
     id = Column(Integer, primary_key=True, autoincrement=True)
     goal_id = Column(Integer, ForeignKey("goals.id"), nullable=False, index=True, comment="所属目标")
     parent_task_id = Column(Integer, ForeignKey("tasks.id"), nullable=True, index=True, comment="父任务（用于子任务）")

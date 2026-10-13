@@ -7,7 +7,7 @@ from app.ai.request_params import default_output_tokens
 
 class AIProvider(ABC):
     """AI 提供商统一接口"""
-    
+
     def __init__(
         self,
         api_key: str,
@@ -187,42 +187,42 @@ class AIProvider(ABC):
     ) -> Any:
         """Optional native structured-output call; normal chat stays unchanged."""
         raise NotImplementedError("structured output is not supported by this provider")
-    
+
     @abstractmethod
     async def chat(
-        self, 
-        messages: List[Dict[str, str]], 
+        self,
+        messages: List[Dict[str, str]],
         system_prompt: str = None,
         temperature: float = 0.7
     ) -> str:
         """
         同步对话
-        
+
         Args:
             messages: 对话消息列表 [{"role": "user", "content": "..."}, ...]
             system_prompt: 系统提示词
             temperature: 温度参数（0-1）
-            
+
         Returns:
             AI 的回复内容
         """
         pass
-    
+
     @abstractmethod
     async def chat_stream(
-        self, 
-        messages: List[Dict[str, str]], 
+        self,
+        messages: List[Dict[str, str]],
         system_prompt: str = None,
         temperature: float = 0.7
     ) -> AsyncIterator[str]:
         """
         流式对话
-        
+
         Args:
             messages: 对话消息列表
             system_prompt: 系统提示词
             temperature: 温度参数
-            
+
         Yields:
             AI 回复的文本块
         """

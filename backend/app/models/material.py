@@ -17,7 +17,7 @@ def material_content_digest(content: str | None) -> str | None:
 class Material(Base):
     """学习资料表"""
     __tablename__ = "materials"
-    
+
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True, comment="所属用户")
     title = Column(String(200), nullable=False, comment="资料标题")
@@ -29,7 +29,7 @@ class Material(Base):
     content_status = Column(String(20), default="pending", comment="内容状态: pending, extracted, failed")
     created_at = Column(DateTime, server_default=func.now(), comment="创建时间")
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), comment="更新时间")
-    
+
     # 关联关系
     chapters = relationship("Chapter", back_populates="material", cascade="all, delete-orphan")
     goals = relationship("Goal", back_populates="material", cascade="all, delete-orphan")
@@ -46,7 +46,7 @@ def _keep_content_hash_current(target, value, _oldvalue, _initiator):
 class Chapter(Base):
     """章节/知识点表"""
     __tablename__ = "chapters"
-    
+
     id = Column(Integer, primary_key=True, autoincrement=True)
     material_id = Column(Integer, ForeignKey("materials.id"), nullable=False, index=True, comment="所属资料")
     parent_id = Column(Integer, ForeignKey("chapters.id"), comment="父章节ID（支持层级结构）")
@@ -55,7 +55,7 @@ class Chapter(Base):
     order_index = Column(Integer, comment="章节顺序")
     mastery_level = Column(Float, default=0.0, comment="掌握程度 0-100")
     created_at = Column(DateTime, server_default=func.now(), comment="创建时间")
-    
+
     # 关联关系
     material = relationship("Material", back_populates="chapters")
     parent = relationship("Chapter", remote_side=[id], back_populates="children")

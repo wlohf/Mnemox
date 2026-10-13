@@ -591,11 +591,11 @@ async def get_review_content(
     task = task_result.scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404, detail="复习任务不存在")
-    
+
     # Get chapter content
     if task.item_type != "chapter":
         raise HTTPException(status_code=400, detail="暂只支持章节复习的AI评估")
-    
+
     chapter_result = await db.execute(
         select(Chapter, Material)
         .join(Material, Chapter.material_id == Material.id)
@@ -608,7 +608,7 @@ async def get_review_content(
     if not row:
         raise HTTPException(status_code=404, detail="章节不存在")
     chapter, _material = row
-    
+
     chapter_block = wrap_untrusted_context(
         "章节内容",
         f"章节标题：{chapter.title}\n章节内容：\n{chapter.content or '（无详细内容）'}",
@@ -648,7 +648,7 @@ async def get_review_content(
 - 选择题要有明确的正确答案
 - 简答题要提供参考答案用于评分
 """
-    
+
     try:
         from app.ai.factory import AIProviderFactory
 
@@ -658,7 +658,7 @@ async def get_review_content(
             user_id=current_user.id,
         )
         response = await provider.chat([{"role": "user", "content": prompt}])
-        
+
         # Parse JSON from response
         import json
         import re
@@ -667,9 +667,9 @@ async def get_review_content(
             text = re.sub(r"^```(?:json)?", "", text, flags=re.IGNORECASE).strip()
             if text.endswith("```"):
                 text = text[:-3].strip()
-        
+
         data = json.loads(text)
-        
+
         return {
             "summary": data.get("summary", []),
             "questions": data.get("questions", []),
@@ -717,7 +717,7 @@ async def submit_review_answers(
     task = task_result.scalar_one_or_none()
     if not task:
         raise HTTPException(status_code=404, detail="复习任务不存在")
-    
+
     if task.item_type != "chapter":
         raise HTTPException(status_code=400, detail="暂只支持章节复习的AI评估")
 
@@ -734,12 +734,12 @@ async def submit_review_answers(
     if not row:
         raise HTTPException(status_code=404, detail="章节不存在")
     chapter, _material = row
-    
+
     answers_text = "\n".join([
         f"问题{i+1}：{ans.get('question', '')}\n用户答案：{ans.get('answer', '')}"
         for i, ans in enumerate(body.answers)
     ])
-    
+
     quiz_block = wrap_untrusted_context(
         "章节内容与答题记录",
         (
@@ -769,7 +769,7 @@ async def submit_review_answers(
 - 评分要客观公正
 - quality要根据score转换：score>=90→5, >=80→4, >=60→3, >=40→2, >=20→1, <20→0
 """
-    
+
     try:
         from app.ai.factory import AIProviderFactory
 
@@ -781,7 +781,7 @@ async def submit_review_answers(
         # Release the read transaction before external I/O. Reload rows for mutation below.
         await db.rollback()
         response = await provider.chat([{"role": "user", "content": prompt}])
-        
+
         import json
         import re
         text = response.strip()
@@ -789,16 +789,16 @@ async def submit_review_answers(
             text = re.sub(r"^```(?:json)?", "", text, flags=re.IGNORECASE).strip()
             if text.endswith("```"):
                 text = text[:-3].strip()
-        
+
         assessment = ChapterAssessment.model_validate(json.loads(text))
         score = assessment.score
         quality = next((quality for cutoff, quality in ((90, 5), (80, 4), (60, 3), (40, 2), (20, 1)) if score >= cutoff), 0)
         feedback = assessment.feedback
-        
+
     except Exception as e:
         logger.warning("AI 复习答案评估失败: %s", safe_exception_summary(e))
         raise HTTPException(status_code=503, detail="AI 评估暂不可用，本次未计入复习，请保留答案后重试或使用自评") from e
-    
+
     operation = await reserve_review_attempt(db, uid, path, body)
     if operation.replay is not None:
         return operation.replay
