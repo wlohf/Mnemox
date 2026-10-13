@@ -4,6 +4,7 @@ The privacy toggle is checked server-side on every retrieval. A disabled toggle
 restricts both summaries and raw message reads to the current conversation.
 """
 from __future__ import annotations
+from app.utils.utc import utc_now_db
 
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -39,7 +40,7 @@ async def recent_conversations_block(db: AsyncSession, user_id: int,
                                      current_id: int | None) -> str:
     if not await cross_conversation_enabled(db, user_id):
         return ''
-    cutoff = datetime.utcnow() - timedelta(days=14)
+    cutoff = utc_now_db() - timedelta(days=14)
     conversations = (await db.scalars(select(ChatConversation).where(
         ChatConversation.user_id == user_id,
         ChatConversation.id != current_id if current_id else True,

@@ -4,6 +4,8 @@ Each invocation has a separate DB session. The model controls neither user_id
 nor the privacy scope; private and external content is wrapped by turn_runtime.
 """
 from __future__ import annotations
+from app.services.user_today import user_today
+from app.utils.utc import utc_now_db, utc_today
 
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -135,7 +137,7 @@ async def execute_coach_read_tool(user_id: int, name: str, args: dict[str, Any],
 
         if name == 'get_review_queue':
             from app.models.question import ReviewSchedule
-            threshold = datetime.utcnow() + timedelta(days=7)
+            threshold = utc_now_db() + timedelta(days=7)
             rows = (await db.scalars(select(ReviewSchedule).where(
                 ReviewSchedule.user_id == user_id, ReviewSchedule.is_archived.is_(False),
                 ReviewSchedule.status == 'pending', ReviewSchedule.scheduled_date <= threshold)
@@ -143,7 +145,7 @@ async def execute_coach_read_tool(user_id: int, name: str, args: dict[str, Any],
             return {'results': [{
                 'id': row.id, 'item_type': row.item_type, 'item_id': row.item_id,
                 'scheduled_date': row.scheduled_date.isoformat() if row.scheduled_date else '',
-                'due': bool(row.scheduled_date and row.scheduled_date <= datetime.utcnow()),
+                'due': bool(row.scheduled_date and row.scheduled_date <= utc_now_db()),
             } for row in rows]}
 
         if name == 'get_goals_and_plans':
@@ -162,7 +164,7 @@ async def execute_coach_read_tool(user_id: int, name: str, args: dict[str, Any],
                     tasks.append({'id': task.id, 'title': task.title, 'goal_id': goal.id,
                                   'planned_date': str(task.planned_date) if task.planned_date else ''})
             today = await db.scalar(select(DailyPlan).where(
-                DailyPlan.user_id == user_id, DailyPlan.date == date.today().isoformat()))
+                DailyPlan.user_id == user_id, DailyPlan.date == (await user_today(db, user_id)).isoformat()))
             return {'goals': [{'id': g.id, 'title': g.title, 'deadline': str(g.deadline or ''),
                                'status': g.status} for g in goals],
                     'tasks': tasks, 'daily_plan': (today.content or '')[:1500] if today else ''}
@@ -171,7 +173,7 @@ async def execute_coach_read_tool(user_id: int, name: str, args: dict[str, Any],
             from app.models.pomodoro import Pomodoro
             from app.models.question import ReviewSchedule, QuizRecord, Question
             days = args['days']
-            since = datetime.utcnow() - timedelta(days=days)
+            since = utc_now_db() - timedelta(days=days)
             pomodoros = (await db.scalars(select(Pomodoro).where(
                 Pomodoro.user_id == user_id, Pomodoro.started_at >= since,
                 Pomodoro.completed.is_(True)))).all()

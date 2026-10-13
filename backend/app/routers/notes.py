@@ -1,4 +1,5 @@
 """笔记系统路由（MVP）"""
+from app.utils.utc import utc_now_db
 import asyncio
 import json
 import logging
@@ -598,7 +599,7 @@ async def _update_note_locked(
         material_id=note.material_id,
         chapter_id=note.chapter_id,
         note_id=int(note.id),
-        dedupe_key=f"note.updated:{note.id}:{datetime.now().strftime('%Y%m%d%H%M%S')}",
+        dedupe_key=f"note.updated:{note.id}:{utc_now_db().strftime('%Y%m%d%H%M%S')}",
     )
     saved = await _get_note_for_response(db, note.id, current_user.id)
     if not saved:
@@ -755,7 +756,7 @@ async def _delete_note_locked(
         material_id=note.material_id,
         chapter_id=note.chapter_id,
         note_id=int(note.id),
-        dedupe_key=f"note.deleted:{note.id}:{datetime.now().strftime('%Y%m%d%H%M%S')}",
+        dedupe_key=f"note.deleted:{note.id}:{utc_now_db().strftime('%Y%m%d%H%M%S')}",
     )
     if settings.KNOWLEDGE_V2_ENABLED:
         await delete_source(

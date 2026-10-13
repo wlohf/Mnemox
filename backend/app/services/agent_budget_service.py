@@ -113,6 +113,7 @@ async def get_agent_kernel_daily_budget(
     """Aggregate this user's UTC-day consumption from terminal Kernel jobs."""
 
     observed_at = to_db_utc(now) if now is not None else utc_now_db()
+    # Agent token quota intentionally resets on UTC days, not learner-local days.
     day_start = observed_at.replace(hour=0, minute=0, second=0, microsecond=0)
     day_end = day_start + timedelta(days=1)
     # Prepared jobs can cross midnight. Attribute consumption to the actual

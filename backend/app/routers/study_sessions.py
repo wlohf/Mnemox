@@ -1,4 +1,5 @@
 """学习会话路由（任务闭环）"""
+from app.utils.utc import to_utc_iso, utc_now_db
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -40,11 +41,11 @@ def _session_item(s: StudySession) -> dict:
         "task_id": s.task_id,
         "chapter_id": s.chapter_id,
         "session_type": s.session_type,
-        "started_at": s.started_at.isoformat() if s.started_at else None,
-        "ended_at": s.ended_at.isoformat() if s.ended_at else None,
+        "started_at": to_utc_iso(s.started_at) if s.started_at else None,
+        "ended_at": to_utc_iso(s.ended_at) if s.ended_at else None,
         "summary": s.summary,
         "ai_feedback": s.ai_feedback,
-        "created_at": s.created_at.isoformat() if s.created_at else None,
+        "created_at": to_utc_iso(s.created_at) if s.created_at else None,
     }
 
 
@@ -79,7 +80,7 @@ async def start_session(
     if active:
         return _session_item(active)
 
-    now = datetime.now()
+    now = utc_now_db()
     session = StudySession(
         user_id=current_user.id,
         task_id=task.id,
@@ -132,7 +133,7 @@ async def add_session_message(
         "role": msg.role,
         "content": msg.content,
         "message_type": msg.message_type,
-        "created_at": msg.created_at.isoformat() if msg.created_at else None,
+        "created_at": to_utc_iso(msg.created_at) if msg.created_at else None,
         "status": msg.status, "turn_id": msg.turn_id,
     }
 
@@ -157,7 +158,7 @@ async def complete_session(
     if session.ended_at is not None:
         return _session_item(session)
 
-    now = datetime.now()
+    now = utc_now_db()
     session.ended_at = now
     if body.summary is not None:
         session.summary = body.summary

@@ -1,4 +1,5 @@
 """认证路由：注册、登录、获取当前用户"""
+from app.utils.utc import to_utc_iso, utc_now_db
 import re
 import time
 from collections import defaultdict, deque
@@ -51,7 +52,7 @@ def _ensure_login_not_throttled(username: str, user: User | None = None) -> None
     attempts = _prune_login_attempts(_login_key(username), time.monotonic())
     if len(attempts) >= settings.AUTH_ACCOUNT_MAX_FAILURES:
         raise HTTPException(status_code=429, detail="登录尝试过于频繁，请稍后再试", headers={"Retry-After": str(settings.AUTH_ACCOUNT_WINDOW_SECONDS)})
-    now = datetime.utcnow()
+    now = utc_now_db()
     locked_until = getattr(user, "login_locked_until", None) if user else None
     if locked_until and locked_until > now:
         remaining = max(1, int((locked_until - now).total_seconds()))
@@ -77,7 +78,7 @@ def _clear_failed_logins(username: str) -> None:
 
 async def _record_account_login_failure(db: AsyncSession, user: User) -> None:
     """Persist an account lock so failures cannot be spread across workers."""
-    now = datetime.utcnow()
+    now = utc_now_db()
     window_started = user.login_failed_window_started_at
     if not window_started or now - window_started >= timedelta(seconds=settings.AUTH_ACCOUNT_WINDOW_SECONDS):
         user.failed_login_count = 0
@@ -173,7 +174,7 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
         username=user.username,
         email=user.email,
         is_active=user.is_active,
-        created_at=str(user.created_at or ""),
+        created_at=to_utc_iso(user.created_at) if user.created_at else "",
     )
 
 
@@ -224,7 +225,7 @@ async def logout(
             raise HTTPException(status_code=400, detail="当前登录令牌的会话标识无效")
         # New tokens can be revoked server-side. Legacy tokens have no jti,
         # so we clear their cookie without attempting a revocation.
-        await db.execute(delete(RevokedSessionToken).where(RevokedSessionToken.expires_at < datetime.utcnow()))
+        await db.execute(delete(RevokedSessionToken).where(RevokedSessionToken.expires_at < utc_now_db()))
         db.add(RevokedSessionToken(user_id=current_user.id, jti=str(jti), expires_at=expires_at))
         await db.commit()
     response.delete_cookie(key=settings.AUTH_COOKIE_NAME, path="/")
@@ -253,5 +254,5 @@ async def get_me(current_user: User = Depends(get_current_user)):
         username=current_user.username,
         email=current_user.email,
         is_active=current_user.is_active,
-        created_at=str(current_user.created_at or ""),
+        created_at=to_utc_iso(current_user.created_at) if current_user.created_at else "",
     )

@@ -5,6 +5,7 @@ from sqlalchemy import select, func, desc
 from pydantic import BaseModel, Field
 from typing import Optional, List
 
+from app.utils.utc import to_utc_iso
 from app.database import get_db
 from app.models.chat import ChatProject, ChatProjectMaterial, ChatConversation
 from app.models.material import Material
@@ -113,8 +114,8 @@ async def list_projects(
             "color": p.color,
             "is_archived": p.is_archived,
             "conversation_count": conv_count,
-            "created_at": str(p.created_at or ""),
-            "updated_at": str(p.updated_at or ""),
+            "created_at": to_utc_iso(p.created_at) if p.created_at else "",
+            "updated_at": to_utc_iso(p.updated_at) if p.updated_at else "",
         })
 
     return out
@@ -213,8 +214,8 @@ async def create_project(
         "color": project.color,
         "is_archived": project.is_archived,
         "conversation_count": 0,
-        "created_at": str(project.created_at or ""),
-        "updated_at": str(project.updated_at or ""),
+        "created_at": to_utc_iso(project.created_at) if project.created_at else "",
+        "updated_at": to_utc_iso(project.updated_at) if project.updated_at else "",
     }
 
 
@@ -260,8 +261,8 @@ async def get_project(
         "is_archived": project.is_archived,
         "conversation_count": conv_count,
         "material_ids": material_ids,
-        "created_at": str(project.created_at or ""),
-        "updated_at": str(project.updated_at or ""),
+        "created_at": to_utc_iso(project.created_at) if project.created_at else "",
+        "updated_at": to_utc_iso(project.updated_at) if project.updated_at else "",
     }
 
 
@@ -300,8 +301,8 @@ async def update_project(
         "default_instructions": project.default_instructions,
         "color": project.color,
         "is_archived": project.is_archived,
-        "created_at": str(project.created_at or ""),
-        "updated_at": str(project.updated_at or ""),
+        "created_at": to_utc_iso(project.created_at) if project.created_at else "",
+        "updated_at": to_utc_iso(project.updated_at) if project.updated_at else "",
     }
 
 

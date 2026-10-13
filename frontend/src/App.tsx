@@ -15,6 +15,7 @@ import { ankiCardsSyncAdapter } from './sync/adapters/ankiCardsSyncAdapter'
 import { wrongQuestionsSyncAdapter } from './sync/adapters/wrongQuestionsSyncAdapter'
 import { useAuthStore } from './stores/authStore'
 import { usePomodoroStore } from './stores/pomodoroStore'
+import { syncBrowserTimeZone } from './services/browserTimeZone'
 import { PomodoroTicker } from './features/focus/PomodoroTicker'
 import { AuthGate } from './app/AuthGate'
 import { SettingsRedirect } from './app/SettingsRedirect'
@@ -80,6 +81,19 @@ function App() {
     }
     return () => syncEngine.stop()
   }, [isAuthenticated, userId, refreshPomodoroRecords])
+
+  useEffect(() => {
+    if (!isAuthenticated || !userId) return
+    const syncIfVisible = () => {
+      if (document.visibilityState === 'visible') void syncBrowserTimeZone(userId)
+    }
+    document.addEventListener('visibilitychange', syncIfVisible)
+    window.addEventListener('focus', syncIfVisible)
+    return () => {
+      document.removeEventListener('visibilitychange', syncIfVisible)
+      window.removeEventListener('focus', syncIfVisible)
+    }
+  }, [isAuthenticated, userId])
 
   useUpdateCheck(isAuthenticated)
   useNewVersionPrompt()

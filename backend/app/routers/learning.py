@@ -1370,7 +1370,7 @@ async def evaluate_output(
 
     if body.mark_task_completed and score >= 80:
         task.status = "completed"
-        task.completed_at = datetime.now()
+        task.completed_at = utc_now_db()
     # 关联 material_id 以支持进度引擎汇总
     material_id = None
     if task.goal_id:

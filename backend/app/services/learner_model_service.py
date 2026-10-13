@@ -1,5 +1,6 @@
 """Explainable learner-model service built on replayable evidence."""
 from __future__ import annotations
+from app.utils.utc import to_utc_iso, utc_now_db
 
 import math
 from collections import Counter, defaultdict
@@ -64,7 +65,7 @@ def _clamp(value: float, lower: float, upper: float) -> float:
 
 def _naive_local(value: datetime | None = None) -> datetime:
     """Normalize timestamps to the application's naive local-time convention."""
-    current = value or datetime.now()
+    current = value or utc_now_db()
     if current.tzinfo is None:
         return current
     return current.astimezone().replace(tzinfo=None)
@@ -82,7 +83,7 @@ def _parse_datetime(value: Any) -> datetime | None:
 
 
 def _to_iso(value: datetime | None) -> str | None:
-    return value.isoformat() if value else None
+    return to_utc_iso(value) if value else None
 
 
 def _evidence_to_dict(evidence: LearnerEvidence) -> dict[str, Any]:
@@ -610,7 +611,7 @@ async def apply_manual_override(
         "confidence": float(confidence) if confidence is not None else None,
         "forgetting_risk": float(forgetting_risk) if forgetting_risk is not None else None,
         "reason": clean_reason[:500],
-        "applied_at": observed_at.isoformat(),
+        "applied_at": to_utc_iso(observed_at),
     }
     event = await record_learning_event(
         db,

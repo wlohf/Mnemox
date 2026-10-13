@@ -1,4 +1,6 @@
 ﻿"""学习目标与任务路由（MVP）"""
+from app.services.user_today import user_today
+from app.utils.utc import utc_today
 from datetime import date, datetime, timedelta
 from typing import Optional
 
@@ -268,7 +270,7 @@ async def update_task(
             payload={"title": task.title, "planned_date": task.planned_date.isoformat() if task.planned_date else None},
             goal_id=int(task.goal_id),
             task_id=int(task.id),
-            dedupe_key=f"task.completed:{task.id}:{task.completed_at.date().isoformat() if task.completed_at else date.today().isoformat()}",
+            dedupe_key=f"task.completed:{task.id}:{task.completed_at.date().isoformat() if task.completed_at else utc_today().isoformat()}",
         )
     else:
         await record_learning_event(
@@ -279,7 +281,7 @@ async def update_task(
             payload={"title": task.title, "status": task.status},
             goal_id=int(task.goal_id),
             task_id=int(task.id),
-            dedupe_key=f"task.updated:{task.id}:{datetime.now().strftime('%Y%m%d%H%M%S')}",
+            dedupe_key=f"task.updated:{task.id}:{utc_now_db().strftime('%Y%m%d%H%M%S')}",
         )
     item = _task_item(task)
     await complete_idempotent_operation(db, operation, item)
@@ -417,7 +419,7 @@ async def update_goal(
         payload={"title": goal.title, "status": goal.status, "deadline": goal.deadline.isoformat() if goal.deadline else None},
         material_id=goal.material_id,
         goal_id=int(goal.id),
-        dedupe_key=f"goal.updated:{goal.id}:{datetime.now().strftime('%Y%m%d%H%M%S')}",
+        dedupe_key=f"goal.updated:{goal.id}:{utc_now_db().strftime('%Y%m%d%H%M%S')}",
     )
     item = _goal_item(goal)
     await complete_idempotent_operation(db, operation, item)
@@ -580,7 +582,7 @@ async def get_goal_time_summary(
     tasks = list(task_result.scalars().all())
     task_map = {t.id: t for t in tasks}
 
-    now = datetime.now()
+    now = utc_now_db()
     period = (range or "all").strip().lower()
     if period not in {"all", "week", "month"}:
         raise HTTPException(status_code=400, detail="range 仅支持 all/week/month")
@@ -680,7 +682,7 @@ async def create_goal_plan(
 
     # Update goal with plan settings
     from datetime import date
-    today = date.today()
+    today = await user_today(db, int(current_user.id))
     goal.plan_total_days = body.total_days
     goal.plan_current_chapter_id = body.current_chapter_id
     goal.plan_study_days_per_week = body.study_days_per_week
@@ -717,7 +719,7 @@ async def generate_next_week_tasks(
 
     # Calculate next week start
     from datetime import timedelta
-    today = date.today()
+    today = await user_today(db, int(current_user.id))
     next_monday = today + timedelta(days=(7 - today.weekday()))
 
     # Update last generated week

@@ -1,4 +1,5 @@
 """日历计划路由：支持按天读写、按区间拉取（用于本周计划）。"""
+from app.utils.utc import utc_now_db
 
 from datetime import datetime, date, timedelta
 from typing import Any, List, Optional
@@ -219,7 +220,7 @@ async def generate_daily_plan(
     except ValueError:
         raise HTTPException(status_code=400, detail="日期格式错误，请使用 YYYY-MM-DD")
 
-    now = datetime.now()
+    now = utc_now_db()
     items = []
 
     # 1. Due ReviewSchedules — limit to most urgent

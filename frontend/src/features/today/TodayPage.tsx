@@ -28,6 +28,7 @@ import {
   toast,
 } from '../../ui'
 import { useAuthStore } from '../../stores/authStore'
+import { dayDiff } from '../../lib/dates'
 import { useLocaleStore } from '../../i18n'
 import { usePomodoroStore } from '../../stores/pomodoroStore'
 import { executeAgentAction, recordAgentActionFeedback } from '../../services/agentApi'
@@ -57,11 +58,7 @@ function greeting(h: number) {
 
 function daysUntil(deadline?: string | null): number | null {
   if (!deadline) return null
-  const d = new Date(`${deadline}T00:00:00`)
-  if (Number.isNaN(d.getTime())) return null
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  return Math.round((d.getTime() - today.getTime()) / 86_400_000)
+  return dayDiff(deadline)
 }
 
 /* ============================================================================

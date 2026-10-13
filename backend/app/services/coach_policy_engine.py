@@ -23,6 +23,7 @@ def default_coach_preferences() -> dict[str, Any]:
         "proactive_enabled": False,
         "desktop_notifications_enabled": False,
         "time_zone": "UTC",
+        "time_zone_auto": True,
         "quiet_hours_start": None,
         "quiet_hours_end": None,
         "max_nudges_per_day": 3,

@@ -79,6 +79,7 @@ class CoachPreferencePatch(BaseModel):
     proactive_enabled: bool | None = None
     desktop_notifications_enabled: bool | None = None
     time_zone: str | None = Field(None, max_length=64)
+    time_zone_auto: bool | None = None
     quiet_hours_start: str | None = None
     quiet_hours_end: str | None = None
     max_nudges_per_day: int | None = None

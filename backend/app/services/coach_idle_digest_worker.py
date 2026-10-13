@@ -5,6 +5,7 @@ conversation has been idle >=10 minutes and new messages remain unsummarized.
 PostgreSQL advisory transaction locks coordinate across multiple API workers.
 """
 from __future__ import annotations
+from app.utils.utc import utc_now_db
 
 import asyncio
 import logging
@@ -22,7 +23,7 @@ _IDLOCK_NAMESPACE = 620312
 
 
 async def idle_digest_candidates(db, *, now: datetime | None = None, limit: int = 8):
-    cutoff = (now or datetime.utcnow()) - timedelta(minutes=10)
+    cutoff = (now or utc_now_db()) - timedelta(minutes=10)
     summary = select(ConversationSummary.digest_until_message_id).where(
         ConversationSummary.conversation_id == ChatConversation.id,
         ConversationSummary.user_id == ChatConversation.user_id).scalar_subquery()

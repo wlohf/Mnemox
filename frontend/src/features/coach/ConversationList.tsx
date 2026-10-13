@@ -12,11 +12,12 @@ import {
 } from '../../services/conversationApi'
 import { getConversationPath } from '../../services/conversationRoute'
 import { qk } from '../../app/queryClient'
+import { parseServerTime } from '../../lib/dates'
 import s from './coach.module.css'
 
 function bucket(iso: string): string {
-  const d = new Date(iso.includes('T') || iso.endsWith('Z') ? iso : `${iso.replace(' ', 'T')}Z`)
-  if (Number.isNaN(d.getTime())) return '更早'
+  const d = parseServerTime(iso)
+  if (!d) return '更早'
   const start = new Date()
   start.setHours(0, 0, 0, 0)
   const diff = (start.getTime() - d.getTime()) / 86_400_000

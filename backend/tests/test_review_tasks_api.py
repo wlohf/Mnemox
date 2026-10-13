@@ -5,7 +5,7 @@
 import tempfile
 import unittest
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -89,8 +89,8 @@ class ReviewTasksApiTests(unittest.IsolatedAsyncioTestCase):
         [reviewed] = await self._chapter_tasks(headers)
         next_review = datetime.fromisoformat(reviewed["scheduled_date"])
         # A brand-new card answered "Good" comes back within days, not ~122 days later.
-        self.assertGreater(next_review, datetime.now())
-        self.assertLessEqual(next_review, datetime.now() + timedelta(days=3))
+        self.assertGreater(next_review, datetime.now(timezone.utc))
+        self.assertLessEqual(next_review, datetime.now(timezone.utc) + timedelta(days=3))
         self.assertEqual(reviewed["repetitions"], 1)
 
 

@@ -1,4 +1,5 @@
 """AI 记忆服务：摘要与长期记忆提炼"""
+from app.utils.utc import to_utc_iso, utc_now_db
 import hashlib
 import json
 import logging
@@ -200,7 +201,7 @@ async def build_memory_prompt_fragment(
 async def decay_old_memories(db: AsyncSession, user_id: int) -> None:
     """对超过7天未访问的记忆降低 confidence（每次衰减5%，低于0.2则归档）。"""
     from sqlalchemy import update
-    cutoff = datetime.now() - timedelta(days=7)
+    cutoff = utc_now_db() - timedelta(days=7)
     result = await db.execute(
         select(UserMemory).where(
             UserMemory.user_id == user_id,
@@ -314,7 +315,7 @@ async def upsert_conversation_summary(conversation_id: int, db: AsyncSession, us
         select(ConversationSummary).where(ConversationSummary.conversation_id == conversation_id)
     )
     row = sum_result.scalar_one_or_none()
-    last_msg_time = messages[-1].created_at if messages else datetime.now()
+    last_msg_time = messages[-1].created_at if messages else utc_now_db()
 
     if not row:
         row = ConversationSummary(
@@ -354,7 +355,7 @@ async def upsert_user_memories_from_turn(
         key = str(fact["memory_key"])[:100]
         if key in RESERVED_MEMORY_KEYS:
             continue
-        now = datetime.now()
+        now = utc_now_db()
         locked_result = await db.execute(
             select(UserMemory)
             .where(
@@ -460,7 +461,7 @@ async def list_memories(db: AsyncSession, user_id: int) -> List[dict]:
                 "source_conversation_id": r.source_conversation_id,
                 "material_id": getattr(r, "material_id", None),
                 "memory_type": getattr(r, "memory_type", "semantic") or "semantic",
-                "last_seen_at": r.last_seen_at.isoformat() if r.last_seen_at else None,
+                "last_seen_at": to_utc_iso(r.last_seen_at) if r.last_seen_at else None,
             }
         )
     return out
@@ -484,7 +485,7 @@ async def list_summaries(db: AsyncSession, user_id: int) -> List[dict]:
                 "key_points": _safe_json_loads(r.key_points or "[]", []),
                 "todo_items": _safe_json_loads(r.todo_items or "[]", []),
                 "message_count": r.message_count,
-                "updated_at": r.updated_at.isoformat() if r.updated_at else None,
+                "updated_at": to_utc_iso(r.updated_at) if r.updated_at else None,
             }
         )
     return out
@@ -658,7 +659,7 @@ async def apply_reflection(
             review_prompts=json.dumps(review_prompts, ensure_ascii=False),
             reflection_turn_count=total_msg_count,
             message_count=total_msg_count,
-            last_message_at=last_message_at or datetime.now(),
+            last_message_at=last_message_at or utc_now_db(),
         )
         db.add(new_summary)
 
@@ -739,7 +740,7 @@ async def _upsert_reflection_memories(
         if mem_type not in ("semantic", "episodic"):
             mem_type = "semantic"
 
-        now = datetime.now()
+        now = utc_now_db()
         locked_result = await db.execute(
             select(UserMemory)
             .where(
@@ -865,7 +866,7 @@ async def _create_review_schedules_from_reflection(
     from app.models.question import ReviewSchedule
     from app.services.review_schedule_identity import ensure_review_schedule
 
-    now = datetime.now()
+    now = utc_now_db()
     due_date = now + timedelta(days=1)
 
     # Check existing pending reflection reviews to avoid flooding
@@ -1013,7 +1014,7 @@ async def decay_episodic_memories(db: AsyncSession) -> int:
     Targets episodic memories not seen in 7+ days that are active and unlocked.
     Returns the number of decayed memories. Caller is responsible for commit.
     """
-    cutoff = datetime.now() - timedelta(days=7)
+    cutoff = utc_now_db() - timedelta(days=7)
     result = await db.execute(
         select(UserMemory).where(
             UserMemory.status == "active",

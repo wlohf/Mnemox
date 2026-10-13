@@ -1,4 +1,4 @@
-import { localDay } from '../../lib/dates'
+import { dayDiff, localDay } from '../../lib/dates'
 
 /*
  * Pure helpers for the daily plan documents: checklist parsing and toggling
@@ -147,8 +147,7 @@ export function dayTitle(day: string, today: string = localDay()): { primary: st
   const date = new Date(y, m - 1, d)
   const base = `${m}月${d}日`
   const week = `周${WEEKDAY[date.getDay()]}`
-  const t = Date.parse(`${today}T00:00:00`)
-  const diff = Math.round((date.getTime() - t) / 86_400_000)
+  const diff = dayDiff(day, today)
   const rel = diff === 0 ? '今天' : diff === 1 ? '明天' : diff === -1 ? '昨天' : null
   return rel ? { primary: rel, secondary: `${base} ${week}` } : { primary: base, secondary: `${y}年 · ${week}` }
 }

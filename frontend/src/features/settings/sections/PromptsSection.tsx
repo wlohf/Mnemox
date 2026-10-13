@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { RotateCcw } from 'lucide-react'
 import { Badge, Button, Confirm, Empty, Skeleton, Textarea, toast } from '../../../ui'
 import { listPrompts, resetPrompt, updatePrompt } from '../../../services/promptApi'
+import { formatStamp } from '../../../lib/dates'
 import { settingsStyles as s } from '../SettingsDialog'
 
 export const PROMPT_MODES: Record<string, { desc: string; variables?: string[] }> = {
@@ -105,7 +106,7 @@ export function PromptsSection({ initialKey }: { initialKey?: string }) {
           )}
         </div>
         <span style={{ color: 'var(--mx-text-3)', fontSize: 'var(--mx-type-caption)' }}>
-          {current.updated_at ? `上次修改：${new Date(current.updated_at).toLocaleString('zh-CN', { hour12: false })}` : '使用系统默认提示词'}
+          {current.updated_at ? `上次修改：${formatStamp(current.updated_at)}` : '使用系统默认提示词'}
         </span>
       </div>
       <Confirm

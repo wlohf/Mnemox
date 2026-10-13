@@ -20,6 +20,7 @@ import {
   hasDownloadableUpdate,
 } from '../../../services/updateDisplay'
 import { getApiErrorMessage } from '../../../services/apiClient'
+import { formatStamp } from '../../../lib/dates'
 import { useAuthStore } from '../../../stores/authStore'
 import { useSourceCodeUrl } from '../../../app/useSourceCodeUrl'
 import { tr } from '../../../i18n'
@@ -131,7 +132,7 @@ export function SystemSection() {
           <div style={{ marginTop: 12 }}>
             <KeyValue
               items={[
-                ['上次检查', new Date(info.checked_at).toLocaleString('zh-CN', { hour12: false })],
+                ['上次检查', formatStamp(info.checked_at)],
                 ['最新版本', latest ? <Badge tone={canDownload ? 'ink' : 'success'}>v{latest}</Badge> : '未配置更新源'],
                 ...(desk ? ([['桌面更新', desk.message || desk.phase]] as Array<[string, string]>) : []),
               ]}

@@ -1,4 +1,5 @@
 """复习任务路由（基于 review_schedule）"""
+from app.utils.utc import utc_now_db
 import logging
 from datetime import datetime, timedelta
 from typing import Any, List, Optional
@@ -28,6 +29,7 @@ from app.services.coach_action_attempt_service import bind_coach_attempt_to_doma
 from app.services.projection_outbox_service import process_event_projection
 from app.utils.prompt_safety import wrap_untrusted_context
 from app.utils.error_safety import redact_sensitive_text, safe_exception_summary
+from app.utils.utc import to_utc_iso
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -98,7 +100,7 @@ async def _sync_wrong_questions_to_review_schedule(db: AsyncSession, user_id: in
         )
     )
     new_items = result.scalars().all()
-    now = datetime.now()
+    now = utc_now_db()
 
     created: list[ReviewSchedule] = []
     for wq in new_items:
@@ -139,7 +141,7 @@ async def _sync_chapters_to_review_schedule(db: AsyncSession, user_id: int) -> l
         )
     )
     new_chapters = result.scalars().all()
-    now = datetime.now()
+    now = utc_now_db()
 
     created: list[ReviewSchedule] = []
     for chapter in new_chapters:
@@ -162,6 +164,8 @@ async def _sync_chapters_to_review_schedule(db: AsyncSession, user_id: int) -> l
 def _to_iso(value: Any) -> Optional[str]:
     if value is None:
         return None
+    if isinstance(value, datetime):
+        return to_utc_iso(value)
     if hasattr(value, "isoformat"):
         return value.isoformat()
     return None
@@ -224,7 +228,7 @@ async def get_due_review_count(
     current_user: User = Depends(get_current_user),
 ):
     """Return count of due review items for badge display."""
-    now = datetime.now()
+    now = utc_now_db()
     result = await db.execute(
         select(ReviewSchedule).where(
             ReviewSchedule.scheduled_date <= now,
@@ -263,7 +267,7 @@ async def list_review_tasks(
                 reason="initial_sync",
             )
 
-    now = datetime.now()
+    now = utc_now_db()
     query = select(ReviewSchedule).where(ReviewSchedule.user_id == current_user.id, ReviewSchedule.is_archived == False)
     if item_type != "all":
         query = query.where(ReviewSchedule.item_type == item_type)
@@ -340,7 +344,7 @@ async def complete_review_task(
     if task_type not in ("question", "chapter"):
         raise HTTPException(status_code=400, detail="暂不支持该任务类型")
 
-    now = datetime.now()
+    now = utc_now_db()
     scheduled_for = task.scheduled_date or now
     schedule = apply_review(task, body.quality, now, due_attr="scheduled_date")
     next_review_at = schedule.due_at
@@ -525,7 +529,7 @@ async def enqueue_chapter_review_task(
         )
     )
     task = task_result.scalar_one_or_none()
-    when = body.scheduled_date or datetime.now()
+    when = body.scheduled_date or utc_now_db()
 
     if not task:
         task, _ = await ensure_review_schedule(db,
@@ -811,7 +815,7 @@ async def submit_review_answers(
     if chapter is None:
         raise HTTPException(status_code=404, detail="章节已删除")
     # 更新复习调度（FSRS 优先，SM-2 兜底）
-    now = datetime.now()
+    now = utc_now_db()
     scheduled_for = task.scheduled_date or now
     schedule = apply_review(task, quality, now, due_attr="scheduled_date")
     task.completed_at = now
@@ -868,5 +872,5 @@ async def submit_review_answers(
         "score": score,
         "quality": quality,
         "feedback": feedback,
-        "next_review_date": schedule.due_at.isoformat(),
+        "next_review_date": to_utc_iso(schedule.due_at),
     })

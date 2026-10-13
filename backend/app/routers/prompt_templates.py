@@ -5,6 +5,7 @@ from sqlalchemy import select
 from pydantic import BaseModel
 from typing import Dict, Optional
 
+from app.utils.utc import to_utc_iso
 from ..database import get_db
 from ..auth import get_current_user
 from ..models.user import User
@@ -92,7 +93,7 @@ async def list_prompts(
         select(PromptTemplate).where(PromptTemplate.user_id == user_id)
     )
     custom_time_rows = {
-        str(row.mode_key): (row.updated_at.isoformat() if row.updated_at else None)
+        str(row.mode_key): (to_utc_iso(row.updated_at) if row.updated_at else None)
         for row in result.scalars().all()
     }
 

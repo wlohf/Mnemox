@@ -9,14 +9,15 @@ import { usePageChrome } from '../../app/shell/shellStore'
 import { excerpt, useNotesEditor, type FolderKey } from './useNotesEditor'
 import { ImportDialog, NoteContextPanel, VaultDialog } from './NotePanels'
 import { getObsidianCapabilities } from '../../services/obsidianImportApi'
+import { parseServerTime } from '../../lib/dates'
 import s from './notes.module.css'
 
 const MarkdownLiveEditor = lazy(() => import('../../ui/MarkdownLiveEditor').then(m => ({ default: m.MarkdownLiveEditor })))
 
 function when(iso: string | null | undefined) {
   if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
+  const d = parseServerTime(iso)
+  if (!d) return ''
   const today = new Date()
   const sameDay = d.toDateString() === today.toDateString()
   return sameDay

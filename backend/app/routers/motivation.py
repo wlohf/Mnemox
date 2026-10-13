@@ -1,4 +1,5 @@
 """今日激励语录路由"""
+import time
 from datetime import datetime, date
 import logging
 import hashlib
@@ -399,7 +400,7 @@ async def get_current_quote(
     rotation_seconds = int(getattr(settings, "rotation_seconds", DEFAULT_ROTATION_SECONDS) or DEFAULT_ROTATION_SECONDS)
     rotation_seconds = max(MIN_ROTATION_SECONDS, min(MAX_ROTATION_SECONDS, rotation_seconds))
 
-    epoch_slot = int(datetime.now().timestamp()) // rotation_seconds
+    epoch_slot = int(time.time()) // rotation_seconds
     if refresh:
         epoch_slot += int(refresh)
     seed = f"{user_id}-{epoch_slot}-{sort_mode}"

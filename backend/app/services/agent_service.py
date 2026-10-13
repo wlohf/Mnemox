@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.user_today import user_today
 from app.models.agent import AgentExecutionLog
 from app.models.daily_plan import DailyPlan
 from app.services.plan_integrity_service import render_plan
@@ -1380,7 +1381,7 @@ def _build_summary(context: dict[str, Any], readiness: float, risk: str, autonom
 
 async def build_agent_brief(db: AsyncSession, user_id: int, use_llm: bool = False) -> dict[str, Any]:
     now = utc_now_db()
-    today = utc_today()
+    today = await user_today(db, user_id)
     try:
         await run_agent_memory_learning_if_due(db, user_id, now=now, interval_hours=6)
     except Exception as exc:
@@ -1442,7 +1443,7 @@ def _find_action(brief: dict[str, Any], action_id: str) -> dict[str, Any] | None
 
 
 def _task_draft_from_action(brief: dict[str, Any], action: dict[str, Any]) -> dict[str, Any]:
-    today = utc_today()
+    today = date.fromisoformat(str(brief.get("date") or utc_today().isoformat())[:10])
     context = brief.get("context") or {}
     tasks = context.get("tasks") or {}
     active_goals = tasks.get("active_goals") or []
@@ -1835,7 +1836,7 @@ async def _annotate_write_draft_duplicates(db: AsyncSession, user_id: int, inten
                 draft["duplicate_note_id"] = note.id
                 break
     elif intent.get("intent") == "add_daily_plan_items":
-        plan_date = str(draft.get("date") or utc_today().isoformat())[:10]
+        plan_date = str(draft.get("date") or (await user_today(db, user_id)).isoformat())[:10]
         draft["date"] = plan_date
         result = await db.execute(select(DailyPlan).where(DailyPlan.user_id == user_id, DailyPlan.date == plan_date))
         row = result.scalar_one_or_none()
@@ -1887,7 +1888,7 @@ async def _annotate_write_draft_duplicates(db: AsyncSession, user_id: int, inten
 
 
 async def build_agent_write_draft(db: AsyncSession, user_id: int, message: str) -> dict[str, Any]:
-    today = utc_today()
+    today = await user_today(db, user_id)
     heuristic = _heuristic_write_intent(message, today)
     if heuristic.get("intent") != "none" and float(heuristic.get("confidence") or 0) >= 0.65:
         return await _annotate_write_draft_duplicates(db, user_id, heuristic)
@@ -1957,7 +1958,7 @@ async def execute_agent_write_draft(db: AsyncSession, user_id: int, intent: str,
         }
 
     if intent == "add_daily_plan_items":
-        plan_date = str(draft.get("date") or utc_today().isoformat())[:10]
+        plan_date = str(draft.get("date") or (await user_today(db, user_id)).isoformat())[:10]
         from app.utils.mutation_lock import lock_user_mutation
         from app.services.plan_integrity_service import save_plan, render_plan
         from types import SimpleNamespace
@@ -2023,7 +2024,7 @@ async def execute_agent_write_draft(db: AsyncSession, user_id: int, intent: str,
     }
     created_tasks: list[dict[str, Any]] = []
     skipped_tasks: list[dict[str, Any]] = []
-    today = utc_today()
+    today = await user_today(db, user_id)
     for item in (draft.get("tasks") if isinstance(draft.get("tasks"), list) else [])[:12]:
         if not isinstance(item, dict):
             continue
@@ -2082,7 +2083,7 @@ async def remember_agent_feedback(
     reason_code: str | None = None,
 ) -> dict[str, Any]:
     now = utc_now_db()
-    key = f"agent_feedback_{utc_today().isoformat()}_{now.strftime('%H%M%S%f')}_{action_id}"[:100]
+    key = f"agent_feedback_{(await user_today(db, user_id)).isoformat()}_{now.strftime('%H%M%S%f')}_{action_id}"[:100]
     normalized_outcome = {"snoozed": "later", "rejected": "dismissed"}.get(outcome, outcome)
     reason_code = reason_code if reason_code in NEGATIVE_FEEDBACK_REASON_LABELS else None
     action = action or {}

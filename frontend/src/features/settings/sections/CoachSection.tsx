@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Checkbox, Field, Input, Notice, Select, Skeleton, SwitchField, toast } from '../../../ui'
 import { getCoachPreferences, updateCoachPreferences, type CoachPreferences } from '../../../services/coachApi'
+import { invalidateZoneQueries } from '../../../services/browserTimeZone'
 import { isDesktopCoachNotificationAvailable } from '../../../services/desktopCoach'
 import { qk } from '../../../app/queryClient'
 import { Group, Row, Rows, settingsStyles as s } from '../SettingsDialog'
@@ -54,6 +55,7 @@ export function CoachSection() {
       window.dispatchEvent(new StorageEvent('storage', { key: 'coach_preferences_updated' }))
       window.dispatchEvent(new StorageEvent('storage', { key: 'intervention_interval_min', newValue: minutes }))
       await qc.invalidateQueries({ queryKey: qk.coachPreferences })
+      if ('time_zone' in draft || 'time_zone_auto' in draft) invalidateZoneQueries()
       toast.success('教练设置已保存')
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '保存失败')
@@ -169,8 +171,27 @@ export function CoachSection() {
                 <Select
                   ariaLabel="时区"
                   value={p.time_zone}
-                  onValueChange={v => set({ time_zone: v })}
+                  onValueChange={v => set({ time_zone: v, time_zone_auto: false })}
                   options={zones.map(z => ({ value: z, label: z === deviceZone() ? `${z}（本机）` : z }))}
+                />
+                <SwitchField
+                  label="跟随浏览器时区"
+                  checked={p.time_zone_auto}
+                  onCheckedChange={enabled => {
+                    const detected = deviceZone()
+                    const zonePatch: Partial<CoachPreferences> = {
+                      time_zone_auto: enabled,
+                      ...(enabled && detected !== 'UTC' ? { time_zone: detected } : {}),
+                    }
+                    set(zonePatch)
+                    if (enabled) {
+                      // "Follow browser" takes effect at once, even before Save.
+                      void updateCoachPreferences(zonePatch).then(updated => {
+                        if (!updated) toast.error('保存失败')
+                        else invalidateZoneQueries(false)
+                      })
+                    }
+                  }}
                 />
               </Field>
             </div>

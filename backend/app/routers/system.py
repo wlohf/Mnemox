@@ -1,5 +1,7 @@
 """系统相关路由：版本与更新检查"""
 from __future__ import annotations
+from app.services.user_today import user_today
+from app.utils.utc import utc_today
 
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
@@ -236,7 +238,7 @@ def _build_onboarding_stage(counts: dict[str, int]) -> tuple[str, str, list[str]
 
 
 async def _upsert_today_demo_plan(db: AsyncSession, user_id: int, task_ids: list[int]) -> int:
-    today = date.today().isoformat()
+    today = (await user_today(db, user_id)).isoformat()
     content = f"""# {today} 学习计划
 
 > Demo 引导：今天不需要切换什么“模式”，直接按学习流程走，启问 会在对话、计划和复盘中自然使用苏格拉底追问与费曼复述。
@@ -270,7 +272,7 @@ async def _upsert_today_demo_plan(db: AsyncSession, user_id: int, task_ids: list
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return to_utc_iso(datetime.now(timezone.utc))
 
 
 def _normalize_version(version: str) -> list[int]:
@@ -357,8 +359,8 @@ async def seed_demo_workspace(
         counts = await _get_onboarding_counts(db, user_id)
         return DemoSeedOut(ok=True, already_seeded=True, message="Demo 数据已经存在", created=counts)
 
-    now = datetime.now()
-    today = date.today()
+    now = utc_now_db()
+    today = await user_today(db, user_id)
     created = {
         "materials": 0,
         "chapters": 0,

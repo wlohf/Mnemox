@@ -1,5 +1,6 @@
 """Durable, user-confirmed coach write proposals; model calls never mutate domain data."""
 from __future__ import annotations
+from app.utils.utc import utc_now_db
 
 import json
 from datetime import datetime
@@ -96,7 +97,7 @@ async def decide_action_draft(db: AsyncSession, user_id: int, draft_id: int,
         return serialize_draft(row)
     if decision == 'dismiss':
         row.status = 'dismissed'
-        row.decided_at = datetime.utcnow()
+        row.decided_at = utc_now_db()
         await db.commit()
         return serialize_draft(row)
 
@@ -115,6 +116,6 @@ async def decide_action_draft(db: AsyncSession, user_id: int, draft_id: int,
     row.payload = json.dumps(validated, ensure_ascii=False)
     row.status = 'confirmed'
     row.result_ref = json.dumps(result, ensure_ascii=False, default=str)[:16000]
-    row.decided_at = datetime.utcnow()
+    row.decided_at = utc_now_db()
     await db.commit()
     return serialize_draft(row)

@@ -237,11 +237,11 @@ class LearnerModelServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(stored)
         self.assertAlmostEqual(stored.mastery_estimate, current["state"]["mastery_estimate"], places=4)
 
-    async def test_timestamp_normalization_uses_local_naive_convention(self):
+    async def test_timestamp_normalization_returns_rfc3339_utc(self):
         user_id = await self._create_user("time-owner")
         concept_id = await self._create_concept(user_id)
         aware_utc = datetime(2026, 8, 4, 4, 0, tzinfo=timezone.utc)
-        expected_local = aware_utc.astimezone().replace(tzinfo=None)
+        expected_utc = aware_utc.isoformat().replace("+00:00", "Z")
         async with self.sessionmaker() as session:
             source_event = await self._event(session, user_id, "practice.answer", aware_utc)
             result = await record_evidence(
@@ -257,7 +257,7 @@ class LearnerModelServiceTests(unittest.IsolatedAsyncioTestCase):
             )
             await session.commit()
 
-        self.assertEqual(result["evidence"]["observed_at"], expected_local.isoformat())
+        self.assertEqual(result["evidence"]["observed_at"], expected_utc)
 
     async def test_existing_review_route_projects_learning_event_inline(self):
         user_id = await self._create_user("route-owner")

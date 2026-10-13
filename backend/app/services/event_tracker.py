@@ -1,4 +1,5 @@
 """学习事件追踪服务"""
+from app.utils.utc import utc_now_db
 from datetime import datetime
 from typing import Optional, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -264,7 +265,7 @@ class EventTracker:
 
         query = select(LearningEvent).where(
             LearningEvent.user_id == self.user_id,
-            LearningEvent.timestamp >= datetime.now() - timedelta(days=days)
+            LearningEvent.timestamp >= utc_now_db() - timedelta(days=days)
         )
 
         if event_type:
@@ -295,7 +296,7 @@ class EventTracker:
 
         if days:
             query = query.where(
-                LearningEvent.timestamp >= datetime.now() - timedelta(days=days)
+                LearningEvent.timestamp >= utc_now_db() - timedelta(days=days)
             )
 
         result = await self.db.execute(query)

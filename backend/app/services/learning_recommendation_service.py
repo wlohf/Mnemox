@@ -1,5 +1,6 @@
 """Explainable, read-only learning decisions from canonical SQL evidence."""
 from __future__ import annotations
+from app.utils.utc import to_utc_iso, utc_now_db
 
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -20,7 +21,7 @@ RECOMMENDATION_MODEL_VERSION = "explainable-learning-rules-v1"
 
 
 def _local_now(value: datetime | None = None) -> datetime:
-    value = value or datetime.now()
+    value = value or utc_now_db()
     return value.astimezone().replace(tzinfo=None) if value.tzinfo else value
 
 
@@ -75,7 +76,7 @@ async def list_learning_recommendations(
     ).all()
     if not concept_rows:
         return {
-            "items": [], "total": 0, "generated_at": now.isoformat(),
+            "items": [], "total": 0, "generated_at": to_utc_iso(now),
             "model_version": RECOMMENDATION_MODEL_VERSION,
         }
 
@@ -302,7 +303,7 @@ async def list_learning_recommendations(
     return {
         "items": bounded,
         "total": len(ordered),
-        "generated_at": now.isoformat(),
+        "generated_at": to_utc_iso(now),
         "model_version": RECOMMENDATION_MODEL_VERSION,
         "decision_rule": (
             "0.28*forgetting_risk + 0.20*goal_relevance + 0.24*prerequisite_blockage "

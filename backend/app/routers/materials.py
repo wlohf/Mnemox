@@ -24,6 +24,7 @@ from ..services.retrieval_projection_service import RetrievalProjectionService, 
 from ..services.retrieval_router import RetrievalRouter
 from ..utils.ai_errors import format_ai_provider_error
 from ..utils.error_safety import redact_sensitive_text
+from app.utils.utc import to_utc_iso
 
 
 router = APIRouter()
@@ -110,8 +111,8 @@ def _build_material_response(
         file_type=str(file_type) if file_type is not None else None,
         content=content_text if content_text is None else str(content_text),
         content_status=str(content_status) if content_status is not None else None,
-        created_at=(created_at or material.created_at).isoformat(),
-        updated_at=(updated_at or material.updated_at).isoformat(),
+        created_at=to_utc_iso(created_at or material.created_at),
+        updated_at=to_utc_iso(updated_at or material.updated_at),
         project_ids=project_ids or [],
         retrieval_projection=retrieval_projection,
         knowledge_extraction=knowledge_extraction,

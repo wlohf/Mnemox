@@ -15,6 +15,7 @@ import { getCurrentQuote } from '../../services/motivationApi'
 import { listDailyTasks, type GoalTaskItem } from '../../services/goalApi'
 import { listReviewTasks, type ReviewTaskItem } from '../../services/reviewApi'
 import { qk } from '../../app/queryClient'
+import { parseServerTime } from '../../lib/dates'
 import { buildEvidence, citeFor, parseCoreProfile, type EvidenceSource } from './evidence'
 
 export function localDay(d = new Date()): string {
@@ -276,7 +277,7 @@ export function monthDay(iso: string): string {
 function buildQueue(tasks: GoalTaskItem[], reviews: ReviewTaskItem[]): QueueItem[] {
   const items: QueueItem[] = []
   if (reviews.length > 0) {
-    const overdue = reviews.filter(r => r.next_review_at && new Date(`${r.next_review_at}Z`).getTime() < Date.now() - 86_400_000).length
+    const overdue = reviews.filter(r => r.next_review_at && (parseServerTime(r.next_review_at)?.getTime() ?? Infinity) < Date.now() - 86_400_000).length
     items.push({
       key: 'review',
       kind: 'review',

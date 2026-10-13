@@ -24,6 +24,7 @@ import { getApiErrorMessage, withAuthQuery } from '../../services/apiClient'
 import { evaluateCoach } from '../../services/coachApi'
 import { usePageChrome } from '../../app/shell/shellStore'
 import { qk } from '../../app/queryClient'
+import { fromLocalDay, localDay } from '../../lib/dates'
 import s from './focus.module.css'
 
 /* Reuse the account-scoped keys from the previous focus page. */
@@ -251,7 +252,7 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
   const cumulative = st.getCumulativeStats()
   const distribution = st.getTaskDistribution(range).slice(0, 5)
   const maxDay = Math.max(1, ...stats.weeklyData.map(d => d.minutes))
-  const todayIso = new Date().toISOString().slice(0, 10)
+  const todayIso = localDay()
 
   const uploadPhoto = async (file: File) => {
     if (!file.type.startsWith('image/')) {
@@ -487,7 +488,7 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
                     title={`${d.date} · ${Math.round(d.minutes)} 分钟`}
                     style={{ height: `${Math.max(4, (d.minutes / maxDay) * 100)}%`, '--i': i } as CSSProperties}
                   />
-                  <span className={s.barLabel}>{'日一二三四五六'[new Date(`${d.date}T00:00:00`).getDay()]}</span>
+                  <span className={s.barLabel}>{'日一二三四五六'[fromLocalDay(d.date).getDay()]}</span>
                 </span>
               ))}
             </div>

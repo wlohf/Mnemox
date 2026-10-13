@@ -1189,6 +1189,7 @@
   "时间待记录": "Time not recorded yet",
   "时间未知": "Time unknown",
   "时区": "Time zone",
+  "跟随浏览器时区": "Follow browser time zone",
   "时长（分钟）": "Duration (minutes)",
   "实时步骤暂时不可用；任务执行和持久化不受影响": "Live steps are temporarily unavailable; task execution and persistence are unaffected.",
   "实时跟踪窗口已结束；任务仍会保留，可稍后重新打开回放": "The live tracking window ended. The task is preserved and can be reopened later for replay.",

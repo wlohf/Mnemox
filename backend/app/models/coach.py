@@ -93,6 +93,7 @@ class CoachPreference(Base):
     max_tool_rounds = Column(Integer, nullable=False, default=30, server_default='30')
     desktop_notifications_enabled = Column(Boolean, nullable=False, default=False)
     time_zone = Column(String(64), nullable=False, default="UTC", server_default="UTC")
+    time_zone_auto = Column(Boolean, nullable=False, default=True, server_default="true")
     quiet_hours_start = Column(String(5), nullable=True)
     quiet_hours_end = Column(String(5), nullable=True)
     max_nudges_per_day = Column(Integer, nullable=False, default=3)

@@ -1,5 +1,6 @@
 """Incremental model digest for coach threads; auditable, graded memory candidates."""
 from __future__ import annotations
+from app.utils.utc import utc_now_db
 
 import json
 import re
@@ -117,7 +118,7 @@ async def _apply_memory_candidate(db: AsyncSession, *, user_id: int, conversatio
                       if item.status == 'staged' and item.memory_value.strip() == value), None)
     if duplicate:
         return None
-    now = datetime.utcnow()
+    now = utc_now_db()
     # High importance does not veto an explicit, nonsensitive user-stated fact.
     expiry = (now + timedelta(days=21)) if candidate.category == 'goal' and         any(token in value for token in ('这周', '本周', '今天', '当前正在')) else None
     row = UserMemory(
@@ -230,7 +231,7 @@ async def run_conversation_digest(db: AsyncSession, user_id: int,
     prior.review_prompts = json.dumps(last_payload.review_prompts[:30], ensure_ascii=False)
     prior.digest_until_message_id = latest_id
     prior.digest_model = provider.model[:255]
-    prior.digest_at = datetime.utcnow()
+    prior.digest_at = utc_now_db()
     prior.message_count = (await db.scalars(select(ChatMessage.id).where(
         ChatMessage.conversation_id == conversation_id))).all().__len__()
     prior.last_message_at = new_rows[-1].created_at

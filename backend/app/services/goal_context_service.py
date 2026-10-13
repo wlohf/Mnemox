@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.user_today import user_today
 from app.models.goal import Goal, Task
 from app.models.learning_event import LearningEvent
 from app.models.material import Chapter, Material
@@ -20,7 +21,7 @@ from app.services.note_retriever import NoteRetriever
 from app.services.agent_long_memory_service import get_core_profile
 from app.services.agent_memory_learning_service import run_agent_memory_learning_if_due
 from app.utils.error_safety import safe_exception_summary
-from app.utils.utc import to_db_utc, utc_now_db
+from app.utils.utc import to_db_utc, to_utc_iso, utc_now_db
 
 logger = logging.getLogger(__name__)
 CONFIRMED_REVIEW_STATUS = "confirmed"
@@ -29,6 +30,8 @@ CONFIRMED_REVIEW_STATUS = "confirmed"
 def _to_iso(value: Any) -> str | None:
     if value is None:
         return None
+    if isinstance(value, datetime):
+        return to_utc_iso(value)
     if hasattr(value, "isoformat"):
         return value.isoformat()
     return str(value)
@@ -182,7 +185,7 @@ async def _agent_feedback_scores(db: AsyncSession, user_id: int, goal_ids: list[
 
 
 async def _select_goal(db: AsyncSession, user_id: int, goal_id: int | None, now: datetime) -> tuple[Goal | None, dict[int, dict[str, Any]]]:
-    today = now.date()
+    today = await user_today(db, user_id, now=now)
     if goal_id is not None:
         goal = await _get_explicit_goal(db, user_id, goal_id)
         stats = await _goal_task_stats(db, [goal.id], today) if goal else {}
@@ -400,7 +403,7 @@ async def build_goal_context(
     if goal is None:
         return {
             "date": current.date().isoformat(),
-            "generated_at": current.isoformat(),
+            "generated_at": to_utc_iso(current),
             "active_goal": None,
             "goal_creation": {
                 "title": "创建当前主目标",
@@ -456,7 +459,7 @@ async def build_goal_context(
 
     return {
         "date": current.date().isoformat(),
-        "generated_at": current.isoformat(),
+        "generated_at": to_utc_iso(current),
         "active_goal": {
             "id": goal.id,
             "title": goal.title,

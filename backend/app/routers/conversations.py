@@ -1,4 +1,5 @@
 """对话管理路由"""
+from app.utils.utc import to_utc_iso, utc_now_db
 import json
 import logging
 from datetime import datetime
@@ -165,8 +166,8 @@ async def list_conversations(
                 "is_pinned": c.is_pinned,
                 "summary": c.summary,
                 "matched_preview": matched_preview,
-                "created_at": str(c.created_at or ""),
-                "updated_at": str(c.updated_at or ""),
+                "created_at": to_utc_iso(c.created_at) if c.created_at else "",
+                "updated_at": to_utc_iso(c.updated_at) if c.updated_at else "",
             }
         )
 
@@ -193,8 +194,8 @@ async def create_conversation(
         "title": conv.title,
         "project_id": conv.project_id,
         "is_pinned": conv.is_pinned,
-        "created_at": str(conv.created_at or ""),
-        "updated_at": str(conv.updated_at or ""),
+        "created_at": to_utc_iso(conv.created_at) if conv.created_at else "",
+        "updated_at": to_utc_iso(conv.updated_at) if conv.updated_at else "",
     }
 
 
@@ -305,8 +306,8 @@ async def get_conversation(
         "project_id": conv.project_id,
         "is_pinned": conv.is_pinned,
         "summary": conv.summary,
-        "created_at": str(conv.created_at or ""),
-        "updated_at": str(conv.updated_at or ""),
+        "created_at": to_utc_iso(conv.created_at) if conv.created_at else "",
+        "updated_at": to_utc_iso(conv.updated_at) if conv.updated_at else "",
         "messages": [
             {
                 "id": m.id,
@@ -318,7 +319,7 @@ async def get_conversation(
                 "memory_events": memory_events_by_message.get(m.id, []),
                 "drafts": draft_by_message.get(m.id, []),
                 "stop_reason": stopped.get(m.turn_id),
-                "created_at": str(m.created_at or ""),
+                "created_at": to_utc_iso(m.created_at) if m.created_at else "",
             }
             for m in messages
         ],
@@ -367,12 +368,12 @@ async def append_conversation_messages(
                 "role": msg.role,
                 "content": msg.content,
                 "image_data": item.image_data,
-                "created_at": str(msg.created_at or ""),
+                "created_at": to_utc_iso(msg.created_at) if msg.created_at else "",
             }
         )
         if conv.title == "新对话" and role == "user":
             conv.title = content[:50]
-        conv.updated_at = datetime.now()
+        conv.updated_at = utc_now_db()
 
     await db.flush()
     return {"messages": created}
@@ -412,8 +413,8 @@ async def update_conversation(
         "title": conv.title,
         "project_id": conv.project_id,
         "is_pinned": conv.is_pinned,
-        "created_at": str(conv.created_at or ""),
-        "updated_at": str(conv.updated_at or ""),
+        "created_at": to_utc_iso(conv.created_at) if conv.created_at else "",
+        "updated_at": to_utc_iso(conv.updated_at) if conv.updated_at else "",
     }
 
 
@@ -495,8 +496,8 @@ async def fork_conversation(
         "project_id": fork.project_id,
         "is_pinned": fork.is_pinned,
         "summary": fork.summary,
-        "created_at": str(fork.created_at or ""),
-        "updated_at": str(fork.updated_at or ""),
+        "created_at": to_utc_iso(fork.created_at) if fork.created_at else "",
+        "updated_at": to_utc_iso(fork.updated_at) if fork.updated_at else "",
     }
 
 

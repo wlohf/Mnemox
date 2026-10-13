@@ -435,7 +435,7 @@ async def export_cards_csv(
                 "tags": card.tags or "",
                 "note": card.note or "",
                 "source": card.source or "manual",
-                "due_at": card.due_at.isoformat() if card.due_at else "",
+                "due_at": to_utc_iso(card.due_at) if card.due_at else "",
                 "interval_days": card.interval_days or 1,
                 "ease_factor": card.ease_factor or 250,
                 "repetitions": card.repetitions or 0,

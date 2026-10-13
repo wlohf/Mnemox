@@ -23,7 +23,7 @@ import { generateFeynmanProbe, type FeynmanProbeResult } from '../../services/fe
 import { confirmCoachNudgeDraft, getCoachNudgeDraft } from '../../services/coachApi'
 import { getApiErrorMessage } from '../../services/apiClient'
 import { usePageChrome } from '../../app/shell/shellStore'
-import { localDay } from '../../lib/dates'
+import { addDays, fromLocalDay, localDay } from '../../lib/dates'
 import type { MarkdownLiveEditorHandle } from '../../ui/MarkdownLiveEditor'
 import {
   appendTasks,
@@ -232,10 +232,10 @@ export function PlansPage() {
               <CalendarDays />
             </IconButton>
           </span>
-          <IconButton label="前一天" size="sm" onClick={() => go(localDay(new Date(Date.parse(`${day}T00:00:00`) - 86_400_000)))}>
+          <IconButton label="前一天" size="sm" onClick={() => go(addDays(day, -1))}>
             <ChevronLeft />
           </IconButton>
-          <IconButton label="后一天" size="sm" onClick={() => go(localDay(new Date(Date.parse(`${day}T00:00:00`) + 86_400_000)))}>
+          <IconButton label="后一天" size="sm" onClick={() => go(addDays(day, 1))}>
             <ChevronRight />
           </IconButton>
           {day !== today && (
@@ -499,7 +499,7 @@ function PlanRail({
               {inMonth.map(p => {
                 const st = statsOf(p.content)
                 const [, mm, dd] = p.date.split('-').map(Number)
-                const dt = new Date(Date.parse(`${p.date}T00:00:00`))
+                const dt = fromLocalDay(p.date)
                 return (
                   <li key={p.date}>
                     <button type="button" className={s.day} aria-current={p.date === day || undefined} onClick={() => onPick(p.date)}>

@@ -1,5 +1,7 @@
 """数据分析路由 — 学习趋势、时段效率相关性、目标完成预测"""
 from __future__ import annotations
+from app.services.user_today import user_today
+from app.utils.utc import utc_now_db, utc_today
 
 from datetime import datetime, timedelta, date
 from typing import Optional, List
@@ -227,6 +229,7 @@ async def predict_goal_completion(
         return []
 
     predictions: List[PredictionResponse] = []
+    today = await user_today(db, int(current_user.id))
 
     for goal in goals:
         # 查询该目标下所有任务
@@ -279,11 +282,11 @@ async def predict_goal_completion(
         if len(completed_with_time) < 2:
             # 数据不足，用简单速率估算
             if completed_count > 0 and goal.plan_start_date:
-                days_elapsed = (date.today() - goal.plan_start_date).days or 1
+                days_elapsed = (today - goal.plan_start_date).days or 1
                 rate = completed_count / days_elapsed  # 每天完成任务数
                 remaining = total_tasks - completed_count
                 est_days = int(remaining / rate) if rate > 0 else None
-                est_date = (date.today() + timedelta(days=est_days)).isoformat() if est_days else None
+                est_date = (today + timedelta(days=est_days)).isoformat() if est_days else None
                 on_track = (
                     goal.deadline is not None
                     and est_date is not None
@@ -342,7 +345,7 @@ async def predict_goal_completion(
                 total_tasks=total_tasks,
                 completed_tasks=completed_count,
                 progress_rate=progress_rate,
-                predicted_completion_date=(date.today() + timedelta(days=est_days)).isoformat() if est_days else None,
+                predicted_completion_date=(today + timedelta(days=est_days)).isoformat() if est_days else None,
                 predicted_days_remaining=est_days,
                 confidence=0.4,
                 on_track=True,
@@ -381,7 +384,7 @@ async def predict_goal_completion(
         target_day = (total_tasks - intercept) / slope
         days_from_base = max(0, int(target_day))
         predicted_date = base_date + timedelta(days=days_from_base)
-        days_remaining = (predicted_date - date.today()).days
+        days_remaining = (predicted_date - today).days
         days_remaining = max(0, days_remaining)
 
         on_track = goal.deadline is not None and predicted_date <= goal.deadline
@@ -441,8 +444,8 @@ async def get_review_forecast(
     基于 SM-2 复习计划表，预测未来 N 天每天需要复习的任务数量。
     同时统计已逾期未复习的任务。
     """
-    now = datetime.now()
-    today = now.date()
+    now = utc_now_db()
+    today = await user_today(db, int(current_user.id), now=now)
     end_date = today + timedelta(days=days)
 
     # 查询所有 pending 的复习任务
@@ -535,8 +538,8 @@ async def export_study_report(
     import io
 
     # 复用 trend 的时间段解析逻辑
-    now = datetime.now()
-    end_date = now.date()
+    now = utc_now_db()
+    end_date = await user_today(db, int(current_user.id), now=now)
 
     if period == "custom":
         if not start or not end:

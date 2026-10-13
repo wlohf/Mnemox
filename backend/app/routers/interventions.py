@@ -1,5 +1,6 @@
 """AI 主动干预（每日学习报告/推送建议）路由"""
 from __future__ import annotations
+from app.utils.utc import utc_now_db
 
 from datetime import date, datetime, timedelta
 from typing import List, Literal
@@ -171,7 +172,7 @@ async def _collect_daily_stats(db: AsyncSession, user_id: int, target_date: date
     total_tasks, completed_tasks = task_result.one()
     pending_tasks = max(0, int(total_tasks or 0) - int(completed_tasks or 0))
 
-    now = datetime.now()
+    now = utc_now_db()
     due_result = await db.execute(
         select(func.count(ReviewSchedule.id)).where(
             and_(
@@ -197,7 +198,7 @@ async def _collect_daily_stats(db: AsyncSession, user_id: int, target_date: date
 def _should_notify_progress(stats: dict, user: User) -> bool:
     """Avoid invented urgency when a user is new or has no evidence of study."""
     created = getattr(user, "created_at", None)
-    if created and datetime.utcnow() - created < timedelta(days=3):
+    if created and utc_now_db() - created < timedelta(days=3):
         return False
     return bool(
         stats.get("today_minutes", 0) > 0

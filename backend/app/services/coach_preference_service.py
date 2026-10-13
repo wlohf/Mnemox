@@ -27,6 +27,7 @@ def coach_preferences_to_dict(row: CoachPreference | None) -> dict[str, Any]:
         "proactive_enabled": bool(row.proactive_enabled),
         "desktop_notifications_enabled": bool(row.desktop_notifications_enabled),
         "time_zone": normalize_coach_time_zone(row.time_zone),
+        "time_zone_auto": bool(row.time_zone_auto),
         "quiet_hours_start": row.quiet_hours_start,
         "quiet_hours_end": row.quiet_hours_end,
         "max_nudges_per_day": int(row.max_nudges_per_day or base["max_nudges_per_day"]),
@@ -51,6 +52,7 @@ async def get_or_create_coach_preferences(db: AsyncSession, user_id: int) -> dic
             proactive_enabled=defaults["proactive_enabled"],
             desktop_notifications_enabled=defaults["desktop_notifications_enabled"],
             time_zone=defaults["time_zone"],
+            time_zone_auto=defaults["time_zone_auto"],
             quiet_hours_start=defaults["quiet_hours_start"],
             quiet_hours_end=defaults["quiet_hours_end"],
             max_nudges_per_day=defaults["max_nudges_per_day"],
@@ -75,8 +77,13 @@ async def update_coach_preferences(db: AsyncSession, user_id: int, patch: dict[s
         row.proactive_enabled = bool(patch["proactive_enabled"])
     if "desktop_notifications_enabled" in patch:
         row.desktop_notifications_enabled = bool(patch["desktop_notifications_enabled"])
+    if "time_zone_auto" in patch:
+        row.time_zone_auto = bool(patch["time_zone_auto"])
     if "time_zone" in patch:
         row.time_zone = normalize_coach_time_zone(patch["time_zone"])
+        if "time_zone_auto" not in patch:
+            # A direct user setting is manual unless explicitly marked as browser auto-sync.
+            row.time_zone_auto = False
     if "quiet_hours_start" in patch:
         parsed_start = parse_quiet_hour(patch["quiet_hours_start"])
         row.quiet_hours_start = parsed_start.strftime("%H:%M") if parsed_start else None

@@ -31,6 +31,7 @@ import {
 import { listWrongQuestions, type WrongQuestionItem } from '../../services/wrongQuestionApi'
 import { usePageChrome } from '../../app/shell/shellStore'
 import { qk } from '../../app/queryClient'
+import { parseServerTime, shortDate } from '../../lib/dates'
 import { Page, PageHeader } from '../../ui'
 import { AnswerReveal, RecallGrades, gradeForKey, recallStyles } from './Recall'
 import s from './review.module.css'
@@ -45,10 +46,7 @@ const MASTERY: Record<string, { label: string; tone: 'danger' | 'warning' | 'suc
 }
 
 function when(iso?: string | null) {
-  if (!iso) return null
-  const d = new Date(iso.endsWith('Z') || iso.includes('+') ? iso : `${iso}Z`)
-  if (Number.isNaN(d.getTime())) return null
-  return d
+  return parseServerTime(iso)
 }
 
 function relative(d: Date | null) {
@@ -566,7 +564,7 @@ function ChapterReview({
               </p>
               <p className={s.recallHint} style={{ marginTop: 8 }}>
                 掌握度评级 {result.quality}/5 · 下次复习{' '}
-                {new Date(result.next_review_date).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' })}
+                {shortDate(result.next_review_date)}
               </p>
             </div>
           </div>

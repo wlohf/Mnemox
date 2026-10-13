@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.utils.utc import to_utc_iso
 from app.auth import get_current_user
 from app.config import settings
 from app.database import get_db
@@ -181,7 +182,7 @@ async def concept_evidence(
                 "source_event_id": row.source_event_id,
                 "source_type": row.source_type,
                 "source_id": row.source_id,
-                "observed_at": row.observed_at.isoformat() if row.observed_at else None,
+                "observed_at": to_utc_iso(row.observed_at) if row.observed_at else None,
                 "model_version": row.model_version,
                 "payload_version": row.payload_version,
                 "payload": row.payload or {},

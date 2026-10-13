@@ -6,7 +6,8 @@ import { Button, Dialog, IconButton, Spinner } from '../../ui'
 import { useAuthStore } from '../../stores/authStore'
 import { useShell } from '../../app/shell/shellStore'
 import { routeWithCoachAttempt, safeInternalRoute } from '../../app/coachRoutes'
-import { localeTag, tr } from '../../i18n'
+import { tr } from '../../i18n'
+import { formatStamp } from '../../lib/dates'
 import { getApiErrorMessage } from '../../services/apiClient'
 import { startCoachNudgeAction } from '../../services/coachApi'
 import { captureApiSession, type ApiSessionScope } from '../../services/sessionScope'
@@ -34,7 +35,7 @@ function sessionActive(scope: ApiSessionScope, userId: number) {
 }
 
 function formatDate(value: string) {
-  return new Date(value).toLocaleString(localeTag(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return formatStamp(value)
 }
 
 /** Only same-origin in-app paths are ever followed. */

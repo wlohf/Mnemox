@@ -182,6 +182,7 @@ export interface CoachPreferences {
   proactive_enabled: boolean
   desktop_notifications_enabled: boolean
   time_zone: string
+  time_zone_auto: boolean
   quiet_hours_start?: string | null
   quiet_hours_end?: string | null
   max_nudges_per_day: number

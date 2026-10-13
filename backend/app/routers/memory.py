@@ -1,4 +1,5 @@
 """AI 记忆管理路由"""
+from app.utils.utc import to_utc_iso, utc_now_db
 import json
 from datetime import datetime
 
@@ -79,7 +80,7 @@ def _memory_response(memory: UserMemory) -> dict:
         "status": memory.status,
         "review_status": memory.review_status,
         "is_locked": memory.is_locked,
-        "expires_at": memory.expires_at.isoformat() if memory.expires_at else None,
+        "expires_at": to_utc_iso(memory.expires_at) if memory.expires_at else None,
     }
 
 
@@ -189,7 +190,7 @@ async def get_memories(
                 "source_type": getattr(memory, "source_type", None),
                 "source_id": getattr(memory, "source_id", None),
                 "evidence": _safe_json_loads(getattr(memory, "evidence", None), []),
-                "expires_at": memory.expires_at.isoformat() if getattr(memory, "expires_at", None) else None,
+                "expires_at": to_utc_iso(memory.expires_at) if getattr(memory, "expires_at", None) else None,
                 "review_status": getattr(memory, "review_status", "confirmed") or "confirmed",
                 "confirmed_by": getattr(memory, "confirmed_by", None),
                 "memory_kind": getattr(memory, "memory_kind", None),
@@ -277,7 +278,7 @@ async def create_memory(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    now = datetime.now()
+    now = utc_now_db()
     # Upsert by key
     result = await db.execute(
         select(UserMemory)
@@ -335,7 +336,7 @@ async def undo_auto_memory(memory_id: int, db: AsyncSession = Depends(get_db),
         raise HTTPException(409, '此记忆不是自动记住的内容')
     row.status = 'ignored'
     row.review_status = 'ignored'
-    row.last_seen_at = datetime.utcnow()
+    row.last_seen_at = utc_now_db()
     await db.flush()
     await sync_memory_declaration_review_status(
         db, user_id=current_user.id, memory_id=memory_id, review_status='ignored',
@@ -393,7 +394,7 @@ async def update_memory(
         row.source_id = None
         row.evidence = None
         row.status = "active"
-    now = datetime.now()
+    now = utc_now_db()
     row.last_seen_at = now
 
     await db.flush()
