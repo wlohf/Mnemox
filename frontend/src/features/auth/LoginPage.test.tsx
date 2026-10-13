@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../../ui'
 import { useAuthStore } from '../../stores/authStore'
@@ -28,6 +29,7 @@ afterEach(() => {
 
 async function landAfterLogin(entry: string | { pathname: string; search?: string; state?: unknown }) {
   await act(async () => root.render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <TooltipProvider>
       <MemoryRouter initialEntries={[entry]}>
         <Routes>
@@ -36,7 +38,8 @@ async function landAfterLogin(entry: string | { pathname: string; search?: strin
           <Route path="/today" element={<p>today page</p>} />
         </Routes>
       </MemoryRouter>
-    </TooltipProvider>,
+    </TooltipProvider>
+    </QueryClientProvider>,
   ))
   return host.textContent
 }

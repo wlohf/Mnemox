@@ -1,7 +1,9 @@
 /**
- * Mnemox mark: two page arcs meeting at a spine — an open book that also
+ * Maieutor mark: two page arcs meeting at a spine — an open book that also
  * reads as an "M". Drawn on a 16-unit grid so it stays crisp at 14–28px.
  */
+import { tr, useLocaleStore } from '../i18n'
+
 export function BrandMark({ size = 16, title }: { size?: number; title?: string }) {
   return (
     <svg
@@ -25,8 +27,13 @@ export function BrandMark({ size = 16, title }: { size?: number; title?: string 
   )
 }
 
-/** Mark set on an ink tile + wordmark, for the sidebar and login. */
-export function Wordmark({ compact, tile = 26 }: { compact?: boolean; tile?: number }) {
+/** Mark set on an ink tile + locale wordmark. Lockup appears on login only. */
+export function Wordmark({ compact, tile = 26, variant }: {
+  compact?: boolean
+  tile?: number
+  variant?: 'lockup'
+}) {
+  const en = useLocaleStore(s => s.locale) === 'en-US'
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
       <span
@@ -45,15 +52,20 @@ export function Wordmark({ compact, tile = 26 }: { compact?: boolean; tile?: num
         <BrandMark size={Math.round(tile * 0.62)} />
       </span>
       {!compact && (
-        <span
-          style={{
+        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+          <span style={{
             fontSize: '0.9375rem',
-            fontWeight: 660,
-            letterSpacing: '-0.02em',
+            fontWeight: en ? 660 : 600,
+            letterSpacing: en ? '-0.02em' : '0.06em',
             color: 'var(--mx-text)',
-          }}
-        >
-          Mnemox
+          }}>
+            {tr('启问')}
+          </span>
+          {variant === 'lockup' && (
+            <span style={{ color: 'var(--mx-text-3)', fontSize: '0.6875rem', letterSpacing: '0.12em' }}>
+              {en ? '启问' : 'Maieutor'}
+            </span>
+          )}
         </span>
       )}
     </span>

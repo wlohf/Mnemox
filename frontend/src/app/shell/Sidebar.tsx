@@ -102,7 +102,7 @@ export function Sidebar({ ready, inert }: { ready: boolean; inert?: boolean }) {
       }}
     >
       <div className={s.brandRow}>
-        <button type="button" className={s.brandLink} onClick={() => go('/today')} aria-label="Mnemox 首页">
+        <button type="button" className={s.brandLink} onClick={() => go('/today')} aria-label="启问首页">
           <Wordmark compact={collapsed} />
         </button>
         <span className={`${s.brandToggle} ${s.desktopOnly}`}>

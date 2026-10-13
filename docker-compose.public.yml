@@ -1,4 +1,4 @@
-# Public deployment for mnemox.wlohf.com. Caddy runs on the host, so the
+# Public deployment (future primary host: maieutor.wlohf.com). Caddy runs on the host, so the
 # frontend is published only on loopback and remains unreachable directly
 # from the public internet.
 services:

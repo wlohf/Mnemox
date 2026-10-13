@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Download, RefreshCw, RotateCw } from 'lucide-react'
+import { Download, ExternalLink, RefreshCw, RotateCw } from 'lucide-react'
 import { Badge, Button, Input, KeyValue, Notice, SwitchField, toast } from '../../../ui'
 import { checkSystemUpdate, getSystemVersion, type SystemUpdateInfo } from '../../../services/systemApi'
 import {
@@ -22,6 +22,7 @@ import {
 import { getApiErrorMessage } from '../../../services/apiClient'
 import { useAuthStore } from '../../../stores/authStore'
 import { useSourceCodeUrl } from '../../../app/useSourceCodeUrl'
+import { tr } from '../../../i18n'
 import { Group, Row, Rows, settingsStyles as s } from '../SettingsDialog'
 
 const LAST_KEY = 'sys_update_last'
@@ -88,11 +89,18 @@ export function SystemSection() {
     <>
       <Group title="版本">
         <Rows>
-          <Row label={`Mnemox v${version.data?.current_version ?? '…'}`} hint="管理当前应用版本与系统选项。">
+          <Row label={<>{tr('启问')} v{version.data?.current_version ?? '…'}</>} hint="不替你学，教你会学。">
             <Button size="sm" icon={<RefreshCw />} loading={checking} onClick={() => void check()}>
               检查更新
             </Button>
           </Row>
+          {sourceCodeUrl && (
+            <Row label="源代码" hint="以 MIT 许可证开源。">
+              <Button size="sm" icon={<ExternalLink />} onClick={() => window.open(sourceCodeUrl, '_blank', 'noopener,noreferrer')}>
+                查看
+              </Button>
+            </Row>
+          )}
         </Rows>
         {canDownload && (
           <Notice tone="ink" title={`有新版本 v${latest}`} className={s.testResult} role="status" actions={

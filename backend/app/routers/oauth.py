@@ -20,7 +20,7 @@ NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 METADATA_CACHE = {"Cache-Control": "public, max-age=300"}
 CONSENT_PATH = "/oauth/consent"
 BINDING_COOKIE = "mnemox_oauth_binding"
-REQUEST_GONE = "授权请求不存在或已过期，请回到 ChatGPT 重新连接 Mnemox"
+REQUEST_GONE = "授权请求不存在或已过期，请回到 ChatGPT 重新连接启问"
 GRANT_GONE = "这个连接不存在或已经断开"
 
 well_known = APIRouter()

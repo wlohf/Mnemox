@@ -1,10 +1,12 @@
 <div align="center">
 
-# 🧠 Mnemox — AI 驱动的个性化学习教练
+# 启问 Maieutor
 
-**不只是聊天助手，而是真正懂你学习规律的 AI 教练**
+**不替你学，教你会学** · *Learn how to learn*
 
-Mnemox 是本地优先的个性化学习系统，把学习资料、笔记、行为、复习、记忆和 AI 教练连接为可追溯的学习闭环。Mnemox V2 以带来源版本和证据定位的 Claim 为知识层核心：SQL 保存规范事实，检索与图投影可以重建，自动抽取和语义归一遵守人工审核、用户隔离与安全降级边界。这里保持耐久的产品总览，不记录容易变化的阶段完成情况。
+**启问（Maieutor）** 是开源、可自部署的 AI 学习教练（原名 Mnemox）。它接入你已有的学习资料和工具，结合你的学习记录、目标与复习情况，帮助你选择适合当下的学习方法。
+
+**名字的由来**：「启」来自《论语·述而》“不愤不启，不悱不发”；Maieutor 源自苏格拉底的“产婆术”（maieutics）。两者都强调通过恰当的提问，引导学习者自己形成理解，而不是直接灌输答案。
 
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?logo=python)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-green?logo=fastapi)](https://fastapi.tiangolo.com)
@@ -321,7 +323,7 @@ v1.1.0 重点补齐了更适合公开试用的联网搜索和 token 预算配置
 本次文档同步了 1.0.8 围绕联网搜索、图片上传和番茄体验的修复：
 
 - **Responses 联网搜索修复**：GPT / OpenAI-compatible 中转在流式对话中优先使用 Responses hosted `web_search`，请求形态与 Codex 使用方式保持一致：`tools: [{"type": "web_search"}]`、`tool_choice` 自动或按搜索意图强制触发、`include` 返回搜索来源。
-- **联网搜索回退增强**：hosted `web_search` 不支持时，自动回退到 Responses function tool；再不支持时回退到 Chat Completions 流式 tools + Mnemox 本地搜索工具。
+- **联网搜索回退增强**：hosted `web_search` 不支持时，自动回退到 Responses function tool；再不支持时回退到 Chat Completions 流式 tools + 启问本地搜索工具。
 - **自动搜索触发更稳**：用户明确表达“联网、搜索、最新、当前、today、latest”等意图时会强制触发联网搜索，普通问题保持 `auto`，避免不必要的搜索。
 - **本地搜索兜底更可靠**：应用层 `web_search` 从单一 DuckDuckGo HTML 扩展为 DuckDuckGo、Bing RSS、Bing HTML 多级解析，减少无结果导致的降级失败。
 - **图片上传与番茄背景图优化**：图片上传默认上限提升到 50MB；番茄背景图改为走后端图片接口保存和鉴权访问，不再依赖浏览器保存大体积 base64。

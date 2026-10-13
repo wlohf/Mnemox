@@ -156,9 +156,9 @@ export async function apiFetch<T = any>(
       const now = Date.now()
       if (now - _lastNetworkToastAt > 5000) {
         _lastNetworkToastAt = now
-        notify.error('后端服务不可用，请确认 Mnemox 后端已启动')
+        notify.error('暂时连不上服务器，请稍后重试')
       }
-      throw new ApiRequestError('后端服务不可用，请确认 Mnemox 后端已启动', {
+      throw new ApiRequestError('暂时连不上服务器，请稍后重试', {
         code: 'NETWORK_ERROR',
         detail: err.message,
       })
