@@ -857,3 +857,226 @@ async def run_turn(codec, profile, state, tools, limits, emit) -> TurnResult
 **最终验收**：后端按全量 `tests/test_*.py` 文件四组执行（避免环境单次命令超时），分别 `319/316/297/280` 通过、`4/31/4/5` 跳过，合计 **1212 passed, 44 skipped, 0 failed**，另外 205 subtests 通过；前端 Vitest **483/483**，TypeScript/生产构建、ESLint 均通过；国际化缺失 **0**。模型目录的最终逐项校正另由专项 HTTP/目录回归复验；完整四组结果记录位于服务器 `/tmp/s15-backend-group-{0,1,2,3}.log`。
 
 **发布范围**：只提交 Git，不部署、不迁移生产库、不 push；真实外部提供商 Key 的 §12 用户验收与恢复的真实 PostgreSQL 副本升级演练仍是独立上线前工作，不以本机严格测试冒充真实公网联调。
+
+### 10-12 二次复核（代码 `9fbdcfc`）：§15 全部通过
+
+- 后端全量单次运行：1213 项通过，55 项跳过，0 项失败。前端：483 项测试通过，类型检查、lint、构建都通过。`i18n:audit` 缺失 0 条：审计脚本没有改动，测试里也没有新增跳过标记。
+- 原来的三个脚本全部通过。
+- 新增 `output/s-verify-20261012/persist_e2e.py`：真实接口，两条消息，中间重启后端。验证通过的有：
+  - 未知模型：输出上限第一次被拒（400）后，降到 8192 重试成功，写入 `ai_model_capabilities`（来源 learned），之后的消息和重启后直接用 8192；
+  - 端点不支持工具：第一条消息自动回退，之后的消息和重启后都直接不带工具；
+  - Claude 出错时，界面能显示上游给出的具体原因；
+  - Key 错误时显示明确的提示。
+- 还没做（上线前）：
+  - 用真实 Key 验收（需要 YunRelay 测试 Key）；
+  - 在线上数据库的恢复副本上演练迁移 41–46；
+  - 桌面和 390px、中英文的浏览器检查；
+  - 按部署流程上线。
+
+## 16. 10-12 真实 Key 验收（代码 `9fbdcfc`）
+
+**环境**：
+- 隔离实例：临时 PostgreSQL 16 容器，迁移从空库跑到 `20261012_46`，后端运行当前代码；没碰线上，测完已删除容器和数据。
+- 账号：新注册的 `coach_tester`，导入了示例数据。
+- 模型：中转站 `api-al.xyleisure.site`，模型 `gpt-5.6-sol`（推理模型），先走 Chat Completions，再切到 Responses。
+- 驱动脚本：`output/s-verify-20261012/realkey_e2e.py`（Key 从环境变量传入，不写进文件）。
+
+**通过的**：
+
+| 场景 | 结果 |
+| --- | --- |
+| 粘贴即用（填了 Base URL） | 识别为自定义中转站，选 Chat Completions，选中 `gpt-5.6-sol`，连接成功，工具调用可用 |
+| 普通提问「费曼学习法是什么」 | 没有调用工具，正常流式输出 |
+| 「我最近有哪些错题、有什么共同点」 | 调用 `search_wrong_questions`，回答基于真实数据 |
+| 「按目标和这周情况把明天安排加进计划」 | 依次调用 `get_goals_and_plans`、`get_study_stats`、`get_review_queue`、`get_today_tasks`，最后生成 `add_daily_plan_items` 草案；确认后 `/api/plans/2026-10-13` 里有这两项 |
+| 「记住：我每天晚上 9 点以后才有空」 | 调用 `remember`，作为自动记住生效（stated、importance=high、`confirmed_by=auto`），符合 §8 和 10-12 的决定 |
+| 联网「Python 最新稳定版」 | 先 `web_search`，再 `fetch_url`，回答带来源 |
+| 追问「第二个来源说了什么」 | 直接 `fetch_url` 读原网页，没有重新搜索 |
+| 新开对话问「之前聊的错题共同点」 | 调用 `search_conversations`，准确复述了上一轮的结论 |
+| Responses 协议：查错题加一轮追问 | 正常。真实中转站接受 `store` / `include` 和推理项回传 |
+
+**延迟**：
+- 首字常在 10–20 秒，涉及多步或联网时 45–90 秒。
+- 对照测试：直接调用中转站（带同样 26 个工具），首字 10–15 秒；经过启问是 4–17 秒，两者在同一水平。所以慢在推理模型和中转站，不是程序开销。
+- 以后可以考虑在设置里加「推理强度」选项，不在本期。
+
+### 新发现（推广前要修）
+
+1. **P0：对话压缩后会永久卡死**。
+   - 复现：上下文上限设成 24000，先发一条短消息，再连发 3 条长笔记（每条约 5300 token）。第 3 轮触发了压缩（`context_compacted`）；**从第 4 轮起每条消息都直接返回「上下文空间已用完…请新建对话」**，第 5 轮只问了一句很短的话，也一样。
+   - 原因：三套预算各算各的，互相对不上。
+     - `prepare_context_window` 在 80% / 50% 时压缩，但估算里**不含**之后由 `_finalize_chat_context` 加进来的上下文（资料、笔记、记忆、画像等，最多约 1.2 万 token），也不含工具定义（26 个工具约 3400 token）。
+     - `_finalize_chat_context` 还在按 100% 的 `max_context_tokens` 做旧式裁剪，同样不算工具。
+     - `run_turn` 里的检查包含全部内容，按 80% 判断。它的应急办法 `compact_plain_history_with_ai` 遇到旧文字超过 `effective_context // 3` 时直接放弃，于是落到 `context_full`。
+   - 默认 258k 时同样会发生：「不含附加上下文时低于 80%、含上时高于 80%」的那一段会卡住，直到又攒够内容、触发下一次压缩。上下文较小的模型更容易碰到。
+   - 修法：
+     - **只留一套预算**：压缩判断要算上最终发送的全部内容（系统提示词、附加上下文、工具定义、历史、当前消息）。附加上下文给一个占比上限，例如不超过有效上下文的 10%。
+     - 循环里发现超线时，走和发送前**同一套**基于摘要的压缩（`digest_history_slice`），不能直接放弃。
+     - 任何情况下都不能让一个对话永久不可用：压缩后仍然放不下时，应该减少附加上下文、只保留最新消息，而不是停止。
+   - 验收：用上面的复现步骤，第 4、5 轮都能正常回复，第 5 轮能答出开头的那个细节（来自摘要或 `read_conversation`）。
+
+2. **P1：系统提示词里没有当前日期和时间**。
+   - 现象：模型不知道今天几号。联网追问时它说「如果当前日期早于该日期……依据不够严谨」，把自己正确的回答否定了。排计划那次日期是对的，是因为碰巧从工具结果里推出来了。
+   - 修法：在教练的系统提示词里加入「当前时间：YYYY-MM-DD 星期几 HH:MM（用户时区）」。时区用 L 已经记录的浏览器时区；没有时按服务器时区，并注明。错题检测等后台提示词也一样。
+
+3. **P1（需要用户决定）：后台的「错题自动检测」会写入假错题，而且不经确认**。
+   - 现象：联网那轮用户只是提了个问题，`_detect_and_create_wrong_questions`（每轮调用一次模型，场景 `wrong_detect`）却把**模型自己**的自我纠正，记成了用户的错题：「将 Python 3.15.0 称为已经发布的稳定版…」，标为未掌握。后面「查错题」时，这条假错题被当成真实数据讲给用户听。
+   - 这和「写入任何东西之前先问你」相冲突，而且每轮多一次隐藏的模型调用。这次的 S6 已经有了 `add_wrong_question` 草案工具，可以由教练在用户真答错时当场提出草案。
+   - 建议：推广前**关闭后台自动写错题**，改由教练用草案工具提出；或者至少改成「待确认」，并要求证据必须逐字来自用户消息（和 §8 的规则一样）。
+   - **10-13 用户决定：改成「待确认」**。方案见 §17.3。
+
+**其他观察（不用改）**：模型拒绝把「学习暗号」存成长期记忆，因为它看起来像口令。这个判断合理。
+
+## 17. 10-13 修复方案（§16 的三个问题）
+
+状态：方案已定，**未实施**。代码基线 `9fbdcfc`，下面的行号都按这个提交，动手前先核对。
+执行顺序：17.1 → 17.2 → 17.3。全部做完后，按 §17.4 的验收全部通过才算完成。
+
+### 17.1 P0：一个对话只用一套上下文预算
+
+**现在为什么会卡死**
+
+| 位置 | 做了什么 | 问题 |
+| --- | --- | --- |
+| `services/coach_chat_store.py:163` `prepare_context_window` | 用到 80% 时压缩，压到 50% | 估算只算了「基础系统提示词 + 摘要 + 历史 + 当前消息」。之后才加进来的附加上下文（`ContextBuilder` 默认上限 12000 token）和工具定义（26 个工具约 3400 token）都没算 |
+| `routers/chat.py:1015` `_finalize_chat_context` | 渲染附加上下文，再按 100% 裁剪历史 | 附加上下文的上限是 `min(12000, 上下文 − 系统提示词 − 当前消息)`，可以占满剩下的全部空间。工具只按 `min(1024, 上下文 / 20)` 估。历史用旧的 `_trim_messages_for_context_budget` 直接丢，丢掉的消息没有进摘要 |
+| `ai/turn_runtime.py:397–428` `run_turn` | 把全部内容算进去，按 80% 判断 | 应急用的 `compact_plain_history_with_ai`，在旧文字超过 `effective_context // 3`、或者少于 3 条时直接放弃。总量到约 98% 时，返回「上下文空间已用完」 |
+| `routers/chat.py:585–588` | 把「该对话已有摘要」放进附加上下文 | 和 `prepare_context_window` 放进系统提示词的那份摘要**重复**，同一份摘要占了两次 |
+| `coach_chat_store.py:226`、`:229`，`services/conversation_digest.py:62`，`services/conversation_digest_service.py:206` | 摘要截到 600 字 | 长对话的累计摘要只剩 600 字，后面再问开头的细节基本答不出来 |
+
+用 §16 的复现参数（上下文 24000）算一遍：
+- 压缩把历史压到 50%，约 12000；
+- 附加上下文再占最多 12000；
+- 工具定义 3400；
+- 合计约 27400，超过上限，于是在 `run_turn` 里落到「已用完」。
+
+之后每一轮附加上下文都会重新填满，所以这个对话永远出不来。
+
+**改法：发送前一次算清所有内容；循环里只处理本轮新增的工具结果**
+
+1. **新增一个预算函数**，放在 `coach_chat_store.py`，例如 `plan_context_budget`。发送前和后台预压缩都只用它。
+   - 输入：
+     - 模型档案；
+     - 本轮**实际要发送**的工具定义：用 `coach_tool_schema` 对本轮的 `enabled_tools` 生成后再估算。不支持工具时为 0。Anthropic 协议按 `run_turn` 的规则，声明全部工具。
+   - 输出：
+     - `effective`：`compute_budget` 的 `effective_context`；
+     - `fixed`：基础系统提示词 + 当前消息 + 工具定义 + `safety_margin`。
+       - 基础系统提示词包括：人格、模式提示、工具使用说明、近期对话块、§17.2 的当前时间行。
+       - 当前消息带图片时，沿用现有的估算方式。
+     - `extras_cap`：附加上下文的上限，取 `min(12000, effective × 10%, (effective × 80% − fixed) ÷ 2)`，小于 0 时按 0。这样小上下文的模型不会被附加上下文挤满。
+   - 只有 `fixed > effective` 时才返回 422，也就是当前消息本身就放不下。文案保留「当前问题与必要指令超过上下文上限，请缩短问题或提高模型的上下文上限。」
+2. **发送前的顺序**（`/send` 在 `chat.py:1444–1495`，`/send-sync` 在 `chat.py:1854–1884`，两处都改）：
+   1. 拼好基础系统提示词，不含附加上下文；
+   2. 先构建附加上下文：`builder.token_budget = extras_cap`，记下实际用了多少；
+   3. 再判断历史：`fixed + 附加上下文 + 摘要 + 历史 ≥ effective × 80%` 时压缩，目标是总量 ≤ `effective × 50%`。
+      - 也就是历史预算 = `effective × 50% − fixed − 附加上下文 − 摘要`。
+      - 历史预算小于 0 时按 0 处理：除当前消息外，历史全部进摘要。
+   4. `_finalize_chat_context` 只负责两件事：拼接，以及设置 `provider.max_context_tokens` 和 `provider.max_output_tokens`。
+      - **不再**自己定附加上下文的上限，**不再**裁剪历史。
+      - 计算输出上限时，`tool_tokens` 用真实的工具定义大小，不再用 `min(1024, …)`。
+   5. 正常路径里不再调用 `_trim_messages_for_context_budget`。它只留给 `_lower_chat_context_from_error`，也就是收到上下文超限的 400 之后那一次重试。
+3. **压缩不再报错卡住**（`prepare_context_window` 第 197–222 行）：
+   - 当前消息以外的历史**可以全部**进摘要，`kept` 为空也可以。去掉「最新消息超过上下文压缩目标」这个 422。
+   - 摘要生成失败（供应商报错或返回空）时，**不再返回 503**：
+     - 这一轮只带放得下的最新几条消息，照常发送；
+     - 覆盖游标 `covers_until_message_id` 不前进。原始消息都还在数据库里，下一轮会再试着摘要；
+     - 系统提示词里加一句：「更早的对话这次没有整理进摘要；需要时用 read_conversation 查看。」
+     - 记一条 warning 日志；
+     - SSE 发 `{'type': 'context_compacted', 'phase': 'fallback_trim', 'summarized_messages': 0}`。前端现在不显示 `context_compacted`，这次也不用改前端。
+   - 单条很长的历史消息不用特殊处理：`digest_history_slice` 已经会分块。
+4. **工具循环里**（`run_turn` 第 397–428 行）。发送前已经保证不超过 80%，循环里变大只会是因为本轮的工具结果：
+   1. 超过 80% 时，先 `compact_old_tool_results(keep_latest=2)`，和现在一样；
+   2. 仍然超过：`keep_latest=0`，所有工具结果都缩成摘录，ID 和推理块都保留；
+   3. 仍然超过：对历史里的普通文字，用**和发送前同一套**分块摘要 `digest_history_slice`，取代 `compact_plain_history_with_ai`，并去掉 `effective_context // 3` 和「少于 3 条」这两个放弃条件。最新一条用户消息不动；
+   4. 仍然超过：停止调用工具（`context_full`），用已有的结果回答。这是正常结束，不是报错；
+   5. 「上下文空间已用完」只留作最后的兜底：连不带工具的最终回答都放不下时才出现。按上面的预算，这种情况应该已经在发送前被 422 拦住了。文案改为「这次查到的内容太多，放不下了。原始结果已保存，可以把问题拆小一点再问。」，不再建议新建对话。
+5. **后台预压缩**（`coach_chat_store.py:141` `proactive_compact_conversation`，70% 触发）：改用同一个预算函数。预留量 = 工具定义 + `extras_cap` + 2000（系统提示词的估计值）。不再用「你是学习教练。」这句短提示词来估算，否则 70% 的含义和前台对不上。
+6. **摘要只放一份**：
+   - 教练路径（`/send`、`/send-sync`）里，`get_conversation_summary_text`（`services/memory_service.py:236`）的结果去掉「该对话已有摘要：…」这一段，后面「其他对话的复习提示」保留；
+   - 摘要只由 `prepare_context_window` 放进系统提示词，并且计入预算。
+7. **摘要长度**：
+   - 上面 4 处 `[:600]` 统一成一个常量 `DIGEST_MAX_CHARS = 3000`；
+   - 生成摘要的提示词里如果写了字数要求，同步改；
+   - 摘要按实际长度计入预算。
+
+### 17.2 P1：系统提示词加入当前时间
+
+- **时区**，按顺序取第一个有效的，都用 `normalize_coach_time_zone` 校验，非法值跳过：
+  1. 浏览器时区。前端在请求头里带 `X-Mnemox-Time-Zone`，值为 `Intl.DateTimeFormat().resolvedOptions().timeZone`：
+     - 加在 `frontend/src/services/apiClient.ts:134`，`X-Mnemox-Locale` 的旁边，所有请求都带；
+     - `frontend/src/services/chatApi.ts:176` 发 `/api/chat/send` 的 `fetch` 没有经过 `apiFetch`，这里单独加。顺便补上它漏掉的 `X-Mnemox-Locale`。
+  2. 用户已有的教练设置 `CoachPreference.time_zone`，只在这一行存在时才用（`services/behavior_evidence_service.py:33` 的 `resolve_analysis_time_zone`）；
+  3. 都没有时用 UTC，并在提示词里注明。
+- **新增一个函数**（放进已有的 `services/coach_time_service.py`），例如 `current_time_line(time_zone, locale)`：
+  - 中文：`当前时间：2026-10-13 星期二 14:05（Asia/Shanghai）`；
+  - 英文（locale 以 `en` 开头）：`Current time: 2026-10-13 Tuesday 14:05 (Asia/Shanghai)`；
+  - 用的是 UTC 兜底时：`当前时间：2026-10-13 星期二 06:05（UTC；用户时区未知）`。
+- **放在哪里**：
+  - 教练的基础系统提示词里，在附加上下文之前。`/send` 和 `/send-sync` 都加，并计入 §17.1 的 `fixed`；
+  - 后台的错题检测（§17.3）和对话摘要（`conversation_digest`）的提示词也各加一行，这样「下周五考试」这类相对日期能被换算成具体日期。后台没有请求头，按第 2、3 项取时区。
+- 不做：把浏览器时区自动写回教练设置。这属于 L（时区），上线后再做。
+
+### 17.3 P1：错题自动检测改为「待确认」（用户 10-13 决定）
+
+**决定**：保留后台检测，但**不再直接写进错题本**。检测结果改成待确认的错题草案，用户点「确认」才收入。
+
+**改法**（`routers/chat.py:102` `_detect_and_create_wrong_questions`）：
+1. **只认用户自己的错误**：
+   - 检测提示词要求每条结果都带 `evidence` 字段：**逐字摘自「用户消息」**的那句错误说法。
+   - 提示词里写明：只有用户自己陈述的观点或给出的答案才算；以下都不算：
+     - 用户只是在提问；
+     - AI 自己的更正或补充；
+     - AI 前面回答里的错误。
+   - 服务端校验：`evidence` 和用户消息都去掉首尾空白、把连续空白合成一个之后，`evidence` 必须是用户消息的子串，并且至少 4 个字。不满足的那条直接丢掉。
+2. **写成草案，不写错题**：
+   - 删掉直接创建 `Question`、`WrongQuestion` 和复习排期的代码，第 158–215 行；
+   - 改为调用 `services/coach_drafts.py:33` 的 `create_action_draft`，参数：`intent='add_wrong_question'`，`tool_call_id=f'auto_wrong:{序号}'`，`args` 取 `content`、`answer`、`explanation`；
+   - `create_action_draft` 需要 `turn_id`：在 `chat.py:824` 的 `submit` 那里捕获 `str(body.turn_id)`，经 `_enrich_streamed_chat_turn` 传进来。草案挂在这一轮教练回复上；
+   - 同一轮最多 2 条，和现在一样；
+   - 用户点确认时，走已有的 `decide_action_draft` → `execute_agent_write_draft` → `create_wrong_question`。默认章节和复习排期都由 `create_wrong_question` 处理（`routers/wrong_questions.py`，已核对），效果和原来自动写入的一样。
+   - `/send-sync` 没有调用错题检测，不用改。
+3. **让用户看到**：
+   - 草案挂在那一轮教练回复下面，重新打开对话就能看到。卡片用现有的 `ActionDraftCards`，确认、编辑、忽略的交互都不变。
+   - 检测是在回复结束后才在后台跑的，当时页面上不会自动冒出卡片，所以同时发一条铃铛通知：
+     ```python
+     record_notification(db, user_id, kind='wrong_question',
+         title='教练发现了可能的错题，等你确认',
+         body='确认后才会收入错题本；说得不对就点「忽略」。',
+         route=f'/conversations/{conversation_id}', action_label='去确认',
+         dedupe_key=f'auto_wrong:{conversation_id}:{turn_id}')
+     ```
+     路径格式和 `frontend/src/services/conversationRoute.ts` 一致。
+   - 铃铛的 `KIND_LABELS`（`features/notifications/NotificationBell.tsx:21`）加一项 `wrong_question: '待确认错题'`。
+   - 英文条目都加进 `en-US.json`：
+     - 「待确认错题」→ "Mistakes to review"；
+     - 标题 → "The coach spotted a possible mistake";
+     - 说明 → "It's added to your mistake book only after you confirm. Dismiss it if it's not right.";
+     - 「去确认」→ "Review"。
+   - 卡片上标出来源：`tool_call_id` 以 `auto_wrong:` 开头的草案，在卡片标题旁加一个小标签「对话后自动发现」/ "Found after the chat"，样式用现有的次要文字色 `--mx-text-3`。
+4. **不做**：
+   - 不清理旧数据；
+   - 不改教练主动调用的 `add_wrong_question` 草案工具。
+
+### 17.4 验收（三项全部做完后）
+
+**自动化测试**：新增的测试要用严格的假上游服务器，按真实接口收发请求。不要只注入假的流，§15 就是因为只注入假流才漏掉了 3 个 P0。
+1. 上下文设为 24000：
+   - 先发 1 条短消息，再发 3 条约 5300 token 的长消息，然后再发 2 条短消息；
+   - 第 4、5 轮都正常回复，**没有任何一轮**出现「上下文空间已用完」；
+   - 第 5 轮发给模型的请求里带着摘要。
+2. 每一轮实际发出的请求，按同一个估算函数算出的总量（系统提示词 + 附加上下文 + 工具定义 + 历史 + 当前消息）都 ≤ 有效上下文的 80%。
+3. 让摘要请求返回 500：这一轮照常回复，`covers_until_message_id` 不变；下一轮摘要恢复正常后，游标前进。
+4. 一轮里的工具结果很大，例如 `read_material` 返回 3 万字：工具结果被缩短，回答正常结束。
+5. 发出的系统提示词里，「对话摘要」只出现一次，并且有一行「当前时间」。时区优先级按 §17.2：请求头 → 教练设置 → UTC；非法的时区名会被跳过。
+6. 错题：
+   - AI 回复里有更正的说法，但用户只是在提问：不产生草案；
+   - 检测结果的 `evidence` 不在用户消息里：被丢弃；
+   - 用户确实说错了一个概念：产生 1 条 `pending` 草案，`wrong_questions` 表**没有**新行，铃铛里多一条通知；
+   - 确认后：错题本里出现这条，复习排期也有；
+   - 忽略后：什么都不写。
+7. 后端全量测试、前端测试、类型检查、lint、构建、`npm run i18n:audit` 全部通过。
+
+**真实 Key**（用户提供 YunRelay Key，通过环境变量传入，不写进文件）：
+1. 用 `output/s-verify-20261012/realkey_e2e.py` 按 §16 的复现步骤再跑一遍（上下文 24000）：第 4、5 轮正常回复，第 5 轮能答出第 1 轮的细节（来自摘要或 `read_conversation`）。
+2. 问「今天几号？星期几？」，按浏览器时区答对。
+3. 重复 §16 的联网提问「Python 最新稳定版」：错题本和草案里都**不应**出现「将 Python 3.15.0 称为…」这类条目。

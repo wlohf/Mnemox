@@ -1,7 +1,9 @@
 # 2026-10-10 上线前问题清单与修复方案
 
-状态：**方案已定，尚未实施。**
+状态：**A–O、Q0、S 已在本地提交（`9fbdcfc` 及之前），都还没有上线。剩下的工作见 §6（10-13）。**
 - 第一版 10-10 上午（检查结果）；第二版 10-10 下午（写入用户决定，细化联网和模型参数方案）。
+- 10-13：用户确定新仓库为 `wlohf/Maieutor`、用 deploy key 推送、DNS 由用户自己加、错题自动检测改为待确认（见 §5）；新增 §6 剩余工作清单。
+- 第三版 10-11：项目改名为 **启问 · Maieutor**（新增 P）；许可证一度改为 AGPL-3.0，当天用户**最终定回 MIT**（见 O）；D 第 2–4 步、§4、§5 同步更新。同日新增：Q（从零安装和新账号的验收发现）、R（推广素材与 README 首屏）、A 的前端设计（粘贴即用）、§3.4 学习方法库、§3.5 一页纸背单词。
 - 实施方式：按 §4 的顺序逐项做；每项先对照本文核实代码，再动手。
 - 部署：照旧备份数据库、固定镜像版本、保留回滚。
 
@@ -16,7 +18,8 @@
 
 **定位（用户 10-10 确认）**
 - 以开源、自部署为主，用户量不大；
-- 许可证改为 MIT；
+- 许可证：**MIT**（10-11 最终决定，见 O）；
+- 项目名：**启问 · Maieutor**，口号「不替你学，教你会学」（10-11 定，见 P）；
 - 用户**自带 API Key**，服务器不提供 Key；
 - 引导用户去作者的中转站 YunRelay：`https://api.xyleisure.site/`。
 
@@ -38,7 +41,11 @@
 | L | 服务器按 UTC 算「今天」 | 按用户时区（思路已认可） | 上线后 |
 | M | 学习报告免责说明太多 | 精简 | P2 |
 | N | 首屏体积、缓存头、旧代码等 | 上线后 | P2 |
-| O | 许可证 | 改为 MIT | P1（随 D 一起） |
+| O | 许可证 | **MIT**（10-11 最终决定；中间一度改为 AGPL，已撤回） | P1（随 D 一起） |
+| P | 项目名 Mnemox 撞名多，也体现不出「教练」 | 改名 **启问 · Maieutor**；只改用户看得到的名字，内部标识不动 | P0（推广前） |
+| Q | 全新安装验收发现：CI 首推会全红、README 让人往 `.env` 填没用的 Key、英文界面、10-10 遗留 5 项 | 修，详见 Q | P0（推广前） |
+| R | 推广素材：README 首屏、英文 README、动图 | 按 R 做；不送试用额度 | P0（推广当天） |
+| S | 教练对话的多轮记忆、按需工具调用、模型适配层（10-12 新增） | 摘要改由 AI 提炼；历史从数据库读；跨对话记忆；模型自己调工具查数据，最多 30 轮；写入工具出草案；上下文默认 258k、到 80% 自动压缩，输出默认 128k。方案见 `2026-10-12_coach-memory-tools-plan.md` | P0（推广前，用户 10-12 决定） |
 
 ## 2. 逐项说明
 
@@ -78,6 +85,64 @@
 - 新账号注册后，能在引导里完成「填 Key → 选模型 → 发出第一条消息并得到回复」。
 - 跳过引导后发消息，看到的是「去设置」卡片。
 - 没有配置引导项的部署里，不出现中转站卡片。
+
+#### A 的前端设计（10-11 补充：做成「粘贴即用」）
+
+**目标**：用户只做一件事，就是粘贴 Key。识别供应商、验证连接、选模型都自动完成。上面第 1 点里的「选供应商」步骤由自动识别代替，识别不出来时才让用户手选。
+
+**1. 一个面板，三处复用**：新建组件 `ConnectAIPanel`，用在三个地方：
+- 首次引导的第一步；
+- 教练页「还没连接 AI」时弹出的对话框；
+- 设置 → AI 模型顶部的「粘贴 Key 添加」。
+
+不再各写一套。
+
+**2. 面板内容（从上到下）**
+- 标题「先连上一个 AI」；说明「启问用你自己的 Key 调用模型，Key 加密保存。」
+- 一个大输入框，占位文字「粘贴 API Key」。下面有一个折叠的「高级」，里面只有一项 Base URL，用中转站时才需要填。
+- 输入框下方是一行进度。粘贴后自动开始，不需要再点按钮。每一步完成就打一个勾：
+  > ✓ 识别为 Anthropic　✓ 连接成功　✓ 找到 23 个模型，已选推荐：claude-sonnet-5（可更换）
+- 成功后显示主按钮「完成，问教练第一个问题」。点击后跳到教练页，输入框里预填一句示例问题（例如「我想在 4 周内学完线性代数，帮我定个计划」），**不自动发送**。
+- 面板底部有三个次要入口（小号文字按钮，横排）：
+  - 「没有 Key？去 {AI_SETUP_GUIDE_NAME} 获取」：只在部署配置了时显示，链接到 YunRelay，并带上「一键填入」它的 Base URL；
+  - 「我主要在 ChatGPT 里学（不需要 Key）」：展开连接 ChatGPT 的三步说明，MCP 地址可以一键复制；
+  - 「先跳过」。
+- **不出现的东西**：协议、temperature、上下文长度等参数，都放在 设置 → AI 模型 → 高级。
+
+**3. 按 Key 前缀自动识别（规则放在后端，实施时以各家官方文档为准）**
+
+| Key 前缀 | 识别为 | 协议 |
+| --- | --- | --- |
+| `sk-ant-` | Anthropic | Messages |
+| `sk-or-` | OpenRouter | Chat Completions |
+| `AIza` | Google Gemini | Gemini |
+| `gsk_` | Groq | Chat Completions |
+| `xai-` | xAI | Chat Completions |
+| `sk-proj-` | OpenAI | Responses |
+| 其他 `sk-` | 按顺序探测：部署配置的中转站（如果有）→ OpenAI → DeepSeek → 通义千问，用第一个 `/models` 能通的 | — |
+| 填了 Base URL | 直接用它，按 Chat Completions 探测；不通再试 Messages、Responses | — |
+
+都识别不出来时，进度行显示「没认出这是哪家的 Key」，并展开供应商下拉，让用户手选。
+
+**4. 失败时一句人话加一个下一步**（复用 F4 的错误解析）
+- Key 无效：「这个 Key 无效，检查一下是否复制完整」；
+- 余额不足：「Key 有效，但账户余额不足」；
+- 网络不通：「连不上 {host}。如果你用中转站，请在“高级”里填 Base URL」；
+- 拉不到模型列表：显示一个模型名输入框，让用户手动填。
+
+**5. 选哪个模型**：用 F2 的推荐列表。列表里一个都没有命中时，选第一个聊天模型（排除 embedding、图像、语音模型）。用户可以在下拉里改。
+
+**6. 后端**：新增 `POST /api/ai-settings/quick-connect`，参数 `{api_key, base_url?}`。
+- 在一次请求里完成：识别 → 创建供应商 → 验证连接 → 拉取模型 → 选推荐 → 设为默认；
+- 返回每一步的结果，前端按结果画进度行；
+- 返回内容里永远不回显 Key；
+- 识别规则和探测顺序只放在后端，前端不重复写一份。
+
+**7. 没连接时的教练页**：输入框上方显示一条细横幅「还没连接 AI」，右侧按钮「粘贴 Key 连接」。点击后弹出 `ConnectAIPanel` 对话框，不离开当前页面；连好后横幅消失，用户刚输入的内容保留。
+
+**补充验收**
+- 粘贴一把有效的 Key 后，不再点任何按钮，10 秒内出现三个勾。
+- 从粘贴到收到第一条回复，只需要点两次：「完成」和「发送」。
 
 ### B. 限流（P0）
 
@@ -141,9 +206,15 @@
    - `backend/generate_showcase_report.py`、`backend/seed_data.py` 里写死的 `E:/xyleisure/...` 路径改成相对路径或环境变量；
    - `docs/updates/2026/2026-10-07_core-beta-release.md` 里的本机路径改成相对描述；
    - 再跑一遍密钥扫描：当前代码里没有 `sk-` Key、测试账号密码、邮箱和服务器 IP（已扫）。
-2. **许可证改 MIT**（见 O），和清理一起提交。
-3. **你在 GitHub 网页上删掉 `wlohf/Mnemox`，再新建同名的空仓库**（公开、不要勾选初始化 README）。也可以由我用 API 操作，但需要一个有 `repo` 和 `delete_repo` 权限的 token；这台机器没有装 `gh`，也没有配置推送凭据。
-4. 我用当前 main 生成一个**没有历史的初始提交**（orphan），只推送这一个 main 分支；旧的 `agent/*`、`archive/*`、`backup/*` 分支和旧标签都不再推送。本地仓库的完整历史保留不动，以后照常开发。
+2. **改名**（见 P）、**许可证用 MIT**（见 O），和清理一起提交。
+3. **新仓库（10-11 更新，替代「删掉后新建同名仓库」）**：用户在 GitHub 网页上新建一个**空的私有仓库**，名称见 P5。
+   - 「Choose a license」选 **No license**，README、.gitignore 都不勾。仓库里必须一个提交都没有，否则第 4 步的推送会因为历史对不上被拒绝。
+   - 许可证由仓库里的 `LICENSE` 文件决定，GitHub 会自动识别，不需要在网页上设置。
+   - 这台机器没有装 `gh`，也没有推送凭据。**推送方式（10-13 用户决定）：deploy key**。在服务器上生成一对 SSH 密钥，用户把公钥加到新仓库的 Settings → Deploy keys，并勾选 Allow write access，用完可删。
+4. 用当前 main 生成一个**没有历史的初始提交**（orphan），只推送这一个 main 分支到新仓库；旧的 `agent/*`、`archive/*`、`backup/*` 分支和旧标签都不再推送。本地仓库的完整历史保留不动，以后照常开发。
+   - 私有状态下检查：仓库主页右侧显示「MIT license」；gitleaks 扫描干净；第 1 步清单里的个人文件都不在。
+   - **推广当天**由用户在 Settings → Danger Zone → Change visibility 改为 Public。公开后所有提交都能被人看到和克隆，所以推上去的那个提交本身必须是干净的。
+   - 新仓库公开后，删除旧的 `wlohf/Mnemox`，它的历史里有那两把 Key。删之前确认 P5 已经把更新清单地址指向新仓库。
 5. CI 里加密钥扫描（例如 gitleaks），防止以后再把 Key 提交进去。
 
 ### E. 联网搜索：默认开启，由 AI 自己判断（P1）
@@ -389,16 +460,341 @@
 - **首屏体积**：登录页就预加载了 markdown 相关的大包（压缩后约 360KB，原始 1.1MB）和约 590KB 字体。改成按需加载，字体做子集。
 - **缓存头**：带哈希的静态文件加长期缓存（`immutable`），`index.html` 加 `no-cache`。
 - **旧代码**：约 2.4 万行旧页面代码和只被它们使用的依赖；CI 的 `test:e2e` 还在找旧页面的元素，跑不通；知识图谱页缺英文翻译（来自 09-28 的记录，本次未重新核对）。
+  - **10-11 用户同意提前到上线前删除。** O 第 6 点已删掉 `ObsidianLayout`、`HomeWelcome`、`ClickSpark`。
+  - 剩下的范围：10-11 以 `src/main.tsx` 为入口按 import 关系估算，还有约 64 个文件、1.9 万行引用不到，集中在 `components/Layout`、`components/agent`、`pages/*`、`prototype/*`、`components/SettingsModal.tsx` 等；另有 9 个只测这些旧代码的测试，约 1000 行。
+  - 做法：
+    - 用工具重新做一遍可达分析，不要靠这份估算；
+    - 删掉不可达的文件和只测它们的测试；
+    - 再逐个检查 `package.json` 的依赖还有没有引用，没有的就移除；
+    - 指向旧页面的 `test:e2e`（`scripts/selftest-ui.mjs`）删除，或者改成测新页面；
+    - 删完跑类型检查、lint、测试、构建，并在浏览器里把各页面过一遍。
 - **小问题**：后端只有一个进程，容器内用 root 运行；`/health` 对外暴露后台任务的内部状态。
 
-### O. 许可证改为 MIT（P1，随 D 一起）
+### O. 许可证：最终用 MIT（P1，随 D 一起；10-11 晚些时候用户最终决定）
 
-**2026-10-11 实施状态：** MIT LICENSE、README 和前端/桌面 package.json 已更新；仓库清历史发布尚未执行。
+**决定变化**：10-10 定 MIT → 10-11 上午改为 AGPL-3.0 → **10-11 用户最终决定用 MIT**。理由（用户原话大意）：真要做大了，别人想抄有的是办法，AI 时代更是如此；现在要紧的是有人用。商标也暂不考虑。
 
+**2026-10-11 实施状态：** 提交 `44c3819`（未推送）已经是 MIT。之后另一个 AI 按上一版本节开始改 AGPL（工作区里改了 `LICENSE`、两个 `package.json`、新增 `CONTRIBUTING.md`、源代码入口等）。**按本节收尾，以本节为准。**
 
-- `LICENSE.md` 换成 MIT 全文（建议改名为 `LICENSE`，GitHub 才能识别成 MIT），版权行沿用 `Copyright (c) 2026 xyleisure and contributors`。
-- `README.md`：顶部徽章（第 13 行）和「License」一节（第 637–643 行）改为 MIT，删掉「仅允许非商业用途」。
-- 有 `package.json` 的子项目（frontend、desktop）补上 `"license": "MIT"`。
+**改什么**
+1. **`LICENSE`**：MIT 全文，版权行 `Copyright (c) 2026 xyleisure and contributors`，与 `44c3819` 里的一致。工作区里如果已经换成 AGPL 原文，就换回来。
+2. **许可证标识**：`frontend/package.json`、`desktop/package.json` 的 `"license"` 用 `"MIT"`。
+3. **`README.md`**：徽章 `[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)`；「License」一节写：「本项目采用 MIT License（链接到仓库根目录的 `LICENSE`）。在保留版权声明与许可声明的前提下，可以使用、修改及分发本项目，包括商业用途。」
+4. **`CONTRIBUTING.md`**：保留，内容简短（怎么跑测试、PR 要求），贡献条款只写一句「提交贡献即表示你同意以本项目的 MIT 许可证授权你的贡献」。不需要「再授权」条款。
+5. **源代码入口**：MIT 不要求，但对开源推广有用，**已实现的保留**。
+   - `SOURCE_CODE_URL` 和 `GET /api/system/public-config` 保留，`license` 字段返回 `"MIT"`。
+   - 设置页那一行的说明改为「以 MIT 许可证开源。」（见 P2 第 4 点）。
+   - 删掉「修改后对外提供服务需要公开源代码」这类 AGPL 说法，包括 `.env.example` 和 README 里加的那一行。
+6. **第三方代码（不管什么许可证都要处理）**：
+   - **ClickSpark** 改编自 React Bits，许可证是「MIT + Commons Clause」，禁止再分发组件本身，放进公开仓库就算再分发。它只被没人引用的旧布局使用：删掉 `ObsidianLayout.tsx`、`HomeWelcome.tsx`、`ClickSpark.tsx`、`components/ui/licenses/react-bits-LICENSE.md`，并更新 `components/ui/THIRD_PARTY_NOTICES.md`。
+   - **GSAP** 在 MIT 下没有许可证问题，但只有 `HomeWelcome` 在用，随旧代码一起移除 `gsap`、`@gsap/react`。
+   - 其他依赖 10-11 已查过：后端 162 个 Python 包里没有 GPL 类许可证；前端除字体（OFL-1.1）外都是 MIT、ISC、Apache、BSD。
+7. **验收**
+   - 新仓库在私有状态下，主页右侧显示「MIT license」。
+   - 仓库里不再出现 AGPL 字样，第三方许可证文件除外。
+   - `npm ls gsap` 为空；前端类型检查、lint、测试、构建都通过。
+
+### P. 改名为 启问 · Maieutor（P0，推广前；10-11 新增）
+
+**决定（用户 10-11 确认）**
+- 中文名 **启问**，英文名 **Maieutor**；口号 **不替你学，教你会学** / *Learn how to learn*。
+- 中文界面只显示「启问」，英文界面只显示「Maieutor」。两个名字只在登录页品牌区和 README 里并列出现。
+- **名字的由来**（README 和登录页使用）：
+  - 「启」出自《论语·述而》「不愤不启，不悱不发」：等学生自己想得着急了才点拨，并且要求举一反三；
+  - Maieutor 来自苏格拉底的「产婆术」（maieutics）：不把答案塞给你，而是用提问帮你自己把理解「生」出来；
+  - 两者讲的是同一件事：不替你学，教你会学。
+- **为什么改**：Mnemox 撞名多，GitHub 上有 30 个同名仓库，还有一个 `mnemox-ai` 组织；而且这个名字只表达「记忆」，体现不出「教练」。
+- **10-11 查过的占用情况**：
+  - `maieutor.com`、`.ai`、`.app`、`.io` 都没人注册；
+  - GitHub 用户名和组织名 `maieutor` 没被占用，同名仓库为 0；
+  - 网上没有同名产品；
+  - 商标暂不考虑（10-11 用户决定）。
+
+**原则：只改用户看得到的名字，内部标识一律不动。**
+内部标识改了，用户看不到任何区别，却可能导致丢数据、被登出，或者已连接的 ChatGPT 失效。
+
+#### P1. 不改的部分（兼容性，代码审查时对照）
+
+| 类别 | 例子 | 不改的原因 |
+| --- | --- | --- |
+| CSS 类名，组件、模块、函数名，注释和 docstring，测试名 | `.mnemox-*`、`MnemoxLogo`、`mnemox_kind` | 用户看不到；大面积改动只会制造冲突 |
+| 浏览器本地存储的键 | `mnemox_note_draft:*`、`mnemox_pomodoro_*`、`mnemox_onboarding_dismissed_*`、`mnemox.session-change` | 改了会丢掉还没保存的笔记草稿、专注任务和引导状态 |
+| HTTP 请求头 | `X-Mnemox-User-Id`、`X-Mnemox-Locale` | 属于前后端协议，旧标签页和桌面版还在发 |
+| OAuth 权限名 | `mnemox.read`、`mnemox.sync` | 已授权的连接按这个名字校验；授权页上显示的是中文说明，不是权限名 |
+| 环境变量 | `MNEMOX_DATA_DIR`、`MNEMOX_REVISION`、`MNEMOX_DEV_HOST`、`MNEMOX_DEV_ALLOWED_HOSTS`、`MNEMOX_API_PROXY_TARGET`、测试用的 `MNEMOX_TEST_*` | `MNEMOX_DATA_DIR` 一旦读不到就会换数据目录，看起来像数据丢了。以后要改，就做成「新名字优先、旧名字兜底」 |
+| 数据库和存储里的名字 | 数据库 `study_assistant`、表 `mnemox_lightweight_migrations`、Chroma 集合 `mnemox_knowledge`、Neo4j 默认密码 | 已有数据 |
+| Docker Compose 项目名和卷 | 线上项目名是 `mnemox`，对应卷 `mnemox_pgdata`、`mnemox_uploads`、`mnemox_runtime_data`、`mnemox_chromadb`；容器 `mnemox-frontend-1`、`mnemox-backend-1` | **项目名一变，Compose 会新建一组空卷，网站看起来数据全没了。** 线上部署必须继续用项目名 `mnemox`（`-p mnemox` 或 `COMPOSE_PROJECT_NAME=mnemox`），`up` 之前用 `docker volume ls` 核对卷名。宿主机 Caddy 反向代理用的容器名也不变 |
+| 桌面版 | `appId: app.mnemox.desktop`、`productName: Mnemox`、安装包文件名 | `productName` 决定桌面版的本地数据目录，改了会丢本地设置；`appId` 改了，Windows 会当成另一个应用。桌面版改名以后单独做 |
+| 数据库里已有的内容 | 已导入的示例数据、用户保存过的自定义提示词、已发出的通知 | 不做数据迁移，只改新生成的内容 |
+
+#### P2. 前端设计
+
+**1. 品牌字标（`frontend/src/ui/brand.tsx` 的 `Wordmark`）**
+- 文字随界面语言变化：中文界面显示 `tr('启问')`，`en-US.json` 里对应 `"Maieutor"`。
+- 字形和字号：
+  - 中文：字重 600，字距 `0.06em`。两个汉字稍微拉开才像字标；现在的 660 字重对汉字偏重。
+  - 英文：保持现在的 660 和 `-0.02em`。
+  - 字号不变，都是 `0.9375rem`。
+- 图形标志不变：「翻开的书」读起来像字母 M，正好是 Maieutor 的首字母。`favicon.svg` 不变，只更新 `brand.tsx` 顶部的注释。
+- 新增 `variant="lockup"`，只给登录页品牌区用：
+  - 字标下面多一行小字：中文界面显示「Maieutor」，英文界面显示「启问」；
+  - 样式：`0.6875rem`，字距 `0.12em`，颜色 `--mx-text-3`；
+  - 侧栏和启动画面（`AuthGate`）不显示这行小字。
+
+**2. 文案（`en-US.json` 的键是中文原文：改中文文案时要同步改键，英文值里的 Mnemox 改为 Maieutor）**
+
+| 位置 | 中文 | English |
+| --- | --- | --- |
+| 浏览器标签标题（`index.html`、`public/theme-init.js`） | 启问 · AI 学习教练 | Maieutor · AI Learning Coach |
+| `index.html` 新增 `<meta name="description">` | 启问：不替你学，教你会学。开源、可自部署的 AI 学习教练。 | （只放中文这一条） |
+| 侧栏品牌按钮的 `aria-label`（`app/shell/Sidebar.tsx`） | 启问首页 | Maieutor home |
+| 页面标题的兜底文字（`app/shell/AppShell.tsx` 第 79 行） | 启问 | Maieutor |
+| 注册成功提示 | 注册成功，欢迎来到启问 | Registration successful. Welcome to Maieutor. |
+| 新版本提示（`useNewVersionPrompt.ts`、`globalBehaviours.ts` 的桌面通知） | 启问有新版本 / 启问发现新版本 | A new version of Maieutor is available |
+| OAuth 授权页标题 | {0} 想连接你的启问 | {0} wants to connect to your Maieutor account |
+| 应用连接：未开启 | 这个启问部署还没开启应用连接 | App connections are not enabled on this Maieutor deployment |
+| 应用连接：断开说明 | 断开后，它立即无法再读取或同步你在启问里的数据。需要时可以在它那里重新连接。 | Once disconnected, it immediately loses access to your Maieutor data. You can connect it again from there whenever you need. |
+| `services/apiClient.ts` 连不上后端 | 暂时连不上服务器，请稍后重试（与 H 一致） | Can't reach the server right now. Please try again later. |
+| 其余含 Mnemox 的文案：通知铃铛、首次引导、授权页其他文字、应用连接、隐私页 `PrivacyPage.tsx` 和 `public/privacy.md`、笔记冲突提示、教练设置等 | Mnemox 直接换成「启问」 | Mnemox 直接换成「Maieutor」 |
+
+只改当前路由用得到的页面，也就是 `App.tsx` 引用的 `features/*`、`app/*`、`ui/*`。`components/`、`pages/`、`prototype/` 下没人引用的旧代码不改，它们会在 N 里删掉。O 第 6 点要删的文件除外。
+
+**3. 登录页（`features/auth/LoginPage.tsx`、`login.module.css`）**
+- **左侧品牌区（folio，960px 以上才显示）**：
+  - `folioBrand`：改成 `<Wordmark tile={30} variant="lockup" />`。
+  - `folioKicker`：「AI 学习教练」，不变。
+  - `folioTitle`：改为口号。中文「不替你学，<br/>教你<mark>会学</mark>。」；英文 "Learn <mark>how to learn</mark>."（10-11 定：英文只用这一句，短而好记）
+  - `folioLead`：原标题里「每条建议都能追溯」的承诺并进这里；英文版第一句补上「不替你学」的意思。
+    - 中文：「启问把资料、计划、专注、复习与复盘连成一个闭环。它记得你在哪里卡住，每一条建议都能追溯到你自己的学习记录。」
+    - 英文："Maieutor won't do the learning for you. It helps you get better at it: materials, planning, focus, review, and reflection in one loop, with every suggestion traced back to your own learning records."
+  - 三条原则：不变。
+  - `folioFoot`：原来的「把学习资料、计划、复习与记忆连接起来。」换成名字的由来，样式不变（caption、`--mx-text-3`）。
+    - 中文：「名字取自《论语》"不愤不启"与苏格拉底的"产婆术"：不直接给答案，用提问帮你自己想明白。」
+    - 英文："The name draws on Confucius ("I do not enlighten those who are not eager") and Socrates' maieutics: no ready-made answers, only questions that help you think it through yourself."
+- **手机和窄屏（960px 以下，现在 folio 整块隐藏，用户看不到品牌和口号）**：
+  - 在登录卡片上方加 `.mobileBrand`，只在 960px 以下显示：`<Wordmark tile={26} />` 加一行口号「不替你学，教你会学」（caption、`--mx-text-2`），与卡片标题间距 `2rem`。
+- **页脚**：现在的「隐私说明」改为「隐私说明 · 源代码」。
+  - 「源代码」打开 `public-config.source_code_url`，新标签页，`rel="noopener noreferrer"`。
+  - 没配置时只显示「隐私说明」。
+
+**4. 设置 → 系统 → 版本（`features/settings/sections/SystemSection.tsx`）**
+- 第一行：标签「启问 v{版本}」，说明「不替你学，教你会学。」，「检查更新」按钮不变。
+- 新增第二行：
+  - 标签「源代码」；
+  - 说明「以 MIT 许可证开源。」；
+  - 右侧一个小号按钮「查看」，带外链图标，打开 `source_code_url`；
+  - 没配置时整行不显示。
+- 数据来源：新增 `usePublicConfig()` 查询 `GET /api/system/public-config`（React Query，`staleTime` 设长一些），登录页和设置页共用。
+
+**5. 教练的自称**：提示词里的名字改成「启问」（见 P3），教练的行为不改。
+
+#### P3. 后端（只改用户或 AI 看得到的文字）
+- **提示词**：
+  - `routers/prompt_templates.py` 第 21 行改为「你是用户的专属 AI 学习教练「启问」」；
+  - 同样只换名字的还有 `agents/agent_kernel.py` 第 77 行、`routers/plans.py` 第 366 行、`routers/chat.py` 第 1246 行、`services/note_context_service.py` 第 125 行。
+- **MCP（ChatGPT 能看到）**：
+  - `mcp/server.py` 第 44–79、100 行的说明和报错，以及 `services/external_chat_service.py`、`services/external_chat_checkpoint_service.py` 的提示里，Mnemox 都改为 Maieutor；
+  - 说明的第一句改为 "Maieutor (启问, formerly Mnemox) is the user's learning memory."；
+  - 「只在提到它时才调用」那条规则写明：用户说 启问、Maieutor 或 Mnemox 都算；
+  - `mcp/server.py` 第 314 行的服务名改为 "Maieutor learning bridge"；`mcp/oauth.py` 第 69 行的 `resource_name` 改为 "Maieutor (启问)"。
+- **OAuth**：
+  - `services/oauth_service.py` 的权限中文说明（第 28 行等）改为「启问」；
+  - 同一文件里的英文报错 "Mnemox account" 改为 "Maieutor account"；
+  - `routers/oauth.py` 第 23 行改为「启问」。
+- **其他**：
+  - `main.py` 第 389、450 行改为 "Maieutor API"；
+  - `routers/system.py`：第 573 行 `app_name="启问"`；第 626 行通知标题改为 f"启问 v… 已发布"；示例数据文案（第 216、364、409、530、537 行）里的 Mnemox 改为「启问」，作者「启问 Demo」；
+  - `services/obsidian_sync_service.py` 第 76 行改为「启问」；
+  - `routers/ai_settings.py` 连接测试的查询串改为 "Maieutor connectivity test"（用户看不到，顺手改）。
+- 不改：Graphiti、claims 等已冻结的基础设施里的字符串。
+- 同步更新断言了这些文案的测试。
+
+#### P4. 文档和仓库文件
+- **`README.md` 开头**：
+  - 标题 `# 启问 Maieutor`；
+  - 下一行「**不替你学，教你会学** · Learn how to learn」；
+  - 一句话介绍「开源、可自部署的 AI 学习教练」，并注明「原名 Mnemox」，方便搜旧名字的人找到；
+  - 加一段「名字的由来」（文字见本节开头）；
+  - 正文里的项目名换成「启问」。
+- **其他文档**：
+  - `PRODUCT.md`、`DESIGN.md`（标题改为「启问 Maieutor 界面约定」）、`frontend/README.md`、`backend/README.md`、`启动指南.md`：项目名换掉；
+  - `start.bat`、`start.ps1`、`stop.bat`、`一键启动.bat`：只改显示给用户的提示文字，脚本和文件名不改；
+  - `.env.example` 的注释；
+  - `docker-compose.public.yml` 的文件头注释。
+- **不改**：
+  - `docs/` 下的历史文档，只在 `docs/README.md` 加一句「2026-10-11 起项目更名为启问 Maieutor；此前文档中的 Mnemox 指同一项目」；
+  - `release-notes-v1.3.0.md`。
+
+#### P5. GitHub 仓库、更新清单、域名、ChatGPT 连接
+- **仓库名**：**`wlohf/Maieutor`**（10-13 用户决定，不注册组织）。以后要转到组织下，可以用 Transfer，GitHub 会自动重定向。
+- **仓库简介（About）**：「启问 Maieutor — 不替你学，教你会学。开源、可自部署的 AI 学习教练 · An open-source, self-hosted AI learning coach that teaches you how to learn.」
+  - Topics：`ai-coach`、`learning`、`spaced-repetition`、`fsrs`、`metacognition`、`self-hosted`、`mcp`、`chatgpt`、`education`。
+- **更新清单地址**：
+  - 要改的位置：`backend/app/config.py` 第 16 行、`.env.example` 第 68 行、`desktop/package.json` 的 `publish.repo`；都改成新仓库的 `release-manifest/latest.json`，等仓库名定了再填。
+  - 要核实：这个地址返回 404 时（新仓库还是私有，或旧仓库已删），「检查更新」要安静失败，不弹错误，也不发通知。
+- **域名**：
+  - 新增 `maieutor.wlohf.com` 作为主域名（用户已有 `wlohf.com`，不花钱，马上能用）；
+  - `mnemox.wlohf.com` 整站 308 跳转到新域名；
+  - `docker-compose.public.yml` 的 `PUBLIC_BASE_URL`、`CORS_ORIGINS` 改成新域名；
+  - 宿主机 Caddy：照抄现有的 `mnemox.wlohf.com` 站点块，新建一个 `maieutor.wlohf.com`；旧的站点块改成 `redir https://maieutor.wlohf.com{uri} 308`。
+- **影响：已连接的 ChatGPT 会失效**，因为 OAuth 的 issuer 和 resource 跟着 `PUBLIC_BASE_URL` 变。
+  - 部署后，用户在 ChatGPT 里删掉旧连接，用新地址重新添加一次；
+  - 连接名称建议填「启问」；
+  - 现在只有作者自己的 `test` 账号连着，影响很小。
+- **以后**：如果买了 `maieutor.com`，照同样步骤再换一次。
+
+#### P6. 验收
+- **文案搜索**：在 `frontend/src`、`frontend/index.html`、`frontend/public`、`backend/app` 里搜 `\bMnemox\b`，排除 CSS 和测试。
+  - 允许剩下的：注释、docstring、组件名和类名，以及 MCP 说明里的 "formerly Mnemox"；
+  - 不允许出现在：JSX 文本、toast、i18n、提示词、报错信息里。
+- **界面检查**：中文、英文两种界面各过一遍：
+  - 登录页，桌面和 390px 手机都看；
+  - 侧栏、启动画面、设置 → 系统、通知铃铛、OAuth 授权页、隐私页、浏览器标签标题。
+- **本地存储兼容**：新浏览器（没有本地存储）能正常打开；有 `mnemox_*` 草稿的老浏览器也能正常打开，草稿还在。
+- **线上部署后**：
+  - `docker volume ls` 卷名不变，数据都在；
+  - `mnemox.wlohf.com` 会跳到新域名；
+  - ChatGPT 重新连接后，同步一轮成功。
+- **测试**：前后端全量测试和构建通过。
+
+### Q. 全新安装验收发现（10-11 新增，上线前必须处理）
+
+**怎么查的**：
+- 用 `git archive HEAD`（`44c3819`）在临时目录里，按 README 的 Docker 方式从零安装：独立项目名、独立端口，没碰线上；查完已删除。
+- 用浏览器注册新账号，走了中文桌面、英文桌面、中文手机（390px）三遍：17 个页面、首次引导、示例数据、第一条教练消息。
+- 另外在本地模拟了 GitHub CI 在 orphan 首次推送时的检查。
+
+**Q0. 10-10 检查遗留的 5 个问题（P0；10-11 另一个 AI 正在工作区修，尚未提交，提交前逐条核实）**
+1. Claude 的工具调用循环会丢掉 thinking 块。Opus 5、Sonnet 5 默认开启思考，联网搜索一次之后很可能 400。修改在 `backend/app/ai/protocol_adapters.py`。
+2. Responses 的工具调用循环回传 function_call 时，没带上对应的 reasoning 项。在 gpt-5 和 o 系列上是已知的 400。修改在 `backend/app/ai/openai_provider.py`。
+3. 模型版本正则把 Claude 3.x 名字里的日期后缀当成版本号，结果给它发了 `max_tokens` 16000。修改在 `backend/app/ai/request_params.py`。
+4. 今天页「先创建一个当前学习目标」旁边仍然有「专注 25 分钟」按钮（G 第 3 点）。10-11 在全新账号上仍然能看到。修改在 `features/today/*`。
+5. 部署前签发的、没有 `jti` 的旧令牌，点退出登录会返回 400，Cookie 也不会清掉。修改在 `backend/app/routers/auth.py`。
+
+**Q1. GitHub 首次推送后 CI 会是红的（P0，D 发布前修）**
+CI 对 orphan 首次推送会把整个仓库当成「改动」来检查（`.github/workflows/ci.yml` 的 `DIFF_RANGE` 从空树开始）。下面四项会失败：
+1. **空白检查**：`git diff --check` 在整个仓库里报 202 处行尾空格，主要在 `backend/app/services/event_tracker.py`、`models/user_profile.py`、`routers/goals.py`、`routers/review.py` 等旧文件里。
+   - 做法：CI 里，比较范围从空树开始时跳过这一步；
+   - 同时清理代码文件里的行尾空格。Markdown 不要动：Markdown 里行尾两个空格表示换行。
+2. **Markdown 链接检查**：`docs/project-functional-assessment-2026-09-28.md` 链接到已删除的 `ObsidianLayout.tsx`。改成纯文字说明即可。（本文档里原来有一处坏链接，10-11 已修。）
+3. **浏览器验收** `npm run test:e2e`（`scripts/selftest-ui.mjs`）：还在找旧页面的元素，09-28 起就跑不通。
+   - 做法：删除这个 job，或者改成测新页面的冒烟测试（登录 → 今天 → 教练 → 设置）；
+   - 和 N 的旧代码清理一起做。
+4. **密钥扫描**：`gitleaks/gitleaks-action@v2` 用在**组织**名下的仓库时，需要 `GITLEAKS_LICENSE`。10-13 定了仓库放在个人账号下（`wlohf/Maieutor`），所以**不需要改**。
+- **验收**：推到新的私有仓库后，GitHub Actions 全部变绿，才能改成公开。
+
+**Q2. README 让用户把 Key 填进 `.env`，但代码根本不用（P0，随 P4 一起改）**
+- 已登录用户永远不会用到服务器上的 Key：`backend/app/ai/factory.py` 第 188–189 行，`user_id` 不为空时直接报「请先在 AI 设置中配置……」。
+- README 里有三处还在教人往 `.env` 填 Key：Docker 快速开始（第 451–455 行）、「首次使用建议流程」第 2 步、常见问题「AI 测试提示 API Key 未配置？」（第 566–575 行）。照着做的人会得到一个必然失败的教练，常见问题还会把他引到错误的方向。
+- 做法：
+  - 删掉这些 `.env` 里的 AI Key 行；
+  - 统一写成「AI 在网页里配置：首次登录引导，或 设置 → AI 模型」；
+  - `.env.example` 的 AI 部分注明「登录用户不会使用这些 Key」，或者干脆删掉；
+  - 顺带去掉 `deepseek-chat` 这类旧型号（见 F2）。
+
+**Q3. 英文界面（发 X 时第一眼会看到，P0 范围只限前 3 分钟会经过的页面）**
+在全新账号上实际看到的：
+- **登录页**：
+  - 标题是逐词机翻："All traceable toYour own learning records。"——少空格、大写 Y、中文句号。这一句会被 P2 的新口号 "Learn how to learn." 替换。
+  - 三条原则左侧圆圈里的 "One / Two / Three" 溢出了圆圈，"Three" 和正文叠在一起。改成阿拉伯数字 1/2/3。
+  - 「AI 学习教练」、底部一句话、「隐私说明」没有翻译。
+- **今天页**：
+  - 日期显示成 "10Month11Day · weekday日"，要按语言格式化日期；
+  - 「今天这一件事」的标题和理由、「开始」「专注 25 分钟」按钮、每日语录都是中文。这些是后端生成的，请求头已经带了 `X-Mnemox-Locale`，后端要据此出英文；G4 的「语录跟随界面语言」在新账号上没有生效。
+- **教练页**：新对话的默认标题「新对话」、「自动选择模型」没有翻译。
+- **其他页面**：计划（日期、占位文字）、专注（星期）、报告、Agent、知识实验室里，后端返回的文字都是中文。
+- 前端 `npm run i18n:audit` 报了 27 条缺失翻译，都是 10-10、10-11 新加的文字。
+- **做法**：
+  - 上线前必须英文干净的：登录、注册、首次引导、今天、教练、设置 → AI 模型；
+  - 其余页面可以留到上线后；
+  - 把 `i18n:audit` 加进 CI，缺失数大于 0 就失败。
+
+**Q4. 小问题（P2）**
+- 中文登录页标题「……学习记 / 录。」把「记录」拆到了两行。会被 P2 的新口号替换；新标题加上 `text-wrap: balance`，避免孤字。
+- 用示例数据初始化时，`GET /api/agent/actions/maintain_rhythm/draft` 偶尔会返回一次 400（数据还在写入），只出现在控制台。前端遇到这种情况安静重试即可。
+
+**Q5. 确认没问题的（10-11 全新安装）**
+- 从零 `docker compose up --build`：镜像构建成功，空 PostgreSQL 自动迁移到最新（`20261011_40`），站点可以访问。
+- 新账号在 17 个页面上，除教练发消息（A）外没有任何接口报错；390px 手机宽度正常；问候语按浏览器时区显示。
+- **「用示例数据体验一遍」约 15 秒完成，今天页立刻变成「用了一段时间」的样子**：待复习、今日安排、带证据编号的教练草案。这是不配 Key 也能展示价值的最好素材，README 截图和推广动图建议用它。
+
+**Q6. 还没验证、上线前要补的**
+- 用真实 Key 走一遍：A 的粘贴识别；教练对话，含联网搜索和工具调用；新模型（Claude Opus 5 / Sonnet 5、gpt-5）上 Q0 第 1、2 点的修复。需要一把 YunRelay 测试 Key（§5 第 2 项）。
+- 在全新安装的实例上连接 ChatGPT（MCP 与 OAuth）：从添加连接到同步一轮。
+- Windows 一键启动包（`start.bat`，SQLite 模式）：从零启动、注册、示例数据。
+- 线上部署时，在恢复出来的生产数据副本上演练迁移 39、40（10-10 已演练过一次；之后如果又新增迁移，要重做）。
+
+### R. 推广素材与 README 首屏（10-11 新增，P0：推广当天要有）
+
+**用户群和渠道（用户 10-11 确认）**
+- 用户是大学生和已经工作的人，推广发在 X 和程序员论坛。他们会自己配 Key，但配置要尽量一步到位（见 A 的前端设计）。
+- **不送试用额度**：连接 ChatGPT（MCP）几乎没有额外成本，可以作为不需要 Key 的入口。
+
+**定位（对外只讲这一层；「适配层」是内部怎么实现，不写进宣传）**
+- 中文：「启问接入你已有的资料和工具，看懂你是怎么学的，再给你配最适合你的学习方法。」
+- 英文："Maieutor plugs into the notes and tools you already use, learns how you study, and coaches you with the methods that actually work for you."
+- 口号：不替你学，教你会学 / *Learn how to learn*。
+
+**README 首屏（从上到下，一屏以内）**
+1. 图标 + 「启问 Maieutor」+ 口号。顶部放语言切换链接「English | 中文」。
+2. 一句话定位（见上）。
+3. 动图 1（脚本见下），宽度 100%，不超过 20 秒。
+4. 三个亮点，每个一行、配一张小截图：
+   - 会追问，不直接给答案（苏格拉底式追问、费曼复述）；
+   - 记得你卡在哪，第二天主动提醒（到期复习、今天这一件事）；
+   - 每条建议都能点开看依据，写入任何东西之前先问你；
+
+   另外加一行：「也能和 ChatGPT 一起用：在 ChatGPT 里学，启问帮你记、帮你排复习（MCP）」。
+5. 「5 分钟自己部署」：三行命令（clone → 复制 `.env` 并填 `DB_PASSWORD`、`SECRET_KEY` → `docker compose up`），然后一句「AI 在网页里配置：粘贴 Key 即可」，不再让人往 `.env` 里填 Key（见 Q2）。
+6. 「在线体验」链接，指向线上实例。
+
+首屏以下：
+- 只保留「功能一览」（每项一行）、「常见问题」、「许可证」，以及指向 `docs/` 的链接。
+- 架构、技术栈、项目结构、「此次更新说明」都移到 `docs/`。现在 README 第一段讲的是 Claim、SQL、图投影，大量篇幅都在讲内部实现。
+- 新增 `README.en.md`，首屏结构相同。X 上的读者会先看英文版。
+
+**动图脚本**
+- **动图 1（首发用，不需要 Key）**：注册 → 引导里点「用示例数据体验一遍」→ 今天页出现「复习 2 项到期内容」→ 点证据编号「2」看到来源 → 「开始复习」→ 答一张卡。用 1440×900 录制，界面用中文；英文版 README 用英文界面再录一份。
+- **动图 2（A 做完以后）**：粘贴 Key → 三个勾依次出现 → 「完成，问教练第一个问题」→ 教练先追问一句，而不是直接给出答案。
+- **动图 3（之后）**：一页纸背单词（§3.5）。
+
+**发帖顺序**
+1. 首发：定位 + 动图 1 + 仓库链接 + 在线体验链接。
+2. 第二条：一键配置 AI 和 ChatGPT 连接（动图 2）。
+3. 第三条：一页纸背单词（动图 3）。
+
+**可选：漏斗统计**
+- 只写一个后台查询脚本（`scripts/` 下），不加界面。
+- 统计五步：注册 → 连上 AI → 收到第一条教练回复 → 第一次复习 → 第二天回来。
+- 推广后每天跑一次，看人卡在哪一步。
+
+### S. 教练对话：多轮记忆、按需工具调用与模型适配层（P0，10-12 新增）
+
+完整方案单独成文：`docs/updates/2026/2026-10-12_coach-memory-tools-plan.md`。这里只记要点：
+- **为什么**：
+  - 对话「摘要」是截断拼接的占位实现；
+  - 上下文上限默认为空，不裁剪；
+  - 历史由前端带上来；
+  - 跨对话找不回以前的内容；
+  - 模型只能联网，查不到用户自己的数据；
+  - 工具循环在三种协议里各写一份，已出过 3 个 400。其中一个是 10-12 新发现的：Claude 搜索 3 轮后，第 4 轮请求没带 `tools`，Anthropic 会拒绝，见方案 §1 第 9 个问题。
+- **用户 10-12 的决定**：
+  - 摘要由 AI 提炼；
+  - 上下文默认 258k，用到 80% 时自动压缩（较早内容进摘要，保留最新消息）；输出默认 128k（只是上限）；都可手动修改；不另设单次回复 token 上限；
+  - 历史从数据库读；
+  - 补上跨对话记忆；
+  - 简短的事实自动记住，大结论要点击确认；未确认的也能用，但标注出来；
+  - 上一轮查到的东西后面能继续用；
+  - 模型自己决定查什么，最多 30 轮；
+  - 写入工具也做，出草案、点确认才写入，本期只新建；
+  - 先兼容 Chat Completions、Responses、Anthropic Messages 三种协议；
+  - **推广前完成**，先做适配层（S1），再做 A。
+- **怎么做**：
+  - 五层结构：协议编解码、模型能力档案、统一的工具循环、工具注册表、对话状态；
+  - 分 S1–S7 七批实施；
+  - 带契约测试和真实 Key 验收；
+  - 一个数据库迁移。
+- **待确认**：无。方案 §14 的 6 项已在 10-12 全部确认。
 
 ### 已确认没问题的
 
@@ -445,7 +841,60 @@
 
 见 I。
 
+### 3.4 学习方法库与个性化推荐（10-11 用户提出，认为是核心；首发之后做）
+
+**想法**：没有一种学习方法适合所有人。系统支持多种学习方法；越了解用户，就越能推荐，或者潜移默化地引导用户用科学、适合自己的方法去学。不讲大道理，直击痛点。
+
+**为什么它是核心**：
+- 现有的记忆卡（FSRS 间隔复习）、费曼复述、苏格拉底追问、番茄钟、错题本、计划，本来就是一种种学习方法；
+- 把它们组织成「方法库」，产品就不再是缝合怪，而是有一条主线：**教练为这个人、这份内容、这个时刻挑选合适的方法，并说明理由**；
+- 这也就是「不替你学，教你会学」。
+
+**三条原则**
+1. **按效果配，不按「类型」配**：不使用「视觉型 / 听觉型学习者」这类已被研究否定的说法。依据是这个人的实际数据，例如复习的记住率（FSRS）、任务完成率、坚持天数、什么时段学，以及内容类型（单词、概念、解题）。
+2. **方法要有出处**：按 Dunlosky 等人 2013 年的综述打底。自我测验和间隔复习效果最好；精细提问、自我解释、交错练习中等；重读、划线、总结效果最差。每个方法附一句依据。
+3. **可解释、可更换**：每次推荐都附一句理由，例如「你用一页纸记的词，七天后还记得 8 成，比列表背法高」，用户随时可以换。潜移默化只体现在默认选项和提醒的措辞上，不偷偷替用户做决定。
+
+**分两期**
+- **v1（规则推荐）**：
+  - 新建方法注册表：每个方法写清名称、适合什么内容、一句依据、入口页面、产生哪些数据、怎么衡量效果；
+  - 今天页的「今天这一件事」加一行「用什么方法 · 为什么」；
+  - 按内容类型和用户目标，用规则来推荐。
+- **v2（按效果推荐）**：每张卡、每个任务都记下用的是哪种方法。数据够了以后，比较同一个人在不同方法下的记住率和坚持度，据此调整推荐。
+
+### 3.5 一页纸背单词（10-11 用户提出；方法库的第一个新方法，首发之后做）
+
+**原理**：单词固定在书页上的某个位置，人会靠「它在第几行」伪回忆，产生「记住了」的错觉。把词随机散开写，就能破除这种错觉。
+
+现在已经有独立 App 在做这个方法（AceWord「A4纸背单词法」、「纸背单词」）。我们的优势在于和 FSRS 复习打通，并且能和其他方法比较效果。
+
+**交互设计**
+- **入口**：复习页里多一个「一页纸」模式，以后放进方法库。
+- **画面**：
+  - 一张空白的「纸」：桌面是 A4 比例，手机占满宽度；
+  - 顶部只有页名和计数（例如 12/30），以及「复习这一页」按钮；
+  - 极简，没有其他装饰。
+- **书写**：
+  - 按 Tab，光标跳到一个随机空位，输入 `单词 释义`（释义可以不写，以小字显示在单词下方），再按 Tab 跳到下一个位置；
+  - Shift+Tab 回到上一个词修改；
+  - Esc 退出输入；单词为空时按退格，删掉这个位置；
+  - 随机位置的取法：在带抖动的网格（例如 6×8）里随机挑一个空格子，避免重叠和扎堆，也避免挨着上一个词；
+  - 一页大约 30 个词，写满后提示「这一页满了」，再按 Tab 自动开新的一页。
+- **复习**：
+  - 释义默认隐藏，按空格或点击显示；
+  - 按 1/2/3 标「记得 / 模糊 / 忘了」，结果写入 FSRS；
+  - **每次复习，单词都换到新的随机位置**。这一点纸做不到，能彻底消掉位置记忆。
+  - 到期的页面会出现在今天页和复习页。
+- **手机**：没有 Tab 键，用右下角的悬浮按钮「下一个」代替，其余一样。
+- **无障碍**：DOM 里按书写顺序排列，读屏软件可以按顺序朗读。
+- **数据**：
+  - 每个词就是一张现有的复习卡，带方法标记 `one_page`、所属页和本次复习的位置；
+  - 方法标记供 3.4 v2 比较效果。
+- **验收**：只用键盘就能写满一页并复习一遍；刷新页面后位置和内容都还在；复习结果出现在 FSRS 排期里。
+
 ## 4. 执行顺序
+
+**10-13 起，剩下的工作以 §6 的清单为准。** 下面的表是 10-10 到 10-12 的原始顺序，留作记录。
 
 **2026-10-11 非 A 批次自动化验收：** 后端全量 `1105 passed, 55 skipped`（另 202 subtests passed），前端 `478 passed`，TypeScript/ESLint/生产构建及隔离 Nginx 语法检查通过。仅代表代码测试通过，**不是上线完成**：真实上游 API、恢复的 PostgreSQL 副本迁移、浏览器新账号与线上回归待批准后验证。详见 `2026-10-11_non-a-implementation.md`。
 
@@ -457,8 +906,11 @@
 | 3 | **E** 联网默认开启、AI 自己判断 | 依赖 F1（工具调用请求也要走参数规则） |
 | 4 | **B** 限流、**G** 新用户干扰、**H** 文案、**K** 错误兜底 | 都是小改动，可以并行 |
 | 5 | **C** 运维默认配置、**J** 隐私页、**M** 报告精简 | — |
-| 6 | **D + O** 清理工作区、改 MIT、删掉重建 GitHub 仓库 | 放在代码改完之后，一次发布干净版本；需要你在 GitHub 网页上删、建仓库，或给一个有删除权限的 token |
-| 上线后 | L 时区、N 性能与清理、I 账号体系、§3 后续想法 | — |
+| 5.5 | **Q** 全新安装验收发现：Q0 先核实另一个 AI 正在做的修复并提交；Q2 README 和 Q3 英文和 P 一起改；Q1 CI 在 D 推送前修好；Q6 用真实 Key 补测 | 10-11 新增。英文只要求前 3 分钟的页面干净 |
+| 5.6 | **R** README 首屏、英文 README、动图 1 | 10-11 新增，推广当天要有；动图 2 等 A 做完再录 |
+| 5.7 | **S** 教练对话多轮记忆、工具调用、适配层（S1–S7，见 `2026-10-12_coach-memory-tools-plan.md` §13） | 10-12 新增，推广前完成。S1 排在批次 2（A）之前，A 的「粘贴即用」要用模型能力档案；E、F 里各协议的工具循环由 S1、S2 取代；整个 S 在批次 6（P、O、D）发布之前完成 |
+| 6 | **P 改名 → O 许可证 MIT → D 清理与发布**，按这个顺序 | 放在代码改完之后，一次发布干净版本。① P、O 在本地改完、测完，连同新域名一起部署上线（项目名保持 `mnemox`，见 P1）；② 用户在 ChatGPT 里用新地址重新连接；③ D：用户新建空的私有仓库并给推送方式，推送 orphan 提交，私有状态下检查；④ 推广当天用户把仓库改为公开，然后删除旧的 `wlohf/Mnemox` |
+| 上线后 | L 时区、N 性能与清理（含旧代码删除，用户已同意可以提前做）、I 账号体系、§3 后续想法（3.5 一页纸背单词 → 3.4 方法库 v1 → v2） | 推广前不加新功能（10-11 约定） |
 
 每批做完：
 - 后端全量测试、前端测试、构建；
@@ -468,6 +920,119 @@
 ## 5. 待确认
 
 1. 交流群群号（以后给，做成配置，没填就不显示）。
-2. A 实施时需要一把 YunRelay 的测试 Key（建议单独建一把，额度设小，测完可删）。
-3. D 的第 3 步：你在 GitHub 网页上删、建仓库，还是给我一个有 `delete_repo` 权限的 token？
+2. ~~YunRelay 测试 Key~~：10-12 用户提供过一把，真实 Key 验收已做（教练方案 §16）。§6 里的回归测试还要再用一次，由用户临时提供，只通过环境变量传入。
+3. ~~推送方式~~：**10-13 定为 deploy key**。新仓库仍由用户在网页上新建（空、私有，见 D 第 3 步）。
 4. 第一把 Key 对应的 `api.224442.xyz`：你在那边还有账号吗？有的话登录后台删掉那把 Key。
+5. ~~新仓库的名称~~：**10-13 定为 `wlohf/Maieutor`**，不注册组织。所以 gitleaks 不需要许可证（Q1 第 4 点）。
+6. ~~DNS~~：**10-13 用户自己加** `maieutor.wlohf.com` 的解析。实现方在部署前确认它已经生效（P5）。
+7. 商标：**暂不考虑**（10-11 用户决定）。
+8. 可选：注册 `maieutor.com`（10-11 查过，还没人注册）。
+9. ~~后台错题自动检测~~：**10-13 定为改成「待确认」**，见教练方案 §17.3。
+
+## 6. 10-13 剩余工作清单（交给实现的 AI，按顺序做）
+
+**10-13 核对结果**：
+- 代码停在 `9fbdcfc`，有 41 个本地提交没推送。
+- 线上还是 10-10 01:40 构建的版本：迁移停在 `20261007_38`，代码已经到 `20261012_46`；`/api/system/public-config` 返回 404。
+- 已提交、但都还没上线的：Q0、A、S1–S7、MIT。
+- 下面是剩下的全部工作。
+
+**通用规则**
+- 每一步动手前，先对照本文和教练方案核对代码和行号。
+- 每一步单独提交，只提交自己改的文件，不用 `git add -A`。
+- 不要提交 `scripts/import_jh_study_roadmap.py`：它是给某个账号导入个人学习路线的一次性脚本，里面有真实邮箱。把它移到已被 git 忽略的 `output/personal-scripts/` 下，**不要删除**。
+- 第 1 步顺带提交本文和 `2026-10-12_coach-memory-tools-plan.md` 在工作区里的改动，单独一个 `docs:` 提交。
+- 有另一个看不见的 AI 也会在这里提交和部署。提交和部署之前先看 `git log`、`git status` 和 `docker ps`，发现不是自己做的改动就停下来问用户。
+- **第 9、10 步会动线上和 GitHub，必须先向用户报告，得到明确同意后再做。**
+
+| 步骤 | 内容 | 依据 | 完成标准 |
+| --- | --- | --- | --- |
+| 1 | 教练对话三个问题：上下文预算统一（P0）、提示词加当前时间、错题改为待确认 | 教练方案 §17.1–§17.3 | 教练方案 §17.4 的自动化测试全部通过（真实 Key 部分放在第 8 步） |
+| 2 | **P 改名为 启问 · Maieutor** | 本文 P1–P6；仓库名按 §5 第 5 项填 `wlohf/Maieutor` | P6 的文案搜索和测试通过（浏览器检查放在第 7 步） |
+| 3 | 仓库地址统一指向 `wlohf/Maieutor` | 见下面「第 3 步细节」 | 搜索 `wlohf/Mnemox`，只剩 `docs/` 下的历史文档 |
+| 4 | **README（Q2 + R）**：中文首屏重写，新增 `README.en.md`，删掉教人往 `.env` 填 AI Key 的内容 | 本文 Q2、R | 见下面「第 4 步细节」 |
+| 5 | **CI（Q1）**：保证 orphan 首次推送时全绿 | 本文 Q1；见下面「第 5 步细节」 | 本地模拟首推，四项检查都通过 |
+| 6 | **英文界面（Q3）**：只管前 3 分钟会经过的页面 | 本文 Q3 | 第 7 步英文检查里，这些页面没有中文残留 |
+| 7 | 迁移演练和浏览器检查 | 见下面「第 7 步细节」 | 无漂移；浏览器检查截图没有问题 |
+| 8 | 真实 Key 回归 | 教练方案 §17.4「真实 Key」三条，加上 §16 表格里的场景各跑一遍 | 全部通过；Key 不落盘 |
+| 9 | **部署上线**（先得到用户同意） | 记忆里的部署流程；本文 P5 | 见下面「第 9 步细节」 |
+| 10 | **D：发布到新仓库**（先得到用户同意） | 本文 D；见下面「第 10 步细节」 | 私有仓库的 Actions 全绿，主页显示 MIT license |
+
+**第 3 步细节**
+- `backend/app/config.py:16` 和 `.env.example:75` 的更新清单地址，改为 `https://raw.githubusercontent.com/wlohf/Maieutor/main/release-manifest/latest.json`。
+- `desktop/package.json` 的 `publish.repo` 改为 `Maieutor`，`owner` 不变。`productName`、`appId` 不改（见 P1）。
+- `README.md` 里 3 处 `wlohf/Mnemox` 改掉。`desktop/src/runtimePaths.js` 和它的测试里如果是更新地址，也一起改。
+- `SOURCE_CODE_URL` 已经是 `https://github.com/wlohf/Maieutor`，不用改。
+- 核实：新仓库还是私有时，更新清单地址会返回 404，这时「检查更新」要安静失败，不弹错误，也不发通知（P5）。
+
+**第 4 步细节**
+- 按 R 的「README 首屏」从上到下重写 `README.md` 的开头。架构、技术栈、项目结构、「此次更新说明」移到 `docs/`，README 里留链接。
+- 新增 `README.en.md`，首屏结构相同。两个文件顶部互相链接（English | 中文）。
+- 删掉 README 里教人往 `.env` 填 AI Key 的内容：
+  - 第 451–455 行、第 506–507 行的 `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL=deepseek-chat`；
+  - 「首次使用建议流程」第 2 步；
+  - 常见问题「AI 测试提示 API Key 未配置？」（约第 566–575 行）。
+  - 统一改成一句：「AI 在网页里配置：首次登录引导，或 设置 → AI 模型，粘贴 Key 即可。」
+- `.env.example` 的 AI 部分注明「登录用户不会使用这些 Key」，或者干脆删掉。
+- 「在线体验」链接指向 `https://maieutor.wlohf.com`。
+- 动图 1 按 R 的脚本，用 Playwright 在隔离实例上录：新账号 → 示例数据 → 今天页 → 证据 → 复习一张卡。截帧后用 ffmpeg 合成 GIF，不超过 20 秒、5 MB，放在 `docs/assets/`。
+  - 录不出来就先放两张静态截图，并告诉用户。
+  - 不要用线上的 `test` 账号录。
+
+**第 5 步细节**（Q1 的四项，10-13 已核对，都还在）
+1. 空白检查：
+   - `.github/workflows/ci.yml:54` 的 `git diff --check "$DIFF_RANGE"`，在 `DIFF_RANGE` 从空树开始时跳过（第 36–38 行已经能判断出这种情况）；
+   - 同时清理代码文件里的行尾空格（10-13 从空树算是 188 行，不含 `.md`）。**Markdown 不要动**。
+2. 坏链接：`docs/project-functional-assessment-2026-09-28.md:42` 指向已删除的 `ObsidianLayout.tsx`，改成纯文字。
+3. 浏览器验收：`ci.yml:370` 的 `npm run test:e2e`（`frontend/scripts/selftest-ui.mjs`）还在找旧页面的元素。二选一：
+   - 改成测新页面的冒烟测试：登录 → 今天 → 教练 → 设置；
+   - 或者先删掉这个 job，在本文 N 里记下以后补。
+4. 密钥扫描：仓库放在个人账号 `wlohf` 下，`gitleaks/gitleaks-action@v2` 不需要 `GITLEAKS_LICENSE`，保持不变。
+- 另外：`docs/daily-backup.md` 第 26、29 行的 `/home/cloudcli/projects/mnemox` 改成占位路径，例如 `/opt/maieutor`。
+- 验收：在一个临时目录里 `git init` 并做一个 orphan 提交，按 CI 的空树范围逐项跑一遍，全部通过。
+
+**第 7 步细节**
+- 迁移演练：
+  - 先用 `docker exec mnemox-db-1 pg_dump -U postgres -Fc study_assistant` 备份线上数据库，放到 `backups/`；
+  - 恢复到一个临时的 `postgres:16-alpine` 容器（只绑定 127.0.0.1）；
+  - 用 `git archive` 导出的代码跑 `run_migrations.py`，从 38 升到 46；
+  - 用 `alembic.autogenerate.compare_metadata` 检查漂移：只有 `modify_comment` 类差异算正常；
+  - 测完删掉临时容器。
+- 浏览器检查：在恢复出来的数据副本上起一个隔离实例，用 `test` 账号，加一个新注册的账号：
+  - 桌面 1440 和手机 390px 两种宽度，中文、英文两种界面；
+  - 页面：登录、首次引导、今天、教练（发一条消息）、设置 → AI 模型、设置 → 系统、通知铃铛、OAuth 授权页、隐私页；
+  - 还要检查：浏览器标签标题；有 `mnemox_*` 本地草稿的老浏览器能正常打开，草稿还在（P6）。
+
+**第 9 步细节**（先得到用户同意）
+- 用户已经加了 `maieutor.wlohf.com` 的解析。部署前用 `dig` 确认它指向这台服务器。
+- 部署：
+  - 按固定版本流程：备份、给当前镜像打回滚标签、`git archive` 导出、带 `MNEMOX_REVISION` 构建；
+  - 写 `output/<名字>/release.compose.yml` 和 `rollback.compose.yml`；
+  - 执行 `up -d --no-deps --no-build`。**不要直接用 `:latest` 执行 `up`**。
+  - Compose 项目名必须保持 `mnemox`，`up` 之前用 `docker volume ls` 核对卷名（P1）。
+- 新增的配置项要核对 compose 的 `environment:` 列表有没有带上，例如 `SOURCE_CODE_URL`。`docker-compose.public.yml` 的 `PUBLIC_BASE_URL`、`CORS_ORIGINS` 改成新域名。
+- 宿主机 Caddy：新建 `maieutor.wlohf.com` 站点块，照抄现有的；旧的 `mnemox.wlohf.com` 改成 `redir https://maieutor.wlohf.com{uri} 308`。改之前先备份 Caddyfile。
+- 部署后验证：
+  - 后端 `/health` 正常，迁移到 `20261012_46`；
+  - 新旧两个域名都能访问，旧域名会跳转；
+  - 前端的新 bundle 已经生效，`/api/system/public-config` 返回 200；
+  - 卷名不变，数据都在。
+- 最后提醒用户：在 ChatGPT 里删掉旧连接，用新地址重新添加一次（P5）。
+
+**第 10 步细节**（先得到用户同意）
+- 在服务器上生成一对只给这个仓库用的 SSH 密钥（ed25519），把公钥给用户。用户把它加到 `wlohf/Maieutor` 的 Settings → Deploy keys，并勾选 Allow write access。
+- 用户在网页上新建空的私有仓库 `wlohf/Maieutor`：license 选 No license，README 和 .gitignore 都不勾。
+- 按 D 第 1 步清单再检查一遍：个人文件不在，`sk-` 等密钥扫描干净。然后用当前 main 做一个 orphan 提交，只推送这一个 `main` 分支。本地仓库的完整历史不动。
+- 私有状态下检查：Actions 全绿，主页显示「MIT license」。
+- 推广当天：
+  - 用户把仓库改为 Public；
+  - 确认新仓库的更新清单地址能访问后，用户删除旧的 `wlohf/Mnemox`；
+  - 用户随后可以删掉这把 deploy key。
+
+**上线后再做（不在这次范围）**：
+- L 时区：包括把浏览器时区写回教练设置；
+- N 性能与旧代码清理；
+- I 账号体系（找回密码等）；
+- 教练设置里的「推理强度」选项（教练方案 §16「延迟」）；
+- Q4 小问题；
+- §3 的后续想法。
