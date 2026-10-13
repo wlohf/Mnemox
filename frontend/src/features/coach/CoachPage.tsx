@@ -8,6 +8,8 @@ import { BookOpenCheck, Brain, CalendarPlus, Lightbulb, ListTree, MessagesSquare
 import { Button, Dialog, Field, IconButton, Input, Skeleton, Textarea, toast } from '../../ui'
 import { parseConversationRouteId } from '../../services/conversationRoute'
 import { createNote } from '../../services/noteApi'
+import { formatMonthDay, localDay } from '../../lib/dates'
+import { trf } from '../../i18n'
 import { usePageChrome } from '../../app/shell/shellStore'
 import { useAuthStore } from '../../stores/authStore'
 import { ConversationList } from './ConversationList'
@@ -189,7 +191,7 @@ export function CoachPage() {
                     context={m.process?.length ? { memories: [], notes: [], web: [], materials: [], process: m.process, drafts: m.drafts || [], stopReason: m.stop_reason } : i === lastAssistant && !chat.busy ? chat.turn : undefined}
                     onRegenerate={chat.busy ? undefined : () => void chat.regenerate(i)}
                     onBranch={chat.busy ? undefined : () => void chat.branchAt(i)}
-                    onQuote={() => setQuote({ title: `对话摘录 ${new Date().toLocaleDateString('zh-CN')}`, content: m.content, saving: false })}
+                    onQuote={() => setQuote({ title: trf('对话摘录 {0}', [formatMonthDay(localDay())]), content: m.content, saving: false })}
                     onConnectAI={() => setConnectAI(true)}
                   />
                 ),

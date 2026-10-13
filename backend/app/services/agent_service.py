@@ -35,6 +35,7 @@ from app.services.agent_memory_learning_service import run_agent_memory_learning
 from app.services.knowledge_source_service import register_note_source
 from app.config import settings
 from app.i18n import language_instruction, t, user_locale
+from app.i18n.agent_copy import translate_agent_explanation
 from app.utils.prompt_safety import wrap_untrusted_context
 from app.utils.error_safety import safe_exception_summary
 from app.utils.utc import to_utc_iso, utc_now_db, utc_today
@@ -1418,10 +1419,12 @@ def _english_agent_action(action: dict[str, Any], context: dict[str, Any]) -> di
         explain = dict(explain)
         explain["summary"] = item["reason"]
         explain["recommendation_reason"] = item["reason"]
-        # Preserve the underlying evidence and feedback details. Those values
-        # can contain user-authored text and must never be erased for i18n.
-        # Their remaining generated labels are covered by the next L1 wave.
-        explain["adjustment"] = "Based on current learning records and recent feedback."
+        # Keep every evidence reference; only translate recognizable generated
+        # display phrases, never erase a user-supplied reason or source.
+        for key in ("data_signals", "feedback_refs", "reason_adjustments"):
+            if isinstance(explain.get(key), list):
+                explain[key] = [translate_agent_explanation(value) for value in explain[key]]
+        explain["adjustment"] = translate_agent_explanation(explain.get("adjustment", ""))
         item["explainability"] = explain
     return item
 

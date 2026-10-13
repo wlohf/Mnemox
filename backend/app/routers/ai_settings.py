@@ -698,7 +698,7 @@ async def probe_provider_models(
         base_url = await validate_ai_provider_url(body.base_url)
         models = await _fetch_model_catalog(api_protocol, api_key, base_url, model_hint)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"搜索模型失败：{format_ai_provider_error(exc)}")
+        raise HTTPException(status_code=400, detail="搜索模型失败，请检查服务地址和密钥")
 
     cleaned = [str(model).strip() for model in models if str(model).strip()]
     cleaned = list(dict.fromkeys(cleaned))
@@ -955,7 +955,7 @@ async def update_provider(
     )
     row = result.scalar_one_or_none()
     if not row:
-        raise HTTPException(status_code=404, detail=f"提供商 {provider_name} 不存在")
+        raise HTTPException(status_code=404, detail="提供商不存在")
 
     if body.api_protocol is not None:
         row.api_protocol = _request_api_protocol(
@@ -1010,7 +1010,7 @@ async def search_provider_models(
     )
     row = result.scalar_one_or_none()
     if not row:
-        raise HTTPException(status_code=404, detail=f"提供商 {provider_name} 不存在")
+        raise HTTPException(status_code=404, detail="提供商不存在")
 
     saved_key, saved_base_url, saved_model = _get_effective_values(row)
     api_key = _connection_value(saved_key, body.api_key, use_saved_for_blank=False)
@@ -1037,7 +1037,7 @@ async def search_provider_models(
         discovered = await _fetch_model_catalog(api_protocol, api_key, base_url, model_hint,
                                                 metadata_out=metadata)
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"搜索模型失败：{format_ai_provider_error(e)}")
+        raise HTTPException(status_code=400, detail="搜索模型失败，请检查服务地址和密钥")
 
     if metadata:
         from app.ai.model_capability_store import persist_observations
@@ -1063,7 +1063,7 @@ async def delete_provider(
     )
     row = result.scalar_one_or_none()
     if not row:
-        raise HTTPException(status_code=404, detail=f"提供商 {provider_name} 不存在")
+        raise HTTPException(status_code=404, detail="提供商不存在")
 
     remaining_result = await db.execute(
         select(AIProviderSetting)
@@ -1117,7 +1117,7 @@ async def set_active_provider(
     )
     target = result.scalar_one_or_none()
     if not target:
-        raise HTTPException(status_code=404, detail=f"提供商 {body.provider_name} 不存在")
+        raise HTTPException(status_code=404, detail="提供商不存在")
 
     # 取消所有 active（仅当前用户的）
     all_result = await db.execute(
@@ -1147,7 +1147,7 @@ async def test_provider(
     )
     row = result.scalar_one_or_none()
     if not row:
-        raise HTTPException(status_code=404, detail=f"提供商 {provider_name} 不存在")
+        raise HTTPException(status_code=404, detail="提供商不存在")
 
     saved_key, saved_base_url, saved_model = _get_effective_values(row)
     api_key = _connection_value(

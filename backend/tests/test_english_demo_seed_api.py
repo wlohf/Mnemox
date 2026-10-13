@@ -142,6 +142,53 @@ class EnglishDemoSeedTests(unittest.IsolatedAsyncioTestCase):
         again_zh = await self._import(headers)
         self.assertTrue(again_zh.json()["already_seeded"])
 
+    async def test_english_analytics_and_profile_explanations(self):
+        _, headers = await self._new_account('english_analysis', 'en-US')
+        self.assertEqual((await self._import(headers)).status_code, 200)
+        for url in ('/api/analytics/efficiency?days=30',
+                    '/api/analytics/review-forecast?days=7',
+                    '/api/analytics/prediction',
+                    '/api/analytics/eda-report?days=30'):
+            response = await self.client.get(url, headers=headers)
+            self.assertEqual(response.status_code, 200, f'{url}: {response.text[:250]}')
+            data = response.json()
+            if 'efficiency' in url:
+                copy = [data['insight'], *[row['slot_label'] for row in data['slots']]]
+            elif 'review-forecast' in url:
+                copy = [data['insight']]
+            elif 'prediction' in url:
+                copy = [row['insight'] for row in data]
+            else:
+                copy = [data['markdown'], data['profile']['best_study_window'],
+                        *data['chart_analysis'], *data['recommendations']]
+            self.assertFalse(re.search(r'[\u3400-\u9fff]', ' '.join(copy)), f'{url}: {copy}')
+        profile_response = await self.client.get('/api/profile', headers=headers)
+        self.assertEqual(profile_response.status_code, 200, profile_response.text[:250])
+        perf = profile_response.json().get('recent_performance') or {}
+        insights = perf.get('insights') or []
+        self.assertEqual(perf.get('locale'), 'en-US')
+        self.assertTrue(insights)
+        self.assertFalse(re.search(r'[\u3400-\u9fff]', ' '.join(insights)), insights)
+
+    async def test_english_csv_and_excel_exports_preserve_numbers_and_user_text(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        _, headers = await self._new_account('english_export', 'en-US')
+        seeded = await self._import(headers)
+        self.assertEqual(seeded.status_code, 200, seeded.text)
+        csv_response = await self.client.get('/api/analytics/export?format=csv&period=30d', headers=headers)
+        self.assertEqual(csv_response.status_code, 200, csv_response.text[:300])
+        lines = csv_response.content.decode('utf-8-sig').splitlines()
+        self.assertTrue(lines[0].startswith('Date,Start time,Duration (min),Completed,Stop reason,Task'), lines[:2])
+        self.assertTrue(any('Demo focus session' not in row and 'Yes' in row for row in lines[1:]))
+        excel_response = await self.client.get('/api/analytics/export?format=excel&period=30d', headers=headers)
+        self.assertEqual(excel_response.status_code, 200, excel_response.text[:100] if excel_response.status_code != 200 else '')
+        book = load_workbook(BytesIO(excel_response.content), read_only=True)
+        self.assertEqual(book.sheetnames, ['Focus sessions', 'Mistake analysis'])
+        self.assertEqual(book.worksheets[1]['A1'].value, 'Question')
+        self.assertEqual(book.worksheets[1]['G1'].value, 'Mastery status')
+        self.assertEqual(book.worksheets[0]['D1'].value, 'Completed')
+
     async def test_english_user_gets_english_motivation_presets(self):
         _, headers = await self._new_account('english_quotes', 'en-US')
         response = await self.client.get('/api/motivation/quotes', headers=headers)

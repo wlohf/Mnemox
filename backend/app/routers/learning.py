@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.i18n import language_instruction, user_locale
 from app.models.goal import Goal, Task
 from app.models.question import ReviewSchedule, Question, WrongQuestion, QuizRecord
 from app.models.pomodoro import Pomodoro
@@ -537,7 +538,7 @@ async def analyze_material_for_progress(
         )
         raw = await provider.chat(
             messages=[{"role": "user", "content": prompt}],
-            system_prompt="你是结构化分析器，只输出 JSON。",
+            system_prompt="你是结构化分析器，只输出 JSON。\n" + language_instruction(await user_locale(db,int(current_user.id))),
             temperature=0.1,
         )
         obj = _safe_parse_json(raw) or {}
@@ -1349,7 +1350,7 @@ async def evaluate_output(
         )
         raw = await provider.chat(
             messages=[{"role": "user", "content": prompt}],
-            system_prompt="你是严格的学习评估器，只返回 JSON。",
+            system_prompt="你是严格的学习评估器，只返回 JSON。\n" + language_instruction(await user_locale(db,int(current_user.id))),
             temperature=0.2,
         )
         result_obj = _safe_parse_json(raw)

@@ -2665,5 +2665,15 @@
   "资料不存在或无权访问": "Material not found or access denied.",
   "quality 必须在 0-5": "Review quality must be between 0 and 5.",
   "错题不存在": "Mistake record not found.",
-  "错题保存失败": "Failed to save the mistake record."
+  "错题保存失败": "Failed to save the mistake record.",
+  "密码长度不符合要求，请使用更长的密码": "Password is too short. Use a longer password.",
+  "密码字节长度超过安全限制，请使用较短的密码": "Password exceeds the secure byte-length limit. Use a shorter password.",
+  "搜索模型失败，请检查服务地址和密钥": "Model search failed. Check the provider URL and API key.",
+  "不支持的文件类型，请检查允许上传的格式": "Unsupported file type. Check the accepted file formats.",
+  "文件大小超过限制，请使用更小的文件": "The file exceeds the size limit. Upload a smaller file.",
+  "不支持的笔记关联类型": "Unsupported note link type.",
+  "关联对象不存在或无权访问": "The linked item was not found or access is denied.",
+  "AI 笔记辅助不可用，请检查模型设置": "AI note assistance is unavailable. Check model settings.",
+  "密码不能小于系统要求的最小长度": "Password does not meet the minimum required length.",
+  "密码 UTF-8 编码后不能超过 72 字节": "The UTF-8 password must not exceed 72 bytes."
 }

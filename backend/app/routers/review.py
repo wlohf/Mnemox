@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db
+from app.i18n import language_instruction, t, user_locale
 from app.config import settings
 from app.models.question import Question, ReviewSchedule, WrongQuestion
 from app.models.material import Chapter, Material
@@ -175,9 +176,10 @@ def _to_task_item(
     task: ReviewSchedule,
     wrong: Optional[WrongQuestion] = None,
     chapter: Optional[Chapter] = None,
+    locale: str = 'zh-CN',
 ) -> dict:
     content = ""
-    chapter_title = "未分类"
+    chapter_title = t("未分类",locale)
     mastery_status = "not_mastered"
     wrong_count = 0
     review_count = 0
@@ -187,13 +189,13 @@ def _to_task_item(
         if question:
             content = question.content or ""
             chapter = question.__dict__.get("chapter")
-            chapter_title = chapter.title if chapter else "未分类"
+            chapter_title = chapter.title if chapter else t("未分类",locale)
         mastery_status = wrong.mastery_status or "not_mastered"
         wrong_count = wrong.wrong_count or 0
         review_count = wrong.review_count or 0
     elif chapter:
-        content = chapter.title or "章节复习"
-        chapter_title = chapter.title or "未分类"
+        content = chapter.title or t("章节复习",locale)
+        chapter_title = chapter.title or t("未分类",locale)
         level = float(chapter.mastery_level or 0)
         if level >= 80:
             mastery_status = "mastered"
@@ -307,13 +309,14 @@ async def list_review_tasks(
         ch_map = {c.id: c for c in ch_result.scalars().all()}
 
     out = []
+    locale = await user_locale(db, int(current_user.id))
     for task in tasks:
         if task.item_type == "question":
             wrong = wq_map.get(task.item_id)
-            out.append(_to_task_item(task, wrong=wrong))
+            out.append(_to_task_item(task, wrong=wrong, locale=locale))
         elif task.item_type == "chapter":
             chapter = ch_map.get(task.item_id)
-            out.append(_to_task_item(task, chapter=chapter))
+            out.append(_to_task_item(task, chapter=chapter, locale=locale))
     return out
 
 
@@ -417,7 +420,7 @@ async def complete_review_task(
             reason="review_completed",
             occurred_at=now,
         )
-        return await finish_review_attempt(db, operation, _to_task_item(task, chapter=chapter))
+        return await finish_review_attempt(db, operation, _to_task_item(task, chapter=chapter, locale=await user_locale(db,int(current_user.id))))
 
     wrong_result = await db.execute(
         select(WrongQuestion).execution_options(populate_existing=True)
@@ -481,7 +484,7 @@ async def complete_review_task(
         occurred_at=now,
     )
 
-    return await finish_review_attempt(db, operation, _to_task_item(task, wrong))
+    return await finish_review_attempt(db, operation, _to_task_item(task, wrong, locale=await user_locale(db,int(current_user.id))))
 
 
 @router.delete("/tasks/{task_id}")
@@ -562,7 +565,7 @@ async def enqueue_chapter_review_task(
         item_id=task.item_id,
         reason="manual_enqueue",
     )
-    return _to_task_item(task, chapter=chapter)
+    return _to_task_item(task, chapter=chapter, locale=await user_locale(db,int(current_user.id)))
 
 
 # ============ AI 复习评估 API ============
@@ -661,7 +664,7 @@ async def get_review_content(
             scenario="review",
             user_id=current_user.id,
         )
-        response = await provider.chat([{"role": "user", "content": prompt}])
+        response = await provider.chat([{"role": "user", "content": prompt}], system_prompt=language_instruction(await user_locale(db,int(current_user.id))))
 
         # Parse JSON from response
         import json
@@ -782,9 +785,10 @@ async def submit_review_answers(
             scenario="review",
             user_id=uid,
         )
-        # Release the read transaction before external I/O. Reload rows for mutation below.
+        # Read locale before rollback; do not open a DB transaction while waiting for AI.
+        locale = await user_locale(db,uid)
         await db.rollback()
-        response = await provider.chat([{"role": "user", "content": prompt}])
+        response = await provider.chat([{"role": "user", "content": prompt}], system_prompt=language_instruction(locale))
 
         import json
         import re

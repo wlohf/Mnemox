@@ -182,7 +182,7 @@ def _save_upload_with_hash(upload_file: UploadFile, abs_file_path: Path, max_siz
                 if total > max_size:
                     raise HTTPException(
                         status_code=413,
-                        detail=f"文件大小超过限制 ({_format_size_limit(max_size)})",
+                        detail="文件大小超过限制，请使用更小的文件",
                     )
                 buffer.write(chunk)
                 hasher.update(chunk)
@@ -313,7 +313,7 @@ async def upload_material(
     if not file_extension or file_extension not in ALLOWED_EXTENSIONS:
         raise HTTPException(
             status_code=400,
-            detail=f"不支持的文件类型: {file_extension or 'unknown'}，允许: {', '.join(sorted(ALLOWED_EXTENSIONS))}",
+            detail="不支持的文件类型，请检查允许上传的格式",
         )
     content_type = (file.content_type or "").split(";", 1)[0].strip().lower()
     allowed_types = ALLOWED_CONTENT_TYPES.get(file_extension, set())

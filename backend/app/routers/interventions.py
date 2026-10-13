@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
 from app.database import get_db
+from app.i18n import language_instruction, t, user_locale
 from app.models.goal import Goal, Task
 from app.models.pomodoro import Pomodoro
 from app.models.question import ReviewSchedule
@@ -70,41 +71,42 @@ def _build_template_report(
     pending_tasks: int,
     due_review_count: int,
     risk_level: str,
+    locale: str = 'zh-CN',
 ) -> DailyInterventionReport:
     completion_rate = (completed_tasks / total_tasks) if total_tasks > 0 else 0.0
     highlights = [
-        f"今日学习时长：{today_minutes:.1f} 分钟（番茄钟 {pomodoro_count} 个）",
-        f"任务完成：{completed_tasks}/{total_tasks}（完成率 {completion_rate * 100:.1f}%）",
-        f"待处理复习：{due_review_count} 条",
+        t("今日学习时长：{minutes} 分钟（番茄钟 {count} 个）",locale,minutes=f"{today_minutes:.1f}",count=pomodoro_count),
+        t("任务完成：{done}/{total}（完成率 {rate}%）",locale,done=completed_tasks,total=total_tasks,rate=f"{completion_rate*100:.1f}"),
+        t("待处理复习：{n} 条",locale,n=due_review_count),
     ]
 
     suggestions: List[str] = []
     if today_minutes < 30:
-        suggestions.append("先做一个 25 分钟专注块，立刻降低拖延成本。")
+        suggestions.append(t("先做一个 25 分钟专注块，立刻降低拖延成本。",locale))
     elif today_minutes < 90:
-        suggestions.append("再补一个 25~45 分钟专注块，巩固今天节奏。")
+        suggestions.append(t("再补一个 25~45 分钟专注块，巩固今天节奏。",locale))
 
     if due_review_count > 0:
-        suggestions.append("优先清空到期复习（先做最旧的 3 条），避免遗忘曲线继续下滑。")
+        suggestions.append(t("优先清空到期复习（先做最旧的 3 条），避免遗忘曲线继续下滑。",locale))
 
     if pending_tasks >= 4:
-        suggestions.append("从待办里只挑 1 个“最小可完成任务”，先拿到一次完成反馈。")
+        suggestions.append(t("从待办里只挑 1 个“最小可完成任务”，先拿到一次完成反馈。",locale))
 
     if not suggestions:
-        suggestions.append("今天状态不错，保持当前节奏，明天继续同一时段开工。")
+        suggestions.append(t("今天状态不错，保持当前节奏，明天继续同一时段开工。",locale))
 
     if risk_level == "high":
-        title = "学习预警：建议立即做一个25分钟专注块"
-        body = "今天进度偏慢，先完成 1 个最小任务 + 3 条复习，避免积压。"
-        summary = "系统检测到你今天有明显的学习积压风险，建议立即进行一次短时专注并优先清理复习。"
+        title = t("学习预警：建议立即做一个25分钟专注块",locale)
+        body = t("今天进度偏慢，先完成 1 个最小任务 + 3 条复习，避免积压。",locale)
+        summary = t("系统检测到你今天有明显的学习积压风险，建议立即进行一次短时专注并优先清理复习。",locale)
     elif risk_level == "medium":
-        title = "进度提醒：再完成一个专注块会更稳"
-        body = "你已启动学习，建议补 1 个专注块并处理到期复习。"
-        summary = "今天进度中等，若补一次专注并清理关键复习，整体节奏会明显改善。"
+        title = t("进度提醒：再完成一个专注块会更稳",locale)
+        body = t("你已启动学习，建议补 1 个专注块并处理到期复习。",locale)
+        summary = t("今天进度中等，若补一次专注并清理关键复习，整体节奏会明显改善。",locale)
     else:
-        title = "状态不错：保持节奏继续前进"
-        body = "你今天完成情况良好，继续当前节奏即可。"
-        summary = "今天整体学习状态稳定，建议延续当前节奏并做一次轻量复盘。"
+        title = t("状态不错：保持节奏继续前进",locale)
+        body = t("你今天完成情况良好，继续当前节奏即可。",locale)
+        summary = t("今天整体学习状态稳定，建议延续当前节奏并做一次轻量复盘。",locale)
 
     return DailyInterventionReport(
         date=target_date.isoformat(),
@@ -237,16 +239,18 @@ async def get_daily_intervention(
         pending_tasks=stats["pending_tasks"],
         due_review_count=stats["due_review_count"],
         risk_level=risk,
+        locale=await user_locale(db,user_id),
     )
     report.should_push = bool(report.should_push and _should_notify_progress(stats, current_user))
     if not report.should_push:
-        report.push_title = "暂无需要提醒的学习进度"
-        report.push_body = "开始学习后，教练会根据真实记录给出提醒。"
+        locale = await user_locale(db,user_id)
+        report.push_title = t("暂无需要提醒的学习进度",locale)
+        report.push_body = t("开始学习后，教练会根据真实记录给出提醒。",locale)
     if days_offset == 0 and report.should_push:
         # One bell entry per day and risk level, however often the app checks.
         await record_notification(
             db, user_id, kind="progress", title=report.push_title, body=report.push_body,
-            route="/eda?tab=intervention", action_label="查看详情",
+            route="/eda?tab=intervention", action_label=t("查看详情",await user_locale(db,user_id)),
             dedupe_key=f"progress:{report.date}:{report.risk_level}",
         )
     return report
@@ -280,12 +284,14 @@ async def generate_daily_intervention(
         pending_tasks=stats["pending_tasks"],
         due_review_count=stats["due_review_count"],
         risk_level=risk,
+        locale=await user_locale(db,user_id),
     )
 
     base_report.should_push = bool(base_report.should_push and _should_notify_progress(stats, current_user))
     if not base_report.should_push:
-        base_report.push_title = "暂无需要提醒的学习进度"
-        base_report.push_body = "开始学习后，教练会根据真实记录给出提醒。"
+        locale = await user_locale(db,user_id)
+        base_report.push_title = t("暂无需要提醒的学习进度",locale)
+        base_report.push_body = t("开始学习后，教练会根据真实记录给出提醒。",locale)
         return base_report
 
     ai_prompt = (
@@ -311,7 +317,7 @@ async def generate_daily_intervention(
         )
         reply = await provider.chat(
             messages=[{"role": "user", "content": ai_prompt}],
-            system_prompt="你是严格但温暖的学习教练，输出简洁直接。",
+            system_prompt="你是严格但温暖的学习教练，输出简洁直接。\n" + language_instruction(await user_locale(db,user_id)),
             temperature=0.5,
         )
         lines = [ln.strip(" -\t\"“”") for ln in (reply or "").splitlines() if ln.strip()]

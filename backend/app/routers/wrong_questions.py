@@ -91,10 +91,10 @@ async def _ensure_default_chapter(db: AsyncSession, user_id: int) -> int:
     return chapter.id
 
 
-def _to_item(wq: WrongQuestion) -> dict:
+def _to_item(wq: WrongQuestion, locale: str = 'zh-CN') -> dict:
     q = wq.__dict__.get("question")
     chapter = q.__dict__.get("chapter") if q else None
-    chapter_title = chapter.title if chapter else "未分类"
+    chapter_title = chapter.title if chapter else t("未分类",locale)
     return {
         "id": wq.id,
         "question_id": wq.question_id,
@@ -199,7 +199,8 @@ async def list_wrong_questions(
         query = query.order_by(WrongQuestion.last_wrong_at.desc().nullslast(), WrongQuestion.id.desc()).offset(skip).limit(limit)
     result = await db.execute(query)
     items = result.scalars().all()
-    return [_to_item(i) for i in items]
+    locale = await user_locale(db,int(current_user.id))
+    return [_to_item(i, locale) for i in items]
 
 
 @router.post("")
@@ -303,7 +304,7 @@ async def create_wrong_question(
     saved = await _get_wrong_question_for_response(db, wrong.id, current_user.id)
     if not saved:
         raise HTTPException(status_code=500, detail="错题保存失败")
-    item = _to_item(saved)
+    item = _to_item(saved, await user_locale(db,int(current_user.id)))
     await complete_idempotent_operation(db, operation, item)
     return item
 
@@ -349,7 +350,7 @@ async def update_wrong_question(
     saved = await _get_wrong_question_for_response(db, item.id, current_user.id)
     if not saved:
         raise HTTPException(status_code=500, detail="错题保存失败")
-    response = _to_item(saved)
+    response = _to_item(saved, await user_locale(db,int(current_user.id)))
     await complete_idempotent_operation(db, operation, response)
     return response
 
@@ -457,7 +458,7 @@ async def review_wrong_question(
     saved = await _get_wrong_question_for_response(db, item.id, current_user.id)
     if not saved:
         raise HTTPException(status_code=500, detail="错题保存失败")
-    return await finish_review_attempt(db, operation, _to_item(saved))
+    return await finish_review_attempt(db, operation, _to_item(saved, await user_locale(db,int(current_user.id))))
 
 
 @router.delete("/{wrong_question_id}")

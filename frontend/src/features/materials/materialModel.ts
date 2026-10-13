@@ -1,4 +1,6 @@
 import type { MaterialItem } from '../../services/materialApi'
+import { formatNumber } from '../../lib/dates'
+import { getLocale } from '../../i18n'
 import type { RetrievalProjectionStatus } from '../../services/aiSettingsApi'
 
 /*
@@ -153,8 +155,11 @@ export function readingMinutes(content: string | null | undefined): number {
 }
 
 export function formatCount(n: number): string {
-  if (n >= 10_000) return `${(n / 10_000).toFixed(n >= 100_000 ? 0 : 1)} 万`
-  return n.toLocaleString('zh-CN')
+  if (n >= 10_000) {
+    if (getLocale() === 'en-US') return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n)
+    return `${(n / 10_000).toFixed(n >= 100_000 ? 0 : 1)} 万`
+  }
+  return formatNumber(n)
 }
 
 /* ---------------- Upload validation ---------------- */

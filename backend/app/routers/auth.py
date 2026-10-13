@@ -144,11 +144,11 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
     if not _USERNAME_RE.match(username):
         raise HTTPException(status_code=400, detail="用户名仅允许字母、数字、下划线和中文")
     if len(body.password) < settings.AUTH_PASSWORD_MIN_LENGTH:
-        raise HTTPException(status_code=400, detail=f"密码长度不能小于 {settings.AUTH_PASSWORD_MIN_LENGTH} 位")
+        raise HTTPException(status_code=400, detail="密码不能小于系统要求的最小长度")
     if not password_fits_bcrypt(body.password):
         raise HTTPException(
             status_code=400,
-            detail=f"密码 UTF-8 编码后不能超过 {MAX_BCRYPT_PASSWORD_BYTES} 字节",
+            detail="密码 UTF-8 编码后不能超过 72 字节",
         )
     if username.casefold() in body.password.casefold():
         raise HTTPException(status_code=400, detail="密码不能包含用户名")

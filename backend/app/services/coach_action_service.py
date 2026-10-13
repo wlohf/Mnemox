@@ -9,6 +9,8 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.coach import CoachNudge
+from app.i18n import user_locale
+from app.i18n.coach_copy import localize_coach_result, localize_coach_draft
 from app.services.coach_experiment_service import build_coach_experiment_assignment
 from app.services.coach_learning_service import record_skill_shown
 from app.services.coach_skills.base import CoachSkillResult
@@ -57,6 +59,8 @@ async def create_coach_nudge(
     understanding_snapshot = await snapshot_coach_understanding(
         db, user_id, (result.explainability or {}).get("sources") or [])
     experiment = build_coach_experiment_assignment(user_id)
+    locale = await user_locale(db, user_id)
+    title, body, localized_action = localize_coach_result(skill_id, result, locale)
     nudge = CoachNudge(
         id=str(nudge_id or f"cn_{uuid4().hex[:24]}")[:40],
         user_id=user_id,
@@ -64,12 +68,12 @@ async def create_coach_nudge(
         skill_id=skill_id,
         channel=str(policy.get("channel") or "in_app_nudge"),
         priority=str(policy.get("priority") or "medium"),
-        title=result.title[:80],
-        body=result.body[:500],
-        suggested_action=result.suggested_action or {},
+        title=title[:80],
+        body=body[:500],
+        suggested_action=localized_action,
         route=result.route or (result.suggested_action or {}).get("route"),
         requires_confirmation=bool(result.requires_confirmation),
-        draft=result.draft,
+        draft=localize_coach_draft(skill_id, result.draft, locale),
         explainability={
             **(result.explainability or {}),
             "understanding_snapshot": understanding_snapshot,

@@ -13,6 +13,7 @@ from app.services.agent_budget_service import reserve_understanding_call, settle
 from app.services.experience_service import refresh_experiences, live_experiences, public_experience
 from app.services.hypothesis_service import SYSTEM_PROMPT, evaluate_all, save_candidates, hypothesis_dto
 from app.services.notification_service import record_notification
+from app.i18n import t, user_locale
 from app.schemas.understanding import CandidateBatch
 from app.utils.mutation_lock import lock_user_mutation
 from app.utils.utc import utc_now_db
@@ -133,15 +134,22 @@ ANALYSIS_ERRORS = {
 
 async def notify_analysis_finished(db, uid, job_id, *, outcome=None, error=None):
     """Bell entry for an analysis the user started; automatic refreshes stay silent."""
+    locale = await user_locale(db,uid)
     if error is not None:
-        title, body = '阶段性分析没有完成', ANALYSIS_ERRORS.get(error, '可以稍后在学习报告里重试。')
+        title = t('阶段性分析没有完成',locale)
+        body = t(ANALYSIS_ERRORS.get(error, '可以稍后在学习报告里重试。'),locale)
     else:
         accepted = len((outcome or {}).get('accepted') or [])
-        title = '阶段性分析完成'
-        body = (f'提出了 {accepted} 条新观察，可以去学习报告里查看依据。' if accepted
-                else (outcome or {}).get('abstention_reason') or '这次没有足够依据提出新观察。')
+        title = t('阶段性分析完成',locale)
+        if accepted:
+            body = t('提出了 {n} 条新观察，可以去学习报告里查看依据。',locale,n=accepted)
+        else:
+            abstention = (outcome or {}).get('abstention_reason')
+            # Preserve the actual abstention reason as evidence in the job;
+            # the notification only announces that analysis abstained.
+            body = t('这次没有足够依据提出新观察。',locale) if locale=='en-US' else (abstention or t('这次没有足够依据提出新观察。',locale))
     await record_notification(db, uid, kind='analysis', title=title, body=body, route='/eda#report-understanding',
-                              action_label='查看', dedupe_key=f'analysis:{job_id}')
+                              action_label=t('查看',locale), dedupe_key=f'analysis:{job_id}')
 
 
 async def run_understanding_once(factory):

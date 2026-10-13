@@ -31,7 +31,7 @@ export const SOURCE_KIND: Record<SourceKind, { label: string; icon: ReactNode }>
   focus: { label: '专注记录', icon: <Timer /> },
 }
 
-import { parseServerTime } from '../../lib/dates'
+import { formatMonthDay, localDay, parseServerTime } from '../../lib/dates'
 
 type Item = Record<string, unknown>
 
@@ -42,7 +42,7 @@ function shortDate(iso: unknown): string {
   if (typeof iso !== 'string') return ''
   const d = parseServerTime(iso)
   if (!d) return ''
-  return `${d.getMonth() + 1}月${d.getDate()}日`
+  return formatMonthDay(localDay(d))
 }
 
 function cleanExcerpt(text: string, max = 150): string {

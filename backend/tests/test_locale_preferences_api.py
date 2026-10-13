@@ -99,6 +99,37 @@ class LocalePreferenceApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(language_instruction("en-US").startswith("Respond in English"))
         self.assertTrue(language_instruction("zh-CN").startswith("请使用简体中文"))
 
+    async def test_english_coach_nudge_and_notification_keep_confirmation_contract(self):
+        from app.models.user import User
+        from app.models.notification import UserNotification
+        from sqlalchemy import select
+        from app.services.coach_action_service import create_coach_nudge
+        from app.services.coach_skills.base import CoachSkillResult
+        async with self.sessions() as db:
+            learner = User(username='en_coach', email='en_coach@example.com', hashed_password='dummy', locale='en-US')
+            db.add(learner)
+            await db.flush()
+            nudge = await create_coach_nudge(
+                db, learner.id, event_id=None, skill_id='planning_rescue',
+                policy={'channel': 'agent_panel', 'priority': 'medium', 'reason': 'policy_allowed'},
+                result=CoachSkillResult(
+                    title='生成最小计划', body='中文计划草案',
+                    suggested_action={'type': 'create_daily_plan_draft', 'label': '查看草案', 'route': '/plans'},
+                    route='/plans', requires_confirmation=True, draft={'items': ['User-owned task']},
+                    explainability={'sources': [{'title': 'User evidence', 'id': 42}]},
+                ),
+            )
+            self.assertEqual(nudge['title'], 'Make a minimal plan')
+            self.assertNotIn('中文', nudge['body'])
+            self.assertEqual(nudge['suggested_action']['label'], 'View draft')
+            self.assertTrue(nudge['requires_confirmation'])
+            self.assertEqual(nudge['draft'], {'items': ['User-owned task']})
+            self.assertEqual(nudge['explainability']['sources'][0]['title'], 'User evidence')
+            stored = (await db.scalars(select(UserNotification).where(UserNotification.user_id == learner.id))).all()
+            self.assertEqual(len(stored), 1)
+            self.assertEqual(stored[0].title, nudge['title'])
+            self.assertEqual(stored[0].action_label, 'View draft')
+
     async def test_same_notification_is_localized_per_recipient(self):
         from sqlalchemy import select
         from app.models.user import User
