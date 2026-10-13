@@ -3,6 +3,7 @@ import json
 from unittest.mock import AsyncMock, patch
 
 from app.models.user import User
+from fastapi import HTTPException
 from app.routers.chat import ChatRequest, chat_send, chat_send_sync
 from app.services.coach_chat_store import HistoryMessage
 
@@ -170,40 +171,27 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(provider.web_search_called)
         self.assertTrue(any("ok" in chunk for chunk in chunks))
 
-    async def test_chat_send_trims_old_history_when_context_token_budget_is_set(self):
-        db = _FakeDb()
+    async def test_send_rejects_uncompressed_oversized_history(self):
+        # This legacy fixture *disables* the new durable digest compactor.
+        # §17.1 forbids loss-prone trimming in _finalize_chat_context: reject an
+        # unsafe request rather than silently remove messages from the thread.
+        db = _FakeDb(persisted_history=[
+            {"role": "user", "content": "older question " + ("x " * 1200)},
+            {"role": "assistant", "content": "older answer " + ("y " * 1200)},
+            {"role": "user", "content": "recent question"},
+        ])
         provider = _FakeProvider()
         provider.max_context_tokens = 1000
         current_user = User(id=1, username="u", email="u@example.com", hashed_password="x")
-        body = ChatRequest(
-            message="current question",
-            conversation_id=1,
-            history=[
-                {"role": "user", "content": "older user context " + ("x " * 1200)},
-                {"role": "assistant", "content": "older assistant context " + ("y " * 1200)},
-                {"role": "user", "content": "recent user context"},
-                {"role": "assistant", "content": "recent assistant context"},
-            ],
-            web_search_enabled=False,
-        )
-        db.persisted_history = body.history
-
+        body = ChatRequest(message="current question", conversation_id=1)
         with (
             patch("app.routers.chat._resolve_materials_and_build_prompt", AsyncMock(return_value=("", [], []))),
             patch("app.routers.chat.get_relevant_memories", AsyncMock(return_value=[])),
-            patch("app.routers.chat._persist_streamed_chat_turn", AsyncMock()),
-            patch("app.routers.chat.detect_progress_feedback", AsyncMock(return_value=None)),
             patch("app.routers.chat.AIProviderFactory.create_provider", AsyncMock(return_value=provider)),
         ):
-            response = await chat_send(body, db=db, current_user=current_user)
-            chunks = [chunk async for chunk in response.body_iterator]
-
-        sent_text = "\n".join(str(message.get("content")) for message in provider.messages)
-        self.assertTrue(any("ok" in chunk for chunk in chunks))
-        self.assertIn("current question", sent_text)
-        self.assertIn("recent user context", sent_text)
-        self.assertNotIn("older user context", sent_text)
-        self.assertNotIn("older assistant context", sent_text)
+            with self.assertRaises(HTTPException) as error:
+                await chat_send(body, db=db, current_user=current_user)
+        self.assertEqual(error.exception.status_code, 422)
 
     async def _send_with_history(self, history, *, max_context_tokens=None):
         provider = _FakeProvider()
@@ -244,22 +232,21 @@ class ChatStreamSessionTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
-    async def test_chat_send_trimming_keeps_a_contiguous_tail_that_starts_with_user(self):
-        gap = await self._send_with_history([
+    async def test_finalizer_does_not_silently_drop_orphaned_historical_replies(self):
+        # The fixture mocks out compaction; new production code must reject
+        # oversized history, not reintroduce the old silent tail trimming.
+        for history in ([
             {"role": "user", "content": "small older question"},
             {"role": "assistant", "content": "large older answer " + ("y " * 1200)},
             {"role": "user", "content": "recent question"},
             {"role": "assistant", "content": "recent answer"},
-        ], max_context_tokens=450)
-        leading_reply = await self._send_with_history([
+        ], [
             {"role": "user", "content": "large older question " + ("x " * 1200)},
             {"role": "assistant", "content": "short older answer"},
-        ], max_context_tokens=450)
-
-        # The older question must not survive without its answer.
-        self.assertEqual([message["content"] for message in gap], ["recent question", "recent answer", "current question"])
-        # A trimmed history must still open with a user turn.
-        self.assertEqual([message["content"] for message in leading_reply], ["current question"])
+        ]):
+            with self.assertRaises(HTTPException) as error:
+                await self._send_with_history(history, max_context_tokens=450)
+            self.assertEqual(error.exception.status_code, 422)
 
     async def test_chat_send_sync_skips_failed_replies_in_history(self):
         provider = _FakeProvider()

@@ -132,6 +132,7 @@ export async function apiFetch<T = any>(
   const headers = new Headers(options.headers || {})
   headers.set('Accept-Language', localeTag())
   headers.set('X-Mnemox-Locale', localeTag())
+  headers.set('X-Mnemox-Time-Zone', Intl.DateTimeFormat().resolvedOptions().timeZone)
   if (session.userId !== null) headers.set('X-Mnemox-User-Id', String(session.userId))
   const signal = options.signal
     ? AbortSignal.any([session.signal, options.signal])

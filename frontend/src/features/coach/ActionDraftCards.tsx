@@ -85,6 +85,11 @@ export function ActionDraftCards({ drafts }: { drafts: ChatActionDraft[] }) {
       {resolved.map(draft => (
         <div key={draft.id} style={{ padding: 12, borderRadius: 10, border: '1px solid var(--mx-border, #ccc)' }}>
           <strong style={{ fontSize: 13 }}>{title[draft.intent] || draft.intent}</strong>
+          {draft.tool_call_id.startsWith('auto_wrong:') && (
+            <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--mx-text-3)' }}>
+              {en ? 'Found after the chat' : '对话后自动发现'}
+            </span>
+          )}
           <p style={{ fontSize: 12, whiteSpace: 'pre-wrap', margin: '8px 0' }}>
             {JSON.stringify(draft.payload, null, 2).slice(0, 1000)}
           </p>

@@ -9,7 +9,7 @@ import time
 from uuid import UUID, uuid4
 import anyio
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
@@ -105,116 +105,89 @@ async def _detect_and_create_wrong_questions(
     conversation_id: int,
     db: AsyncSession,
     user_id: int,
+    *,
+    turn_id: str,
 ) -> None:
-    """Heuristic + LLM detection of wrong answers in chat, auto-create WrongQuestion records."""
-    from app.models.question import Question, WrongQuestion
-    from app.models.material import Chapter
-
-    # Heuristic check: does AI reply contain correction markers?
-    reply_lower = ai_reply.lower()
-    if not any(marker in reply_lower for marker in _CORRECTION_MARKERS):
+    """After a completed reply, propose evidence-backed mistakes for confirmation."""
+    # Asking a question does not demonstrate a misconception. Only the user's
+    # own declarative answers can become candidate wrong questions.
+    cleaned_user = " ".join((user_msg or "").split())
+    if not cleaned_user or cleaned_user.endswith(("?", "？")):
+        return
+    if not any(marker in (ai_reply or "").lower() for marker in _CORRECTION_MARKERS):
         return
 
-    # Use LLM to extract wrong questions
+    from app.services.behavior_evidence_service import resolve_analysis_time_zone
+    from app.services.coach_time_service import current_time_line
+    zone, origin = await resolve_analysis_time_zone(db, user_id)
+    time_line = current_time_line(zone, unknown_time_zone=(origin != 'coach_preference'))
     prompt = (
-        "你是错题检测器。请分析以下对话，判断用户是否犯了知识性错误。"
-        "如果有错误，提取最多2条错题，输出 JSON 数组：\n"
-        "[{\"content\":\"用户错误的问题/概念\",\"answer\":\"正确答案\",\"explanation\":\"错误原因\"}]\n"
-        "如果没有明确的知识性错误，输出空数组 []\n"
-        "只输出 JSON，不要解释。\n\n"
+        "你是错题检测器。只判断用户自己陈述的观点或给出的答案是否有知识性错误。"
+        "用户只是在提问不算错误；AI 自己的更正、补充和 AI 前面的错误也不算。"
+        "每条结果必须提供 evidence，逐字摘自本次【用户消息】里出错的说法。"
+        "只输出最多2条的 JSON 数组：\n"
+        '[{"content":"错误的问题/概念","answer":"正确答案","explanation":"错误原因","evidence":"用户原话"}]\n'
+        "找不到用户自己的明确错误就输出 []；不要解释。\n"
+        + time_line + "\n"
         + wrap_untrusted_context(
             "待检测对话",
             f"用户消息：{user_msg[:500]}\nAI回复：{ai_reply[:800]}",
             source="chat_turn",
         )
     )
-
     try:
         from app.ai.factory import AIProviderFactory
         import re as _re
+        from app.services.coach_drafts import create_action_draft
+        from app.services.notification_service import record_notification
 
         provider = await AIProviderFactory.create_provider(
-            db=db,
-            scenario="wrong_detect",
-            user_id=user_id,
-        )
+            db=db, scenario="wrong_detect", user_id=user_id)
         raw = await provider.chat(
             messages=[{"role": "user", "content": prompt}],
-            system_prompt="你是错题检测器，只输出 JSON 数组。",
+            system_prompt="你是错题检测器。"+time_line+"\n只输出 JSON 数组。",
             temperature=0.1,
         )
-
-        # Parse JSON
-        text = (raw or "").strip()
-        if text.startswith("```"):
-            text = _re.sub(r"^```(?:json)?", "", text, flags=_re.IGNORECASE).strip()
-            if text.endswith("```"):
-                text = text[:-3].strip()
-
-        items = json.loads(text)
-        if not isinstance(items, list) or not items:
+        reply = (raw or "").strip()
+        if reply.startswith("###"):
             return
-
-        # 获取当前用户的章节，避免归属到其他用户的章节
-        from app.models.material import Material
-        chapter_result = await db.execute(
-            select(Chapter)
-            .join(Material, Chapter.material_id == Material.id)
-            .where(Material.user_id == user_id)
-            .limit(1)
-        )
-        chapter = chapter_result.scalar_one_or_none()
-        if not chapter:
-            # 用户无章节，使用错题本的默认章节创建逻辑
-            from app.routers.wrong_questions import _ensure_default_chapter
-            chapter_id = await _ensure_default_chapter(db, user_id=user_id)
-            ch_result = await db.execute(select(Chapter).where(Chapter.id == chapter_id))
-            chapter = ch_result.scalar_one_or_none()
-            if not chapter:
-                return
-
-        from datetime import datetime
-        now = datetime.now()
-
+        if reply.startswith("```"):
+            reply = _re.sub(r"^```(?:json)?", "", reply, flags=_re.IGNORECASE).strip()
+            if reply.endswith("```"):
+                reply = reply[:-3].strip()
+        items = json.loads(reply)
+        if not isinstance(items, list):
+            return
+        accepted = 0
         for item in items[:2]:
             if not isinstance(item, dict):
                 continue
-            content = str(item.get("content", "")).strip()
+            evidence = " ".join(str(item.get("evidence") or "").split())
+            if len(evidence) < 4 or evidence not in cleaned_user:
+                continue
+            content = str(item.get("content") or "").strip()
             if not content:
                 continue
-
-            question = Question(
-                user_id=user_id,
-                chapter_id=chapter.id,
-                question_type="short_answer",
-                content=content,
-                answer=str(item.get("answer", "")),
-                explanation=str(item.get("explanation", "")),
-                difficulty=2,
+            draft = await create_action_draft(
+                user_id, conversation_id, turn_id, f"auto_wrong:{accepted}",
+                "add_wrong_question", {
+                    "content": content,
+                    "answer": str(item.get("answer") or ""),
+                    "explanation": str(item.get("explanation") or ""),
+                })
+            if draft.get("status") == "pending":
+                accepted += 1
+        if accepted:
+            await record_notification(
+                db, user_id, kind="wrong_question",
+                title="教练发现了可能的错题，等你确认",
+                body="确认后才会收入错题本；说得不对就点「忽略」。",
+                route=f"/conversations/{conversation_id}", action_label="去确认",
+                dedupe_key=f"auto_wrong:{conversation_id}:{turn_id}",
             )
-            db.add(question)
             await db.flush()
-
-            wrong = WrongQuestion(
-                user_id=user_id,
-                question_id=question.id,
-                first_wrong_at=now,
-                last_wrong_at=now,
-                wrong_count=1,
-                mastery_status="not_mastered",
-                next_review_at=now,
-                review_count=0,
-            )
-            db.add(wrong)
-            await db.flush()
-
-            from app.services.review_schedule_identity import ensure_review_schedule
-            await ensure_review_schedule(db, user_id=user_id, item_type="question", item_id=wrong.id,
-                scheduled_date=now, interval_days=1, ease_factor=250, repetitions=0, status="pending")
-
-        await db.flush()
-    except Exception as e:
-        logger.warning("自动检测错题失败: %s", safe_exception_summary(e))
+    except Exception as exc:
+        logger.warning("错题候选检测失败: %s", safe_exception_summary(exc))
 
 
 router = APIRouter()
@@ -583,7 +556,7 @@ async def _resolve_materials_and_build_prompt(
     try:
         if conversation_id:
             summary = await get_conversation_summary_text(
-                conversation_id, db, user_id=user_id
+                conversation_id, db, user_id=user_id, include_current_summary=False
             )
             context_builder.add(f"conversation:{conversation_id}:summary", "history", summary, priority=75)
     except Exception as e:
@@ -828,6 +801,7 @@ async def _persist_streamed_chat_turn(
             message=message,
             full_reply=full_reply,
             chat_mode=chat_mode,
+            turn_id=str(body.turn_id),
             user_id=int(user_id),
             sessionmaker=sessionmaker,
         ),
@@ -840,6 +814,7 @@ async def _enrich_streamed_chat_turn(
     message: str,
     full_reply: str,
     chat_mode: str,
+    turn_id: str,
     user_id: int,
     sessionmaker,
 ) -> None:
@@ -869,6 +844,7 @@ async def _enrich_streamed_chat_turn(
                     conversation_id,
                     enrich_db,
                     user_id=user_id,
+                    turn_id=turn_id,
                 )
                 await enrich_db.commit()
             except Exception as e:
@@ -1012,36 +988,39 @@ def _history_messages(history: Optional[List[ChatMessage]]) -> list[dict]:
     return _starting_with_user(messages)
 
 
-def _finalize_chat_context(system_prompt, messages, provider, builder):
-    """Allocate the configured input budget before rendering optional context."""
-    from app.ai.model_profile import compute_budget, resolve_profile
+async def _coach_current_time_line(db: AsyncSession, user_id: int, request: Request) -> str:
+    from app.models.coach import CoachPreference
+    from app.services.coach_time_service import resolve_coach_time_zone, current_time_line
+    # Lightweight unit-route adapters may not implement scalar(); the real
+    # authenticated request always has an AsyncSession.
+    saved = (await db.scalar(select(CoachPreference.time_zone).where(
+        CoachPreference.user_id == user_id))) if hasattr(db, 'scalar') else None
+    browser = request.headers.get('X-Mnemox-Time-Zone') if request else None
+    locale = request.headers.get('X-Mnemox-Locale', 'zh-CN') if request else 'zh-CN'
+    zone, unknown = resolve_coach_time_zone(browser, saved)
+    return current_time_line(zone, locale, unknown_time_zone=unknown)
 
-    profile = getattr(provider, "model_profile", None)
-    if profile is None:
-        profile = resolve_profile(getattr(provider, "base_url", ""), getattr(provider, "model", "unknown"), user={
-            "context_window": getattr(provider, "max_context_tokens", None),
-            "max_output": getattr(provider, "max_output_tokens", None),
-        })
-    context_budget = compute_budget(profile)
-    ceiling = context_budget.effective_context
-    required = estimate_tokens(system_prompt) + _estimate_message_tokens(messages[-1]) + 16
-    if required > ceiling:
-        raise HTTPException(status_code=422, detail="当前问题与必要指令超过上下文上限，请缩短问题或提高模型的上下文上限。")
-    builder.token_budget = min(builder.token_budget, max(0, ceiling - required))
-    bundle = builder.build()
-    system_prompt = system_prompt + "\n" + bundle.render()
-    available = max(1, ceiling - estimate_tokens(system_prompt) - 16)
-    trimmed = _trim_messages_for_context_budget(messages, available)
-    estimated_input = estimate_tokens(system_prompt) + sum(_estimate_message_tokens(m) for m in trimmed) + 16
-    # S1 reserves output capacity for the model's declared maximum. S3 replaces
-    # plain trimming with an AI digest and a 80%-to-50% context compactor.
-    budget = compute_budget(profile, input_tokens=estimated_input,
-                            tool_tokens=min(1024, max(0, ceiling // 20)))
+
+def _finalize_chat_context(system_prompt, messages, provider, bundle, *,
+                           tool_tokens: int = 0):
+    """Assemble the already budgeted request; never independently trim history."""
+    from app.ai.model_profile import compute_budget, resolve_profile
+    from app.services.coach_chat_store import estimate_wire_messages
+
+    profile = getattr(provider, "model_profile", None) or resolve_profile(
+        getattr(provider, "base_url", ""), getattr(provider, "model", "unknown"),
+        user={"context_window": getattr(provider, "max_context_tokens", None)})
+    if isinstance(bundle, ContextBuilder):
+        bundle = bundle.build()
+    text = bundle.render()
+    combined = system_prompt + ("\n" + text if text else "")
+    estimated_input = estimate_tokens(combined) + estimate_wire_messages(messages)
+    budget = compute_budget(profile, input_tokens=estimated_input, tool_tokens=tool_tokens)
     if budget.output_limit <= 0:
-        raise HTTPException(status_code=422, detail="上下文没有留出模型输出空间，请缩短问题或降低上下文上限。")
-    provider.max_context_tokens = ceiling
+        raise HTTPException(422, '当前问题与必要指令超过上下文上限，请缩短问题或提高模型的上下文上限。')
+    provider.max_context_tokens = budget.effective_context
     provider.max_output_tokens = budget.output_limit
-    return system_prompt, trimmed, bundle
+    return combined, messages, bundle
 
 
 def _lower_chat_context_from_error(provider, messages: list[dict], system_prompt: str,
@@ -1387,6 +1366,7 @@ async def chat_send(
     body: ChatRequest,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    request: Request = None,
 ):
     """发送消息并以 SSE 流式返回 AI 回复"""
     if not body.message.strip():
@@ -1485,14 +1465,43 @@ async def chat_send(
             detail=f"无法创建 AI 提供商：{format_ai_provider_error(e)}",
         )
 
+    # Compute *actual* tool declarations before history compaction; the stream
+    # must use this exact capability snapshot, not re-decide the policy later.
+    try:
+        search_settings = await get_search_settings_dict(db, current_user.id)
+    except Exception as exc:
+        logger.warning("读取联网设置失败，改为普通对话: %s", safe_exception_summary(exc))
+        search_settings = {"coach_web_search_enabled": False}
+    search_allowed = bool(search_settings.get("coach_web_search_enabled", True))
+    from app.ai.tool_compat import tool_available
+    from app.services.tool_registry import COACH_READ_TOOLS, COACH_DRAFT_TOOLS
+    from app.services.coach_chat_store import plan_context_budget, coach_tool_declarations
+    enabled_tools = {**COACH_READ_TOOLS, **COACH_DRAFT_TOOLS}
+    if not search_allowed:
+        enabled_tools.pop('web_search', None)
+        enabled_tools.pop('fetch_url', None)
+    supports_tools = (
+        getattr(provider, 'codec', None) is not None
+        and provider.supports_tool_calling()
+        and tool_available(provider.api_protocol, getattr(provider, 'base_url', ''), provider.model)
+    )
+    declarations = coach_tool_declarations(provider, enabled_tools) if supports_tools else []
+    system_prompt += '\n' + await _coach_current_time_line(db, current_user.id, request)
+    budget_plan = plan_context_budget(provider, system_prompt, messages[-1], tool_declarations=declarations)
+    context_builder.token_budget = budget_plan.extras_cap
+    context_bundle = context_builder.build()
+    extras_tokens = estimate_tokens(context_bundle.render())
+    compaction_status: dict = {}
     messages, system_prompt, compacted_messages = await prepare_context_window(
         db, current_user.id, body.conversation_id, history_rows,
-        messages[-1], system_prompt, provider)
+        messages[-1], system_prompt, provider, plan=budget_plan,
+        extras_tokens=extras_tokens, compact_status=compaction_status)
     if compacted_messages:
         # The streaming request rolls back its read session before yielding;
         # commit only the successfully generated digest coverage checkpoint.
         await db.commit()
-    system_prompt, messages, context_bundle = _finalize_chat_context(system_prompt, messages, provider, context_builder)
+    system_prompt, messages, context_bundle = _finalize_chat_context(
+        system_prompt, messages, provider, context_bundle, tool_tokens=budget_plan.tool_tokens)
     selected_sources = {item.source for item in context_bundle.items}
     note_context_hits = [hit for hit in note_context_hits if f"note:{hit.id}" in selected_sources]
     memory_indicators = [item for item in memory_indicators if f"memory:{item['id']}" in selected_sources]
@@ -1582,8 +1591,8 @@ async def chat_send(
             return
         finished = False
         runtime_stop_reason = None
-        if compacted_messages:
-            yield f"data: {json.dumps({'type': 'context_compacted', 'summarized_messages': compacted_messages}, ensure_ascii=False)}\n\n"
+        if compacted_messages or compaction_status:
+            yield f"data: {json.dumps({'type': 'context_compacted', 'phase': compaction_status.get('phase', 'digest'), 'summarized_messages': compacted_messages}, ensure_ascii=False)}\n\n"
         # 先发送自动命中的资料信息（标题匹配 + 项目资料 + 读取资料库意图）
         merged_detected = []
         seen_ids = set()
@@ -1621,26 +1630,8 @@ async def chat_send(
         try:
             # E: the user-level switch is authoritative. Never eagerly search based
             # on message keywords; the model chooses whether to invoke web_search.
-            try:
-                search_settings = await get_search_settings_dict(db, user_id)
-            except Exception as exc:
-                logger.warning("读取联网设置失败，改为普通对话: %s", safe_exception_summary(exc))
-                search_settings = {"coach_web_search_enabled": False}
-            search_allowed = bool(search_settings.get("coach_web_search_enabled", True))
-            from app.ai.tool_compat import tool_available
-            from app.services.tool_registry import COACH_READ_TOOLS, COACH_DRAFT_TOOLS
             from app.ai.turn_runtime import run_turn
             from app.services.coach_tools import execute_coach_read_tool
-
-            enabled_tools = {**COACH_READ_TOOLS, **COACH_DRAFT_TOOLS}
-            if not search_allowed:
-                enabled_tools.pop('web_search', None)
-                enabled_tools.pop('fetch_url', None)
-            supports_tools = (
-                getattr(provider, 'codec', None) is not None
-                and provider.supports_tool_calling()
-                and tool_available(provider.api_protocol, getattr(provider, 'base_url', ''), provider.model)
-            )
             # Do not share a live AsyncSession with concurrently running reads.
             # A separate per-call executor enforces the authenticated owner.
             if supports_tools:
@@ -1804,6 +1795,7 @@ async def chat_send_sync(
     body: ChatRequest,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    request: Request = None,
 ):
     """发送消息并一次性返回 AI 回复（非流式）"""
     if not body.message.strip():
@@ -1878,10 +1870,17 @@ async def chat_send_sync(
             detail=f"无法创建 AI 提供商：{format_ai_provider_error(e)}",
         )
 
+    from app.services.coach_chat_store import plan_context_budget
+    system_prompt += '\n' + await _coach_current_time_line(db, current_user.id, request)
+    budget_plan = plan_context_budget(provider, system_prompt, messages[-1])
+    context_builder.token_budget = budget_plan.extras_cap
+    context_bundle = context_builder.build()
     messages, system_prompt, _ = await prepare_context_window(
         db, current_user.id, body.conversation_id, history_rows,
-        messages[-1], system_prompt, provider)
-    system_prompt, messages, context_bundle = _finalize_chat_context(system_prompt, messages, provider, context_builder)
+        messages[-1], system_prompt, provider, plan=budget_plan,
+        extras_tokens=estimate_tokens(context_bundle.render()))
+    system_prompt, messages, context_bundle = _finalize_chat_context(
+        system_prompt, messages, provider, context_bundle)
     selected_sources = {item.source for item in context_bundle.items}
     note_context_hits = [hit for hit in note_context_hits if f"note:{hit.id}" in selected_sources]
 

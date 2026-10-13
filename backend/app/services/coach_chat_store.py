@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any
@@ -13,7 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.chat import ChatConversation, ChatMessage, ChatToolCall, ChatTurn
 from app.models.memory import ConversationSummary
 from app.services.context_builder import estimate_tokens
+from app.services.conversation_digest import DIGEST_MAX_CHARS
 from app.utils.prompt_safety import wrap_untrusted_context
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -138,20 +142,77 @@ async def tool_process_for_messages(db: AsyncSession, user_id: int, conversation
     return result
 
 
+def estimate_wire_messages(messages: list[dict]) -> int:
+    """One estimator for coach preparation and actual protocol tool rounds.
+
+    Large base64 image URLs are counted as the previous [image] placeholder.
+    """
+    def without_base64(value):
+        if isinstance(value, dict):
+            if value.get('type') == 'image_url':
+                return {'type': 'image_url', 'image_url': '[image]'}
+            return {key: without_base64(part) for key, part in value.items()}
+        if isinstance(value, list):
+            return [without_base64(item) for item in value]
+        return value
+    return estimate_tokens(json.dumps(without_base64(messages), ensure_ascii=False, default=str))
+
+
+@dataclass(frozen=True)
+class CoachContextPlan:
+    effective: int
+    fixed: int
+    extras_cap: int
+    tool_tokens: int
+    compress_at: int
+    compact_to: int
+
+
+def plan_context_budget(provider, system_prompt: str, current: dict, *,
+                        tool_declarations: list[dict] | None = None,
+                        system_tokens_floor: int = 0) -> CoachContextPlan:
+    """Single budget for request preparation, 70% idle, and tool runtime."""
+    from app.ai.model_profile import compute_budget, resolve_profile
+    profile = getattr(provider, 'model_profile', None) or resolve_profile(
+        getattr(provider, 'base_url', ''), getattr(provider, 'model', 'unknown'),
+        user={'context_window': getattr(provider, 'max_context_tokens', None)})
+    tool_tokens = estimate_tokens(json.dumps(tool_declarations or [], ensure_ascii=False)) if tool_declarations else 0
+    budget = compute_budget(profile, tool_tokens=tool_tokens)
+    fixed = (max(estimate_tokens(system_prompt), system_tokens_floor)
+             + estimate_wire_messages([current]) + tool_tokens + budget.safety_margin + 32)
+    if fixed > budget.effective_context:
+        raise HTTPException(422, '当前问题与必要指令超过上下文上限，请缩短问题或提高模型的上下文上限。')
+    extras_cap = max(0, min(12000, budget.effective_context // 10,
+                            (budget.compress_at - fixed) // 2))
+    return CoachContextPlan(budget.effective_context, fixed, extras_cap, tool_tokens,
+                            budget.compress_at, budget.compact_to)
+
+
+def coach_tool_declarations(provider, enabled_tools: dict | None = None) -> list[dict]:
+    codec = getattr(provider, 'codec', None)
+    if codec is None or not enabled_tools:
+        return []
+    from app.services.tool_registry import coach_tool_schema
+    return [coach_tool_schema(spec, codec.protocol) for spec in enabled_tools.values()]
+
+
 async def proactive_compact_conversation(db: AsyncSession, user_id: int,
                                          conversation_id: int) -> bool:
-    """Best-effort after-reply 70% digest, idempotent via coverage cursor."""
+    """70% proactive digest using the same budget as send, not a fake tiny prompt."""
     history = await load_coach_history(db, user_id, conversation_id)
     if len(history) < 4:
         return False
     from app.ai.factory import AIProviderFactory
+    from app.services.tool_registry import COACH_READ_TOOLS, COACH_DRAFT_TOOLS
     provider = await AIProviderFactory.create_provider(
         db=db, user_id=user_id, scenario='chat_main')
-    # Precompaction runs off-stream with an intentionally small system prompt.
+    declarations = coach_tool_declarations(provider, {**COACH_READ_TOOLS, **COACH_DRAFT_TOOLS})
+    current = {'role': 'user', 'content': ''}
+    plan = plan_context_budget(provider, '', current, tool_declarations=declarations,
+                               system_tokens_floor=2000)
     _, _, count = await prepare_context_window(
-        db, user_id, conversation_id, history,
-        {'role': 'user', 'content': ''},
-        '你是学习教练。', provider, trigger_ratio=0.7)
+        db, user_id, conversation_id, history, current, '',
+        provider, trigger_ratio=0.7, plan=plan, extras_tokens=plan.extras_cap)
     return count > 0
 
 
@@ -163,18 +224,15 @@ async def get_tool_receipt(db: AsyncSession, user_id: int, receipt_id: int):
 async def prepare_context_window(db: AsyncSession, user_id: int, conversation_id: int | None,
                                  history: list[HistoryMessage], current: dict,
                                  system_prompt: str, provider, *,
-                                 trigger_ratio: float = 0.8) -> tuple[list[dict], str, int]:
-    """At 80% compact older turns to an AI digest, targeting 50%.
+                                 trigger_ratio: float = 0.8,
+                                 plan: CoachContextPlan | None = None,
+                                 extras_tokens: int = 0,
+                                 compact_status: dict | None = None) -> tuple[list[dict], str, int]:
+    """Compress only after counting ALL fixed context, actual extras, and tool declarations.
 
-    No original database content is deleted. Summary is advanced *only after*
-    the AI has processed the complete skipped prefix; failures fail closed
-    rather than silently drop context.
+    Failed digests never advance the DB cursor and never make a conversation unusable.
     """
-    from app.ai.model_profile import compute_budget, resolve_profile
-    profile = getattr(provider, 'model_profile', None) or resolve_profile(
-        getattr(provider, 'base_url', ''), getattr(provider, 'model', 'unknown'),
-        user={'context_window': getattr(provider, 'max_context_tokens', None)})
-    budget = compute_budget(profile)
+    plan = plan or plan_context_budget(provider, system_prompt, current)
     summary = None
     covers = 0
     if conversation_id:
@@ -184,53 +242,80 @@ async def prepare_context_window(db: AsyncSession, user_id: int, conversation_id
         if summary and summary.covers_until_message_id:
             covers = summary.covers_until_message_id
     pending = [m for m in history if m.id > covers]
-    existing_summary = (summary.summary or '') if summary and covers else ''
-    prefix = ('\n[较早对话的 AI 累计摘要]\n' + wrap_untrusted_context(
-        '对话历史摘要', existing_summary, source='conversation_digest') +
-        '\n[/较早对话的 AI 累计摘要]') if existing_summary else ''
-    input_tokens = estimate_tokens(system_prompt + prefix) + sum(
-        estimate_tokens(str(m.content)) + 6 for m in pending) + estimate_tokens(
-            json.dumps(current, ensure_ascii=False)) + 32
-    if input_tokens < int(budget.effective_context * trigger_ratio):
-        return [m.wire() for m in pending] + [current], system_prompt + prefix, 0
+    existing = (summary.summary or '') if summary and covers else ''
 
-    target = budget.compact_to - estimate_tokens(system_prompt + prefix) - (
-        estimate_tokens(json.dumps(current, ensure_ascii=False)) + 48)
-    if target <= 0:
-        raise HTTPException(422, '必要指令与当前问题已占满上下文，请缩短输入')
-    kept_reversed: list[HistoryMessage] = []
-    remaining = target
-    for message in reversed(pending):
-        cost = estimate_tokens(message.content) + 6
-        if cost > remaining:
-            break
-        kept_reversed.append(message)
-        remaining -= cost
-    kept = list(reversed(kept_reversed))
-    # Drop any orphan assistant at the boundary and summarize it too.
-    while kept and kept[0].role != 'user':
-        kept.pop(0)
+    def prefix_for(digest: str) -> str:
+        return ('\n[较早对话的 AI 累计摘要]\n'
+                + wrap_untrusted_context('对话历史摘要', digest, source='conversation_digest')
+                + '\n[/较早对话的 AI 累计摘要]') if digest else ''
+
+    def total_cost(kept: list[HistoryMessage], digest: str) -> int:
+        return (plan.fixed + extras_tokens + estimate_tokens(prefix_for(digest))
+                + estimate_wire_messages([m.wire() for m in kept]))
+
+    if total_cost(pending, existing) < int(plan.effective * trigger_ratio):
+        return [m.wire() for m in pending] + [current], system_prompt + prefix_for(existing), 0
+
+    def keep_recent(limit: int, digest: str) -> list[HistoryMessage]:
+        remaining = max(0, limit - plan.fixed - extras_tokens - estimate_tokens(prefix_for(digest)))
+        result: list[HistoryMessage] = []
+        for message in reversed(pending):
+            cost = estimate_wire_messages([message.wire()])
+            if cost > remaining:
+                break
+            result.insert(0, message)
+            remaining -= cost
+        # Never lead the Anthropic Messages API with an orphan assistant reply.
+        while result and result[0].role != 'user':
+            result.pop(0)
+        return result
+
+    # Leave room for the newly generated digest (up to 3000 characters) as well.
+    digest_reserve = min(DIGEST_MAX_CHARS, plan.effective // 10)
+    kept = keep_recent(plan.compact_to - digest_reserve, existing)
     dropped = pending[:len(pending) - len(kept)]
-    if not dropped:
-        raise HTTPException(422, '最新消息超过上下文压缩目标，请缩短当前内容')
-    if not conversation_id:
-        raise HTTPException(422, '需要先创建对话以安全整理历史消息')
+    if not dropped or not conversation_id:
+        # No durable digest source: keep recent messages only for this request.
+        kept = keep_recent(plan.compress_at - 1, existing)
+        if compact_status is not None:
+            compact_status.update(phase='fallback_trim', summarized_messages=0)
+        return [m.wire() for m in kept] + [current], system_prompt + prefix_for(existing) + (
+            '\n更早的对话这次没有整理进摘要；需要时用 read_conversation 查看。'), 0
+
     from app.services.conversation_digest import digest_history_slice
-    updated = await digest_history_slice(provider=provider, previous=existing_summary,
-                                         messages=dropped)
-    if not updated:
-        raise HTTPException(503, '暂时无法生成对话摘要，旧消息未删除，请重试')
-    cursor = dropped[-1].id
-    if not summary:
+    from app.services.behavior_evidence_service import resolve_analysis_time_zone
+    from app.services.coach_time_service import current_time_line
+    try:
+        zone, origin = await resolve_analysis_time_zone(db, user_id)
+        time_line = current_time_line(zone, unknown_time_zone=(origin != 'coach_preference'))
+        updated = await digest_history_slice(provider=provider, previous=existing,
+                                             messages=dropped, time_line=time_line)
+        if not updated:
+            raise RuntimeError('empty coach digest')
+    except Exception as exc:
+        logger.warning('Coach digest failed without advancing cursor: %s', type(exc).__name__)
+        kept = keep_recent(plan.compress_at - 128, existing)
+        if compact_status is not None:
+            compact_status.update(phase='fallback_trim', summarized_messages=0)
+        return [m.wire() for m in kept] + [current], system_prompt + prefix_for(existing) + (
+            '\n更早的对话这次没有整理进摘要；需要时用 read_conversation 查看。'), 0
+
+    updated = updated[:DIGEST_MAX_CHARS]
+    if summary is None:
         summary = ConversationSummary(user_id=user_id, conversation_id=conversation_id,
-                                      summary=updated[:600], covers_until_message_id=cursor)
+                                      summary=updated, covers_until_message_id=dropped[-1].id)
         db.add(summary)
     else:
-        summary.summary = updated[:600]
-        summary.covers_until_message_id = cursor
-    # Caller owns the request transaction. Streaming chat explicitly commits
-    # this durable coverage cursor before it releases its DB session.
+        summary.summary = updated
+        summary.covers_until_message_id = dropped[-1].id
     await db.flush()
-    rewritten = system_prompt + '\n[较早对话的 AI 累计摘要]\n' + wrap_untrusted_context(
-        '对话历史摘要', updated, source='conversation_digest') + '\n[/较早对话的 AI 累计摘要]'
-    return [m.wire() for m in kept] + [current], rewritten, len(dropped)
+    # Keep the whole durable digest in DB. Limit only the request view if the
+    # model window became smaller; the source remains recoverable.
+    visible = updated
+    while total_cost(kept, visible) >= plan.compress_at and len(visible) > 120:
+        visible = visible[:len(visible) * 3 // 4]
+    if total_cost(kept, visible) >= plan.compress_at:
+        kept = []
+    if compact_status is not None:
+        compact_status.update(phase='digest', summarized_messages=len(dropped))
+    return [m.wire() for m in kept] + [current], system_prompt + prefix_for(visible), len(dropped)

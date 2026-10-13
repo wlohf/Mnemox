@@ -1,5 +1,6 @@
 import type { WebSearchMode } from './aiSettingsApi'
 import { captureApiSession } from './sessionScope'
+import { localeTag } from '../i18n'
 
 export interface ToolProcessEntry {
   call_id: string
@@ -177,6 +178,8 @@ export async function sendMessageStream(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'X-Mnemox-Locale': localeTag(),
+        'X-Mnemox-Time-Zone': Intl.DateTimeFormat().resolvedOptions().timeZone,
         ...(session.userId === null ? {} : { 'X-Mnemox-User-Id': String(session.userId) }),
       },
       body: JSON.stringify(payload),

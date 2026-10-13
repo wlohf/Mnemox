@@ -2583,5 +2583,10 @@
   "Base URL（可选，例如 https://example.com/v1）": "Base URL (optional, e.g. https://example.com/v1)",
   "OpenAI 内置搜索（按次计费）": "OpenAI built-in web search (per-use charges)",
   "已记住：{0}": "Remembered: {0}",
-  "记忆待确认：{0}": "Memory awaiting confirmation: {0}"
+  "记忆待确认：{0}": "Memory awaiting confirmation: {0}",
+  "待确认错题": "Mistakes to review",
+  "教练发现了可能的错题，等你确认": "The coach spotted a possible mistake",
+  "确认后才会收入错题本；说得不对就点「忽略」。": "It's added to your mistake book only after you confirm. Dismiss it if it's not right.",
+  "去确认": "Review",
+  "对话后自动发现": "Found after the chat"
 }

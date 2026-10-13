@@ -8,6 +8,7 @@ import pytest
 
 from app.ai.model_capability_store import classify_capability_error
 from app.ai.model_catalog import lookup_model
+from app.ai.model_profile import resolve_profile
 from app.ai.turn_runtime import _digest_result, compact_plain_history_with_ai
 from app.utils.outbound_url import validate_public_web_url
 from app.services.tool_registry import COACH_READ_TOOLS
@@ -68,6 +69,7 @@ async def test_compact_plain_history_separates_speakers_with_newlines():
     seen = []
     class Provider:
         max_output_tokens = 5000
+        model_profile = resolve_profile('', 'local-test', user={'context_window': 4000})
         async def chat(self, messages, system_prompt, temperature):
             seen.append(messages[0]['content'])
             return 'Earlier steps and original facts'
@@ -81,7 +83,7 @@ async def test_compact_plain_history_separates_speakers_with_newlines():
     updated, count = await compact_plain_history_with_ai(
         Provider(), history, 'chat_completions', 2500)
     assert count >= 1
-    assert 'user: first question\nassistant: first answer' in seen[0]
+    assert 'user: first question\n#1 assistant: first answer' in seen[0]
     assert updated[-1] == history[-1]
 
 

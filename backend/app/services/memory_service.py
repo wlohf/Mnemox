@@ -233,7 +233,7 @@ async def get_relevant_memories(
     return await select_memory_context(db, user_id, ContextRequest.from_query(topic), limit=limit)
 
 
-async def get_conversation_summary_text(conversation_id: int, db: AsyncSession, user_id: int) -> str:
+async def get_conversation_summary_text(conversation_id: int, db: AsyncSession, user_id: int, *, include_current_summary: bool = True) -> str:
     result = await db.execute(
         select(ConversationSummary).where(
             ConversationSummary.conversation_id == conversation_id,
@@ -243,7 +243,7 @@ async def get_conversation_summary_text(conversation_id: int, db: AsyncSession, 
     item = result.scalar_one_or_none()
 
     parts = []
-    if item and item.summary:
+    if include_current_summary and item and item.summary:
         parts.append(f"该对话已有摘要：{item.summary}")
 
     # Inject review_prompts from recent *other* conversations to carry forward insights

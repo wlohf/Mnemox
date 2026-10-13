@@ -6,7 +6,7 @@ import { Button, Dialog, IconButton, Spinner } from '../../ui'
 import { useAuthStore } from '../../stores/authStore'
 import { useShell } from '../../app/shell/shellStore'
 import { routeWithCoachAttempt, safeInternalRoute } from '../../app/coachRoutes'
-import { localeTag } from '../../i18n'
+import { localeTag, tr } from '../../i18n'
 import { getApiErrorMessage } from '../../services/apiClient'
 import { startCoachNudgeAction } from '../../services/coachApi'
 import { captureApiSession, type ApiSessionScope } from '../../services/sessionScope'
@@ -20,7 +20,7 @@ const PAGE_SIZE = 20
 const MAX_OFFSET = 1000
 const KIND_LABELS: Record<string, string> = {
   coach: '教练建议', progress: '进度提醒', app_update: '版本更新',
-  chatgpt_sync: 'ChatGPT 同步', memory: '待确认记忆', analysis: '阶段性分析',
+  chatgpt_sync: 'ChatGPT 同步', memory: '待确认记忆', analysis: '阶段性分析', wrong_question: '待确认错题',
 }
 type ReadIntent = { type: 'all' } | { type: 'one'; item: UserNotification; open: boolean }
 
@@ -203,17 +203,17 @@ function AccountNotificationBell({ userId, ready }: { userId: number; ready: boo
       <ul className={s.list} aria-label="通知列表" aria-busy={list.isFetching || pending !== null}>
         {currentItems.map(item => <li key={item.id} className={s.item} data-unread={!item.read || undefined}>
           <div className={s.meta}>
-            <span>{KIND_LABELS[item.kind] || '系统通知'}</span>
+            <span>{tr(KIND_LABELS[item.kind] || '系统通知')}</span>
             {item.priority === 'high' && <span className={s.high}>重要</span>}
             {!item.read && <span className={s.unread}>未读</span>}
             <time dateTime={item.created_at}>{formatDate(item.created_at)}</time>
           </div>
-          <h3>{item.title}</h3>
-          {item.body && <p className={s.body}>{item.body}</p>}
+          <h3>{tr(item.title)}</h3>
+          {item.body && <p className={s.body}>{tr(item.body)}</p>}
           <div className={s.itemActions}>
             {!item.read && <Button size="sm" variant="ghost" disabled={pending !== null} loading={pending === item.id}
               onClick={() => void performRead({ type: 'one', item, open: false })}>标为已读</Button>}
-            {canOpen(item) && <Button size="sm" disabled={pending !== null} onClick={() => act(item)}>{item.action_label || '查看'}</Button>}
+            {canOpen(item) && <Button size="sm" disabled={pending !== null} onClick={() => act(item)}>{tr(item.action_label || '查看')}</Button>}
           </div>
         </li>)}
       </ul>
