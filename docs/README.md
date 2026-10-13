@@ -13,6 +13,7 @@
 | [需求基线](requirements.md) | 产品定位、北极星指标、范围、非目标和验收边界 |
 | [路线图](roadmap.md) | 阶段顺序、完成标准、当前检查点和冻结清单的唯一权威来源 |
 | [技术基线](technical.md) | 当前代码实现、数据边界、运行约定和技术债 |
+| [README 历史技术概览](readme-technical-archive.md) | 旧 README 的架构、技术栈、项目结构和版本说明；历史资料，不代表当前实现 |
 | [进度文档](progress.md) | 当前发布版本、主线状态、验证证据和已知限制 |
 | [正式发布验收](release-acceptance.md) | 候选门禁、Windows 签名与安装、生产升级、发布和停止条件 |
 | [API Contract](api/README.md) | OpenAPI 事实源、前端 Service 边界、领域 API 导航与错误契约 |

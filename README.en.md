@@ -1,0 +1,77 @@
+<div align="center">
+
+**English** · [中文](README.md)
+
+<img src="frontend/public/favicon.svg" alt="Maieutor logo" width="68" />
+
+# Maieutor · 启问
+
+**Learn how to learn.** · *不替你学，教你会学*
+
+**Maieutor plugs into the notes and tools you already use, learns how you study, and coaches you with the methods that actually work for you.**
+
+An open-source, self-hosted AI learning coach (formerly Mnemox).
+
+[Live demo](https://maieutor.wlohf.com) · [Self-host](#self-host-in-5-minutes) · [Docs](docs/README.md) · [MIT License](LICENSE)
+
+</div>
+
+## Preview
+
+These are real screenshots of the sign-in and registration screens. The full “demo data → Today → evidence → review” walkthrough GIF will be added after isolated end-to-end verification succeeds. No production learner data is used.
+
+<p align="center">
+  <img src="docs/assets/maieutor-login.png" alt="Maieutor sign-in screen (Chinese UI)" width="49%" />
+  <img src="docs/assets/maieutor-register.png" alt="Maieutor registration screen (Chinese UI)" width="49%" />
+</p>
+
+## Three highlights
+
+- **Questions before ready-made answers:** Socratic coaching and Feynman-style explanation help you test your understanding.
+- **Remembers where you got stuck:** connects materials, mistakes, daily plans and spaced review to your next useful action.
+- **Traceable suggestions, confirm-before-write:** inspect source records and approve drafts before saving new notes, tasks, or mistakes.
+
+**Works with ChatGPT, too.** Learn in ChatGPT while Maieutor captures memory candidates and review cues through its MCP integration. This does not require setting up an additional Maieutor model key.
+
+## Self-host in 5 minutes
+
+Install Docker and Docker Compose, then run:
+
+~~~bash
+git clone https://github.com/wlohf/Maieutor.git && cd Maieutor
+cp .env.example .env && nano .env
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+~~~
+
+During line 2, replace **DB_PASSWORD** with a strong random database password and **SECRET_KEY** with a random string of at least 32 characters. For example: <code>python -c "import secrets; print(secrets.token_urlsafe(48))"</code>. Never commit your .env file.
+
+Open [http://localhost](http://localhost) and create an account.
+
+**Configure AI in the web app**, in first-run onboarding or **Settings → AI Models**. Paste your own model provider API key. Logged-in users do not configure native AI through .env.
+
+See the [deployment guide](docs/deployment.md) for public hosting, security and upgrades.
+
+## Features
+
+- **AI learning coach:** multi-turn conversations, on-demand tools, cross-conversation recall, confirm-before-write drafts.
+- **Materials and notes:** imports, search and evidence-backed references.
+- **Planning and focus:** daily actions, goals, focus sessions and reflection.
+- **Active recall:** mistake notebook, review cards and spaced repetition.
+- **Learning insights:** events, progress, learner profiles and sourced suggestions.
+- **Integrations:** ChatGPT MCP/OAuth and optional sync tools.
+
+## FAQ
+
+**Do I need an API key?** Materials, planning, focus, review and demo data work without one. Native AI conversations require your own model key; the ChatGPT MCP workflow can reuse an existing ChatGPT experience.
+
+**Where is my data?** In your instance's database and volumes. You manage backups and access control; see [deployment](docs/deployment.md).
+
+**Why is no update available?** A private or unpublished repository might not expose the release manifest. Maieutor handles missing manifests quietly.
+
+**Want to contribute?** Read the [technical baseline](docs/technical.md), [archived overview](docs/readme-technical-archive.md), [contribution guide](CONTRIBUTING.md) or [documentation index](docs/README.md).
+
+## License
+
+[MIT](LICENSE) allows commercial use, copying, modification and distribution when copyright and license notices are retained. MIT does **not require** publication of network-hosted modifications.
+
+**About the name:** 启问 draws on Confucius's emphasis on inquiry; Maieutor alludes to Socratic *maieutics*: helping learners arrive at understanding through good questions.
