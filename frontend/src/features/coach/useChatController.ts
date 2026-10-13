@@ -49,8 +49,10 @@ const WRITE_TRIGGERS = [
   '记个笔记', '记一条笔记', '记一个笔记', '记个灵感', '记一个灵感', '记录一下', '写入笔记', '存到笔记', '保存到笔记', '记到笔记', '记进笔记', '突然有个想法', '临时有个想法', '有个想法', '有一个想法', '我想到',
   '今天的任务', '今天任务', '今日任务', '今天的计划', '今天计划', '今日计划', '今天待办', '今日待办', '加入今天计划', '加到今天计划', '写到今天计划', '安排到今天',
   '创建任务', '添加任务', '加入任务', '安排任务', '制定任务', '拆成任务', '拆成子任务', '拆解任务', '生成任务', '做成任务', '目标是', '我的目标', '接下来我要', '接下来我的目标',
+  'create a note', 'make a note', 'save as a note', 'add to my notes', 'remember this',
+  'add to today', 'add to tomorrow', 'plan for', 'make a plan', 'create a task', 'add a task', 'create a goal', 'my goal is', 'remind me',
 ]
-export const shouldCheckAgentWrite = (text: string) => WRITE_TRIGGERS.some(t => text.includes(t))
+export const shouldCheckAgentWrite = (text: string) => WRITE_TRIGGERS.some(t => text.toLocaleLowerCase().includes(t))
 
 /** The server builds prior context from the authenticated conversation ID. */
 function studySessionId(): number | undefined {
@@ -172,7 +174,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
     if (convRef.current) return convRef.current
     const scope = captureApiSession()
     const before = convRef.current
-    const conv = await createConversation({ title: optionsRef.current.newTitle || '新对话', project_id: projectId ?? undefined })
+    const conv = await createConversation({ ...(optionsRef.current.newTitle ? { title: optionsRef.current.newTitle } : {}), project_id: projectId ?? undefined })
     scope.assertActive()
     if (!mounted.current || convRef.current !== before || (controller && (abortRef.current !== controller || controller.signal.aborted))) throw new DOMException('会话已切换或生成已停止', 'AbortError')
     convRef.current = conv.id

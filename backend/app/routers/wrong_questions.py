@@ -19,6 +19,7 @@ from app.models.question import Question, WrongQuestion, ReviewSchedule
 from app.auth import get_current_user
 from app.models.user import User
 from app.services.event_tracker import EventTracker
+from app.i18n import t, user_locale
 from app.services.concept_service import link_concept, record_concept_source_evidence, upsert_concept
 from app.services.learner_model_service import record_evidence, record_review_result_evidence
 from app.services.review_scheduler import apply_review
@@ -66,12 +67,13 @@ async def _ensure_default_chapter(db: AsyncSession, user_id: int) -> int:
         select(Material).where(Material.user_id == user_id).limit(1)
     )
     material = material_result.scalar_one_or_none()
+    locale = await user_locale(db, user_id)
     if not material:
         material = Material(
             user_id=user_id,
-            title="默认资料",
+            title=t("默认资料", locale),
             file_type="text",
-            content="系统自动创建的默认资料，用于承载未分类错题。",
+            content=t("系统自动创建的默认资料，用于承载未分类错题。", locale),
         )
         db.add(material)
         await db.flush()
@@ -80,8 +82,8 @@ async def _ensure_default_chapter(db: AsyncSession, user_id: int) -> int:
 
     chapter = Chapter(
         material_id=material.id,
-        title="未分类",
-        content="系统自动创建章节",
+        title=t("未分类", locale),
+        content=t("系统自动创建章节", locale),
         order_index=0,
     )
     db.add(chapter)

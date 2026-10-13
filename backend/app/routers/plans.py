@@ -17,6 +17,7 @@ from app.models.goal import Goal, Task
 from app.models.question import ReviewSchedule, WrongQuestion, Question
 from app.models.material import Chapter, Material
 from app.ai.factory import AIProviderFactory
+from app.i18n import language_instruction, user_locale
 from app.utils.prompt_safety import wrap_untrusted_context
 from app.auth import get_current_user
 from app.models.user import User
@@ -393,7 +394,7 @@ JSON 格式：
         provider = await AIProviderFactory.create_provider(scenario="coach", db=db, user_id=int(current_user.id))
         raw = await provider.chat(
             messages=[{"role": "user", "content": user_prompt}],
-            system_prompt=system_prompt,
+            system_prompt=system_prompt + "\n" + language_instruction(await user_locale(db, int(current_user.id))),
             temperature=0.45,
         )
         response = _coerce_probe_response(_parse_probe_payload(raw), reflection, target_date, max_questions)

@@ -42,7 +42,7 @@ class ChatConversation(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True, comment="所属用户")
     project_id = Column(Integer, ForeignKey("chat_projects.id", ondelete="SET NULL"), nullable=True, index=True, comment="所属项目")
-    title = Column(String(200), default="新对话", comment="对话标题")
+    title = Column(String(200), default="", comment="对话标题")
     summary = Column(Text, comment="对话摘要")
     is_pinned = Column(Boolean, default=False, comment="是否置顶")
     created_at = Column(DateTime, server_default=func.now(), comment="创建时间")

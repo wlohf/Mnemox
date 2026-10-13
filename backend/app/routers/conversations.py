@@ -1,4 +1,5 @@
 """对话管理路由"""
+from app.services.chat_titles import is_placeholder_title
 from app.utils.utc import to_utc_iso, utc_now_db
 import json
 import logging
@@ -47,7 +48,7 @@ def _parse_message_image_data(raw: Any) -> Optional[List[str]]:
 # ---- Schemas ----
 
 class ConversationCreate(BaseModel):
-    title: Optional[str] = "新对话"
+    title: Optional[str] = None
     project_id: Optional[int] = None
 
 
@@ -183,7 +184,7 @@ async def create_conversation(
     """创建新对话"""
     conv = ChatConversation(
         user_id=current_user.id,
-        title=body.title or "新对话",
+        title=body.title if body.title is not None else "",
         project_id=body.project_id,
     )
     db.add(conv)
@@ -371,7 +372,7 @@ async def append_conversation_messages(
                 "created_at": to_utc_iso(msg.created_at) if msg.created_at else "",
             }
         )
-        if conv.title == "新对话" and role == "user":
+        if is_placeholder_title(conv.title) and role == "user":
             conv.title = content[:50]
         conv.updated_at = utc_now_db()
 

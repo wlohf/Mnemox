@@ -36,6 +36,36 @@ function displayDay(value: string): string {
   return `${month}月${day}日`
 }
 
+/** Locale-aware plain calendar-day label (no UTC midnight drift). */
+export function formatMonthDay(day: string): string {
+  return validPlainDay(day) ? displayDay(day) : '—'
+}
+
+export function formatWeekday(day: string, style: 'short' | 'long' = 'short'): string {
+  if (!validPlainDay(day)) return '—'
+  const [y, m, d] = day.split('-').map(Number)
+  return new Intl.DateTimeFormat(getLocale(), { weekday: style, timeZone: 'UTC' })
+    .format(new Date(Date.UTC(y, m - 1, d)))
+}
+
+export function formatFullDay(day: string): string {
+  return getLocale() === 'en-US'
+    ? `${formatWeekday(day, 'long')}, ${formatMonthDay(day)}`
+    : `${formatMonthDay(day)} ${formatWeekday(day, 'long')}`
+}
+
+export function formatMonth(month: string): string {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return '—'
+  const [y, m] = month.split('-').map(Number)
+  if (getLocale() === 'zh-CN') return `${y}年${m}月`
+  return new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'long', timeZone: 'UTC' })
+    .format(new Date(Date.UTC(y, m - 1, 1)))
+}
+
+export function formatNumber(value: number): string {
+  return new Intl.NumberFormat(getLocale()).format(value)
+}
+
 /** Format a Date as a local calendar day without UTC date drift. */
 export function localDay(date = new Date()): string {
   const year = date.getFullYear()
@@ -94,6 +124,10 @@ export function dayDiff(value: string | null | undefined, today: string = localD
 export function shortDate(value: string | null | undefined): string {
   const day = toLocalDay(value)
   return day ? displayDay(day) : '—'
+}
+
+export function formatDateTime(value: Date | string | null | undefined): string {
+  return formatStamp(value)
 }
 
 export function formatStamp(value: Date | string | null | undefined): string {

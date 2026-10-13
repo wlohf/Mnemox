@@ -8,6 +8,8 @@ import { CoachTurn, UserTurn } from '../coach/Turns'
 import { WriteDraftDialog } from '../coach/WriteDraftDialog'
 import { useChatController } from '../coach/useChatController'
 import { localDay } from '../today/useTodayData'
+import { formatMonthDay } from '../../lib/dates'
+import { trf } from '../../i18n'
 import { useCompanion } from './companionStore'
 import s from './companion.module.css'
 
@@ -29,7 +31,7 @@ function rememberToday(userId: number, id: number | null) {
 }
 
 export function quickChatTitle(d = new Date()) {
-  return `随手问 · ${d.getMonth() + 1}月${d.getDate()}日`
+  return trf('随手问 · {0}', [formatMonthDay(localDay(d))])
 }
 
 export function QuickChat({ userId, style, onBusy, onClose }: {

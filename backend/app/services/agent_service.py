@@ -34,6 +34,7 @@ from app.services.agent_long_memory_service import get_core_profile
 from app.services.agent_memory_learning_service import run_agent_memory_learning_if_due
 from app.services.knowledge_source_service import register_note_source
 from app.config import settings
+from app.i18n import language_instruction, t, user_locale
 from app.utils.prompt_safety import wrap_untrusted_context
 from app.utils.error_safety import safe_exception_summary
 from app.utils.utc import to_utc_iso, utc_now_db, utc_today
@@ -166,14 +167,15 @@ def _clean_note_content(text: str) -> str:
 
 def _extract_plan_items(text: str, today: date) -> list[dict[str, Any]]:
     cleaned = text.strip()
+    cleaned = re.sub(r"^(?:add (?:to|a) |plan for |tomorrow(?:\x27s)? (?:plan|tasks?)\s*:?\s*|today(?:\x27s)? (?:plan|tasks?)\s*:?\s*)", "", cleaned, flags=re.I).strip()
     cleaned = re.sub(r"^(?:帮我|请帮我|麻烦)?(?:把|将)?", "", cleaned).strip()
     cleaned = re.sub(r"^(?:今天|今日|明天|明日|后天)?(?:的)?(?:任务|计划|待办)(?:是|：|:)?", "", cleaned).strip()
     cleaned = re.sub(r"^(?:加入|加到|写到|安排到)(?:今天|今日|明天|明日|后天)(?:计划|待办)?(?:里|中)?(?:是|：|:)?", "", cleaned).strip()
     planned_date = today
-    if any(k in text for k in ["明天", "明日"]):
-        planned_date = today + timedelta(days=1)
-    elif "后天" in text:
+    if "后天" in text or re.search(r"\bday after tomorrow\b", text, re.I):
         planned_date = today + timedelta(days=2)
+    elif any(k in text for k in ["明天", "明日"]) or re.search(r"\btomorrow\b", text, re.I):
+        planned_date = today + timedelta(days=1)
     parts = [p.strip(" -[]☐✅") for p in re.split(r"[，,。；;、\n]+", cleaned) if p.strip(" -[]☐✅")]
     if not parts:
         parts = [cleaned or text]
@@ -193,17 +195,19 @@ def _extract_plan_items(text: str, today: date) -> list[dict[str, Any]]:
 
 
 def _task_type_for_title(title: str) -> str:
-    if "复习" in title:
+    lowered = title.casefold()
+    if "复习" in title or re.search(r"\breview\b", lowered):
         return "review"
-    if any(k in title for k in ["练习", "刷题", "训练"]):
+    if any(k in title for k in ["练习", "刷题", "训练"]) or re.search(r"\b(practice|quiz|drill)\b", lowered):
         return "practice"
-    if any(k in title for k in ["总结", "整理", "复盘"]):
+    if any(k in title for k in ["总结", "整理", "复盘"]) or re.search(r"\b(summarize|reflect|summary)\b", lowered):
         return "summarize"
     return "learn"
 
 
 def _goal_title_from_message(text: str) -> str:
     patterns = [
+        r"(?i)(?:my goal is|create a goal(?: to|:)?|set a goal(?: to|:)?|create a task(?: to|:)?|add a task(?: to|:)?)\s*([^,.;\n]+)",
         r"(?:新建|创建|添加|建立|制定|设置)(?:一个)?(?:学习)?目标(?:是|为|：|:)?\s*([^，,。；;\n]+)",
         r"(?:我的目标|接下来我的目标|目标)(?:是|为|：|:)\s*([^，,。；;\n]+)",
         r"(?:接下来我要|我要)\s*([^，,。；;\n]+)",
@@ -295,11 +299,12 @@ def _parse_agent_date(value: Any, default: date) -> date:
     text = str(value or "").strip()
     if not text:
         return default
-    if text in {"今天", "今日"}:
+    lowered = text.casefold()
+    if text in {"今天", "今日"} or lowered == "today":
         return default
-    if text in {"明天", "明日"}:
+    if text in {"明天", "明日"} or lowered == "tomorrow":
         return default + timedelta(days=1)
-    if text in {"后天"}:
+    if text in {"后天"} or lowered == "day after tomorrow":
         return default + timedelta(days=2)
     try:
         return date.fromisoformat(text[:10])
@@ -1282,7 +1287,7 @@ async def _apply_llm_planner(
         raw = await asyncio.wait_for(
             provider.chat(
                 messages=[{"role": "user", "content": _build_planner_prompt(context, rule_actions)}],
-                system_prompt="你是结构化学习计划生成器，只输出合法 JSON。",
+                system_prompt="你是结构化学习计划生成器，只输出合法 JSON。\n" + language_instruction(await user_locale(db, user_id)),
                 temperature=0.2,
             ),
             timeout=timeout,
@@ -1379,6 +1384,63 @@ def _build_summary(context: dict[str, Any], readiness: float, risk: str, autonom
     return "".join(parts)
 
 
+def _english_agent_action(action: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
+    """Translate rule-generated recommendations, preserving user-entered target text."""
+    item = dict(action)
+    target = item.get("target") if isinstance(item.get("target"), dict) else {}
+    action_id = str(item.get("id") or "")
+    task_title = str(target.get("title") or "")[:24]
+    topic = str(target.get("name") or target.get("knowledge_point") or "")
+    due = int((context.get("review") or {}).get("due_review_count") or 0)
+    weak_count = int(target.get("count") or 0)
+    copy = {
+        "clear_due_review": (f"Review {min(due, 3)} due items",
+            "Due reviews are the most time-sensitive. Handle them first to reduce forgetting."),
+        "rescue_overdue_task": (f"Catch up on an overdue task: {task_title}",
+            "Pick the smallest achievable next step rather than trying to catch up all at once."),
+        "start_today_focus": (f"Start a focus block: {task_title}",
+            "You have a task for today. A short focused session is more useful than replanning."),
+        "make_today_minimum_plan": ("Plan one achievable step for today",
+            "You have an active goal but no clear task today. Start with a small plan."),
+        "weakness_drill": (f"Practice a weak area: {topic}",
+            f"This topic appears {weak_count} times in your mistake records."),
+        "reduce_distraction": ("Reduce distractions: try a 15-minute session",
+            "Recent sessions were often interrupted. A shorter block may help."),
+        "maintain_rhythm": ("Maintain momentum with a short reflection",
+            "No major backlog is visible. Note which learning approach worked today."),
+    }
+    if action_id not in copy:
+        # An LLM-generated action should already follow the English output instruction.
+        return item
+    item["title"], item["reason"] = copy[action_id]
+    explain = item.get("explainability")
+    if isinstance(explain, dict):
+        explain = dict(explain)
+        explain["summary"] = item["reason"]
+        explain["recommendation_reason"] = item["reason"]
+        # Preserve the underlying evidence and feedback details. Those values
+        # can contain user-authored text and must never be erased for i18n.
+        # Their remaining generated labels are covered by the next L1 wave.
+        explain["adjustment"] = "Based on current learning records and recent feedback."
+        item["explainability"] = explain
+    return item
+
+
+def _english_agent_summary(context: dict[str, Any], readiness: float,
+                           risk: str, autonomy: str, actions: list[dict[str, Any]]) -> str:
+    review = context.get("review") or {}
+    tasks = context.get("tasks") or {}
+    result = (
+        f"Coach mode: {autonomy}; readiness {readiness:.0f}/100; risk {risk}. "
+        f"{int(review.get('due_review_count') or 0)} due reviews; "
+        f"{int(tasks.get('today_task_count') or 0)} tasks today; "
+        f"{int(tasks.get('overdue_task_count') or 0)} overdue tasks."
+    )
+    if actions:
+        result += f" Suggested next step: {actions[0]['title']}."
+    return result
+
+
 async def build_agent_brief(db: AsyncSession, user_id: int, use_llm: bool = False) -> dict[str, Any]:
     now = utc_now_db()
     today = await user_today(db, user_id)
@@ -1401,7 +1463,12 @@ async def build_agent_brief(db: AsyncSession, user_id: int, use_llm: bool = Fals
         planner_error = planner_meta.get("error")
         actions = planned_actions
     readiness, risk, autonomy = _compute_scores(context)
-    summary = _build_summary(context, readiness, risk, autonomy, actions)
+    preferred_locale = await user_locale(db, user_id)
+    if preferred_locale == "en-US":
+        actions = [_english_agent_action(item, context) for item in actions]
+        summary = _english_agent_summary(context, readiness, risk, autonomy, actions)
+    else:
+        summary = _build_summary(context, readiness, risk, autonomy, actions)
     if planner_strategy:
         summary = f"{summary}LLM Planner 策略：{planner_strategy}"
 
@@ -1414,6 +1481,10 @@ async def build_agent_brief(db: AsyncSession, user_id: int, use_llm: bool = Fals
         watch_signals.append("近期走神率偏高，建议缩短下一轮专注时长。")
     if not watch_signals:
         watch_signals.append("当前没有明显高风险信号，重点是维持节奏和复盘有效方法。")
+    if preferred_locale == "en-US":
+        watch_signals = [
+            t(signal, preferred_locale) for signal in watch_signals
+        ]
 
     return {
         "date": today.isoformat(),
@@ -1422,7 +1493,7 @@ async def build_agent_brief(db: AsyncSession, user_id: int, use_llm: bool = Fals
         "readiness_score": readiness,
         "risk_level": risk,
         "state_summary": summary,
-        "current_focus": actions[0]["title"] if actions else "保持学习节奏",
+        "current_focus": actions[0]["title"] if actions else t("保持学习节奏", preferred_locale),
         "next_actions": actions,
         "watch_signals": watch_signals,
         "planner": {
@@ -1623,8 +1694,13 @@ def _heuristic_write_intent(message: str, today: date) -> dict[str, Any]:
         "接下来我的目标",
     ]
 
-    if any(trigger in text for trigger in note_triggers):
+    english_note = bool(re.match(r"(?i)^(?:please\s+)?(?:create a note|make a note|save (?:this|it) as a note|add to my notes|remember this)\b", text))
+    english_plan = bool(re.match(r"(?i)^(?:please\s+)?(?:plan for|add to (?:today|tomorrow)|today(?:'s)? (?:tasks?|plan)\s*[:\-]|tomorrow(?:'s)? (?:tasks?|plan)\s*[:\-])", text))
+    english_goal = bool(re.match(r"(?i)^(?:please\s+)?(?:create a goal|set a goal|my goal is|create a task|add a task)\b", text))
+    if english_note or any(trigger in text for trigger in note_triggers):
         content = _clean_note_content(text)
+        if english_note:
+            content = re.sub(r"(?i)^(?:please\s+)?(?:create a note|make a note|save (?:this|it) as a note|add to my notes|remember this)\s*[:\-]?\s*", "", content).strip() or text
         title = _compact_text(content.splitlines()[0], 48) or "对话笔记"
         note_type, tags = _classify_note(content, text)
         if "对话记录" not in tags:
@@ -1641,7 +1717,7 @@ def _heuristic_write_intent(message: str, today: date) -> dict[str, Any]:
             },
         }
 
-    if any(trigger in text for trigger in plan_triggers):
+    if english_plan or any(trigger in text for trigger in plan_triggers):
         tasks = _extract_plan_items(text, today)
         return {
             "intent": "add_daily_plan_items",
@@ -1654,7 +1730,7 @@ def _heuristic_write_intent(message: str, today: date) -> dict[str, Any]:
             },
         }
 
-    if any(trigger in text for trigger in task_triggers):
+    if english_goal or any(trigger in text for trigger in task_triggers):
         draft = _goal_task_draft_from_message(text, today)
         goal_title = draft["goal_title"]
         tasks = draft["tasks"]
@@ -1811,7 +1887,7 @@ async def _detect_agent_write_intent(db: AsyncSession, user_id: int, message: st
         raw = await asyncio.wait_for(
             provider.chat(
                 messages=[{"role": "user", "content": prompt}],
-                system_prompt="你是学习系统的安全工具路由器，只输出 JSON。",
+                system_prompt="你是学习系统的安全工具路由器，只输出 JSON。\n" + language_instruction(await user_locale(db, user_id)),
                 temperature=0.1,
             ),
             timeout=max(1.0, float(getattr(settings, "AGENT_LLM_PLANNER_TIMEOUT_SECONDS", 12.0) or 12.0)),

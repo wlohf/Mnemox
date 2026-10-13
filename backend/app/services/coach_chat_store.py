@@ -283,13 +283,14 @@ async def prepare_context_window(db: AsyncSession, user_id: int, conversation_id
             '\n更早的对话这次没有整理进摘要；需要时用 read_conversation 查看。'), 0
 
     from app.services.conversation_digest import digest_history_slice
+    from app.i18n import user_locale
     from app.services.behavior_evidence_service import resolve_analysis_time_zone
     from app.services.coach_time_service import current_time_line
     try:
         zone, origin = await resolve_analysis_time_zone(db, user_id)
         time_line = current_time_line(zone, unknown_time_zone=(origin != 'coach_preference'))
         updated = await digest_history_slice(provider=provider, previous=existing,
-                                             messages=dropped, time_line=time_line)
+                                             messages=dropped, time_line=time_line, locale=await user_locale(db, user_id))
         if not updated:
             raise RuntimeError('empty coach digest')
     except Exception as exc:

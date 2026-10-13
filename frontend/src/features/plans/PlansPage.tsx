@@ -23,7 +23,7 @@ import { generateFeynmanProbe, type FeynmanProbeResult } from '../../services/fe
 import { confirmCoachNudgeDraft, getCoachNudgeDraft } from '../../services/coachApi'
 import { getApiErrorMessage } from '../../services/apiClient'
 import { usePageChrome } from '../../app/shell/shellStore'
-import { addDays, fromLocalDay, localDay } from '../../lib/dates'
+import { addDays, formatMonth, formatWeekday, fromLocalDay, localDay } from '../../lib/dates'
 import type { MarkdownLiveEditorHandle } from '../../ui/MarkdownLiveEditor'
 import {
   appendTasks,
@@ -43,7 +43,7 @@ import s from './plans.module.css'
 
 const MarkdownLiveEditor = lazy(() => import('../../ui/MarkdownLiveEditor').then(m => ({ default: m.MarkdownLiveEditor })))
 
-const WEEK = ['一', '二', '三', '四', '五', '六', '日']
+const WEEK = Array.from({ length: 7 }, (_, i) => formatWeekday(addDays('2026-10-12', i), 'short'))
 
 export function PlansPage() {
   const navigate = useNavigate()
@@ -421,7 +421,6 @@ function PlanRail({
   onPick: (d: string) => void
 }) {
   const grid = monthGrid(month, today)
-  const [y, m] = month.split('-').map(Number)
   const inMonth = [...planByDay.values()]
     .filter(p => p.date.startsWith(month) && p.content.trim())
     .sort((a, b) => b.date.localeCompare(a.date))
@@ -431,7 +430,7 @@ function PlanRail({
       <div className={s.railScroll}>
         <div className={s.monthHead}>
           <h2 className={s.monthTitle}>
-            {y}年{m}月
+            {formatMonth(month)}
           </h2>
           <IconButton label="上个月" size="sm" onClick={() => onMonth(shiftMonth(month, -1))}>
             <ChevronLeft />
@@ -445,7 +444,7 @@ function PlanRail({
             <span key={w}>{w}</span>
           ))}
         </div>
-        <div className={s.grid} role="grid" aria-label={`${y}年${m}月`}>
+        <div className={s.grid} role="grid" aria-label={formatMonth(month)}>
           {grid.map(c => {
             const plan = planByDay.get(c.day)
             const st = plan ? statsOf(plan.content) : null

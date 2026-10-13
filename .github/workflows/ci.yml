@@ -222,6 +222,9 @@ jobs:
       - name: Run backend tests
         run: python -m pytest -q
 
+      - name: Audit backend English translations
+        run: python scripts/i18n_audit.py
+
       - name: Enforce deterministic retrieval quality baseline
         run: python evaluate_retrieval.py --backend hybrid --min-recall-at-5 0.75 --summary-only
 

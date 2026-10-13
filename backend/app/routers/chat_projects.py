@@ -10,6 +10,7 @@ from app.database import get_db
 from app.models.chat import ChatProject, ChatProjectMaterial, ChatConversation
 from app.models.material import Material
 from app.auth import get_current_user
+from app.i18n import t, user_locale
 from app.models.user import User
 
 router = APIRouter()
@@ -131,16 +132,17 @@ async def archive_unassigned_materials(
     result = await db.execute(
         select(ChatProject).where(
             ChatProject.user_id == current_user.id,
-            ChatProject.name == "未分类",
+            ChatProject.name.in_(("未分类", "Uncategorized")),
             ChatProject.is_archived == False,
         )
     )
     project = result.scalar_one_or_none()
     if not project:
+        locale = await user_locale(db, current_user.id)
         project = ChatProject(
             user_id=current_user.id,
-            name="未分类",
-            description="系统默认分类",
+            name=t("未分类", locale),
+            description=t("系统默认分类", locale),
             color="#bfbfbf",
         )
         db.add(project)

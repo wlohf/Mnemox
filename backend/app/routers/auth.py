@@ -4,6 +4,7 @@ import re
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
+from typing import Literal
 import jwt
 from jwt import InvalidTokenError
 
@@ -128,6 +129,11 @@ class UserOut(BaseModel):
     email: str
     is_active: bool
     created_at: str
+    locale: Literal['zh-CN', 'en-US'] = 'zh-CN'
+
+
+class LocaleUpdateRequest(BaseModel):
+    locale: Literal['zh-CN', 'en-US']
 
 
 @router.post("/register", response_model=UserOut)
@@ -175,6 +181,7 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
         email=user.email,
         is_active=user.is_active,
         created_at=to_utc_iso(user.created_at) if user.created_at else "",
+        locale=user.locale or 'zh-CN',
     )
 
 
@@ -255,4 +262,17 @@ async def get_me(current_user: User = Depends(get_current_user)):
         email=current_user.email,
         is_active=current_user.is_active,
         created_at=to_utc_iso(current_user.created_at) if current_user.created_at else "",
+        locale=current_user.locale or 'zh-CN',
     )
+
+
+@router.put('/locale', response_model=UserOut)
+async def update_locale(
+    body: LocaleUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Persist the language of this user's most recently chosen browser UI."""
+    current_user.locale = body.locale
+    await db.flush()
+    return await get_me(current_user)

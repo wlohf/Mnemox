@@ -151,12 +151,14 @@ describe('apiFetch error handling', () => {
 
   it('localizes Chinese backend system errors without translating response data', async () => {
     useLocaleStore.getState().setLocale('en-US')
-    mockFetchResponse(404, { detail: '资料不存在' })
+    // Escapes prevent the UI transform from translating the simulated raw server payload.
+    const rawDetail = String.fromCodePoint(0x8d44, 0x6599, 0x4e0d, 0x5b58, 0x5728)
+    mockFetchResponse(404, { detail: rawDetail })
 
     await expect(apiFetch('/api/materials/404')).rejects.toMatchObject({
       status: 404,
-      message: 'The requested item was not found.',
-      detail: '资料不存在',
+      message: 'Material not found.',
+      detail: rawDetail,
     })
   })
 

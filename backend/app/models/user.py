@@ -11,6 +11,7 @@ class User(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     username = Column(String(50), unique=True, nullable=False, index=True, comment="用户名")
     email = Column(String(200), unique=True, nullable=False, index=True, comment="邮箱")
+    locale = Column(String(10), nullable=False, default="zh-CN", server_default="zh-CN", comment="界面和后台任务语言")
     hashed_password = Column(String(200), nullable=False, comment="哈希密码")
     is_active = Column(Boolean, default=True, comment="是否激活")
     # Incrementing this invalidates every previously issued access token for

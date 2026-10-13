@@ -1,5 +1,6 @@
 """Incremental model digest for coach threads; auditable, graded memory candidates."""
 from __future__ import annotations
+from app.services.chat_titles import is_placeholder_title
 from app.utils.utc import utc_now_db
 
 import json
@@ -12,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.factory import AIProviderFactory
+from app.i18n import language_instruction, user_locale
 from app.models.chat import ChatConversation, ChatMessage
 from app.models.memory import ChatMemoryEvent, ConversationSummary, UserMemory
 from app.services.context_builder import estimate_tokens
@@ -206,7 +208,7 @@ async def run_conversation_digest(db: AsyncSession, user_id: int,
                                                   source='previous_digest') +
                            wrap_untrusted_context('新增用户与助手消息', batch,
                                                   source='new_conversation_messages')}],
-                system_prompt='你是结构化摘要器，仅输出符合字段要求的 JSON。\n' + time_line,
+                system_prompt='你是结构化摘要器，仅输出符合字段要求的 JSON。\n' + time_line + '\n' + language_instruction(await user_locale(db, user_id)),
                 temperature=0.0)
             data = _parse_payload(str(response))
             previous_summary = data.summary[:DIGEST_MAX_CHARS]
@@ -236,7 +238,7 @@ async def run_conversation_digest(db: AsyncSession, user_id: int,
         ChatMessage.conversation_id == conversation_id))).all().__len__()
     prior.last_message_at = new_rows[-1].created_at
 
-    if last_payload.title and conv.title == '新对话':
+    if last_payload.title and is_placeholder_title(conv.title):
         conv.title = last_payload.title[:20]
     last_reply = next((row.id for row in reversed(new_rows) if row.role == 'assistant'), 0)
     applied = []

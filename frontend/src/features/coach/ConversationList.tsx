@@ -12,6 +12,7 @@ import {
 } from '../../services/conversationApi'
 import { getConversationPath } from '../../services/conversationRoute'
 import { qk } from '../../app/queryClient'
+import { tr } from '../../i18n'
 import { parseServerTime } from '../../lib/dates'
 import s from './coach.module.css'
 
@@ -158,7 +159,7 @@ export function ConversationList({
                     <button type="button" className={s.convBtn} onClick={() => navigate(getConversationPath(c.id))}>
                       <span className={s.convTitle}>
                         {c.is_pinned && <Pin aria-label="已置顶" />}
-                        {c.title || '未命名对话'}
+                        {(!c.title?.trim() || c.title === '新对话' || c.title === 'New chat') ? tr('新对话') : c.title}
                       </span>
                       {c.matched_preview && <span className={s.convMeta}>{c.matched_preview}</span>}
                     </button>

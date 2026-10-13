@@ -28,7 +28,7 @@ import {
   toast,
 } from '../../ui'
 import { useAuthStore } from '../../stores/authStore'
-import { dayDiff } from '../../lib/dates'
+import { dayDiff, formatFullDay, localDay } from '../../lib/dates'
 import { useLocaleStore } from '../../i18n'
 import { usePomodoroStore } from '../../stores/pomodoroStore'
 import { executeAgentAction, recordAgentActionFeedback } from '../../services/agentApi'
@@ -149,7 +149,6 @@ function Greeting({ data }: { data: Data }) {
   const navigate = useNavigate()
   const user = useAuthStore(st => st.user)
   const now = new Date()
-  const week = '日一二三四五六'[now.getDay()]
   const goal = data.ctx.data?.active_goal
   const progress = goal?.progress
   const left = daysUntil(goal?.deadline)
@@ -161,7 +160,7 @@ function Greeting({ data }: { data: Data }) {
       <div>
         <div className={s.date}>
           <span>
-            {now.getMonth() + 1}月{now.getDate()}日 星期{week}
+            {formatFullDay(localDay(now))}
           </span>
           {left !== null && left >= 0 && (
             <>

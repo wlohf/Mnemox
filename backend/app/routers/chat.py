@@ -20,6 +20,7 @@ from typing import Any, AsyncIterator, List, Optional
 from app.services.background_runner import chat_turn_enrichment_runner
 from app.services.chat_progress import chat_request_hash, save_chat_progress
 from app.database import get_db
+from app.i18n import language_instruction, request_locale, t, user_locale
 from app.ai.factory import AIProviderFactory
 from app.ai.rag_service import get_rag_service
 from app.services.retrieval_router import RetrievalRouter
@@ -145,7 +146,7 @@ async def _detect_and_create_wrong_questions(
             db=db, scenario="wrong_detect", user_id=user_id)
         raw = await provider.chat(
             messages=[{"role": "user", "content": prompt}],
-            system_prompt="你是错题检测器。"+time_line+"\n只输出 JSON 数组。",
+            system_prompt="你是错题检测器。"+time_line+"\n只输出 JSON 数组。\n" + language_instruction(await user_locale(db, user_id)),
             temperature=0.1,
         )
         reply = (raw or "").strip()
@@ -178,11 +179,12 @@ async def _detect_and_create_wrong_questions(
             if draft.get("status") == "pending":
                 accepted += 1
         if accepted:
+            locale = await user_locale(db, user_id)
             await record_notification(
                 db, user_id, kind="wrong_question",
-                title="教练发现了可能的错题，等你确认",
-                body="确认后才会收入错题本；说得不对就点「忽略」。",
-                route=f"/conversations/{conversation_id}", action_label="去确认",
+                title=t("教练发现了可能的错题，等你确认", locale),
+                body=t("确认后才会收入错题本；说得不对就点「忽略」。", locale),
+                route=f"/conversations/{conversation_id}", action_label=t("去确认", locale),
                 dedupe_key=f"auto_wrong:{conversation_id}:{turn_id}",
             )
             await db.flush()
@@ -238,7 +240,7 @@ async def dismiss_chat_action_draft(
 
 BASE_SYSTEM_PROMPT = (
     "你是一个专业的学习助手，帮助用户理解和掌握各种学科知识。"
-    "请用清晰、简洁的中文回答问题。如果涉及公式或代码，请使用 Markdown 格式。"
+    "请清晰、简洁地回答问题。如果涉及公式或代码，请使用 Markdown 格式。"
 )
 
 COACH_SYSTEM_PROMPT = (
@@ -279,6 +281,7 @@ def _looks_like_read_materials_intent(message: str) -> bool:
         "笔记",
         "教材",
         "material",
+        "notes", "document", "file", "textbook",
     ]
     action_words = [
         "读",
@@ -291,6 +294,7 @@ def _looks_like_read_materials_intent(message: str) -> bool:
         "讲解",
         "解释",
         "复习",
+        "read", "summarize", "explain", "review", "based on", "according to",
     ]
 
     has_material = any(w in text for w in material_words)
@@ -1221,8 +1225,9 @@ async def _build_provider_search_summary_prompt(
     summary_instruction = (
         "你是一名联网研究助手。请先搜索网页，再输出严格 JSON 对象，不要使用 Markdown 代码块。"
         '格式必须是 {"summary":"...","sources":[{"title":"...","url":"...","snippet":"..."}]}。'
-        "summary 请用中文简洁总结；sources 保留 2-5 个最重要来源；url 必须是绝对链接。"
+        "summary 请简洁总结；sources 保留 2-5 个最重要来源；url 必须是绝对链接。"
     )
+    summary_instruction += "\n" + language_instruction(await user_locale(db, user_id))
     raw_summary = await _collect_stream_text(
         stream_method(
             messages=[{"role": "user", "content": query}],
@@ -1487,6 +1492,7 @@ async def chat_send(
     )
     declarations = coach_tool_declarations(provider, enabled_tools) if supports_tools else []
     system_prompt += '\n' + await _coach_current_time_line(db, current_user.id, request)
+    system_prompt += '\n' + language_instruction(request_locale(request))
     budget_plan = plan_context_budget(provider, system_prompt, messages[-1], tool_declarations=declarations)
     context_builder.token_budget = budget_plan.extras_cap
     context_bundle = context_builder.build()
@@ -1872,6 +1878,7 @@ async def chat_send_sync(
 
     from app.services.coach_chat_store import plan_context_budget
     system_prompt += '\n' + await _coach_current_time_line(db, current_user.id, request)
+    system_prompt += '\n' + language_instruction(request_locale(request))
     budget_plan = plan_context_budget(provider, system_prompt, messages[-1])
     context_builder.token_budget = budget_plan.extras_cap
     context_bundle = context_builder.build()

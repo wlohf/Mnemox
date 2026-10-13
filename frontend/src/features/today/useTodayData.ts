@@ -15,7 +15,7 @@ import { getCurrentQuote } from '../../services/motivationApi'
 import { listDailyTasks, type GoalTaskItem } from '../../services/goalApi'
 import { listReviewTasks, type ReviewTaskItem } from '../../services/reviewApi'
 import { qk } from '../../app/queryClient'
-import { parseServerTime } from '../../lib/dates'
+import { formatMonthDay, parseServerTime } from '../../lib/dates'
 import { buildEvidence, citeFor, parseCoreProfile, type EvidenceSource } from './evidence'
 
 export function localDay(d = new Date()): string {
@@ -268,7 +268,7 @@ export function sentence(parts: Array<string | undefined | null>): string {
 
 export function monthDay(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso)
-  return m ? `${Number(m[2])}月${Number(m[3])}日` : iso
+  return m ? formatMonthDay(m[0]) : iso
 }
 
 /* ---------------------------------------------------------------------------

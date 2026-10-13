@@ -1,4 +1,5 @@
 import { apiFetch } from './apiClient'
+import type { Locale } from '../i18n'
 
 export interface UserInfo {
   id: number
@@ -6,6 +7,7 @@ export interface UserInfo {
   email: string
   is_active: boolean
   created_at: string
+  locale?: Locale
 }
 
 /**
@@ -68,6 +70,13 @@ export async function register(
   }
 
   return res.json()
+}
+
+export async function updateUserLocale(locale: Locale): Promise<UserInfo> {
+  return await apiFetch<UserInfo>('/api/auth/locale', {
+    method: 'PUT',
+    body: JSON.stringify({ locale }),
+  })
 }
 
 export async function getMe(): Promise<UserInfo | null> {

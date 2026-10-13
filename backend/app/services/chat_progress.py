@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from app.services.chat_titles import is_placeholder_title
 from app.models.chat import ChatConversation, ChatMessage, ChatTurn
 from app.models.session import StudySession, Conversation
 from app.utils.mutation_lock import lock_user_mutation
@@ -76,7 +77,7 @@ async def save_chat_progress(*, body, user_id: int, content=None, status="stream
         # Intermediate checkpoints only touch the reply; the conversation row is
         # updated when the turn starts and when it reaches a terminal status.
         if body.conversation_id and (not existed or (content is not None and status != "streaming")):
-            if conv.title == "新对话":
+            if is_placeholder_title(conv.title):
                 conv.title = body.message[:50]
             conv.updated_at = now
         await db.commit()

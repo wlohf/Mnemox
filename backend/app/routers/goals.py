@@ -1,5 +1,6 @@
 ﻿"""学习目标与任务路由（MVP）"""
 from app.services.user_today import user_today
+from app.i18n import t, user_locale
 from app.utils.utc import utc_today
 from datetime import date, datetime, timedelta
 from typing import Optional
@@ -780,6 +781,7 @@ async def _generate_weekly_tasks(goal: Goal, db: AsyncSession, week_start: date)
 
     # Generate tasks for this week
     tasks = []
+    locale = await user_locale(db, int(goal.user_id))
     day_offset = 0
     for ch in chapters_this_week:
         if ch.id in existing_chapter_ids:
@@ -793,8 +795,8 @@ async def _generate_weekly_tasks(goal: Goal, db: AsyncSession, week_start: date)
         task = Task(
             goal_id=goal.id,
             chapter_id=ch.id,
-            title=f"学习：{ch.title}",
-            description=f"学习章节「{ch.title}」",
+            title=t("学习：{chapter}", locale, chapter=ch.title),
+            description=t("学习章节「{chapter}」", locale, chapter=ch.title),
             task_type="learn",
             status="pending",
             planned_date=planned_date,

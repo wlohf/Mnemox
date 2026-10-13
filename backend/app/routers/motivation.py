@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models.motivation import MotivationQuote, MotivationSettings
 from app.ai.factory import AIProviderFactory
+from app.i18n import language_instruction, user_locale
+from app.utils.utc import to_utc_iso
 from app.auth import get_current_user
 from app.models.user import User
 from app.services.user_today import user_today
@@ -71,6 +73,11 @@ PRESET_QUOTES = [
     {"content": "你正在积累一个更强的自己。", "author": "佚名"},
 ]
 
+# Presets are inserted in the account language. User-authored and AI quotes
+# remain untouched; changing language never rewrites a person's old entries.
+PRESET_QUOTES_ZH = [q for q in PRESET_QUOTES if any("一" <= c <= "龥" for c in q["content"])]
+PRESET_QUOTES_EN = [q for q in PRESET_QUOTES if not any("一" <= c <= "龥" for c in q["content"])]
+
 
 class QuoteOut(BaseModel):
     id: int
@@ -106,7 +113,7 @@ def _to_quote(q: MotivationQuote) -> QuoteOut:
         content=str(getattr(q, "content", "")),
         author=(str(getattr(q, "author")) if getattr(q, "author", None) is not None else None),
         source_type=str(getattr(q, "source_type", "preset")),
-        created_at=created_at.isoformat() if created_at else None,
+        created_at=to_utc_iso(created_at) if created_at else None,
     )
 
 
@@ -189,7 +196,7 @@ async def _ensure_presets(db: AsyncSession, user_id: int) -> None:
             author=quote.get("author"),
             source_type="preset",
         )
-        for quote in PRESET_QUOTES
+        for quote in (PRESET_QUOTES_EN if await user_locale(db, user_id) == 'en-US' else PRESET_QUOTES_ZH)
     ]
     db.add_all(presets)
     await db.flush()
@@ -434,7 +441,7 @@ async def generate_quote(
         )
         reply = await provider.chat(
             messages=[{"role": "user", "content": prompt}],
-            system_prompt="你是克制、真诚、具体的学习教练。优先参考用户自己写过的笔记观点，但不要编造。",
+            system_prompt="你是克制、真诚、具体的学习教练。优先参考用户自己写过的笔记观点，但不要编造。\n" + language_instruction(await user_locale(db, user_id)),
             temperature=0.8,
         )
         text = (reply or "").strip().strip("\"“”")
@@ -446,8 +453,9 @@ async def generate_quote(
             user_id,
             safe_exception_summary(e),
         )
-        text = build_fallback_motivation_quote(snapshot)
-        author = "系统"
+        locale = await user_locale(db, user_id)
+        text = ("Do one meaningful learning step today. Small progress compounds." if locale == "en-US" else build_fallback_motivation_quote(snapshot))
+        author = "System" if locale == "en-US" else "系统"
     if not text:
         raise HTTPException(status_code=500, detail="生成激励失败")
 

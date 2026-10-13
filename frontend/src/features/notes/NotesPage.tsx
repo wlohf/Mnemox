@@ -9,7 +9,7 @@ import { usePageChrome } from '../../app/shell/shellStore'
 import { excerpt, useNotesEditor, type FolderKey } from './useNotesEditor'
 import { ImportDialog, NoteContextPanel, VaultDialog } from './NotePanels'
 import { getObsidianCapabilities } from '../../services/obsidianImportApi'
-import { parseServerTime } from '../../lib/dates'
+import { formatMonthDay, localDay, parseServerTime } from '../../lib/dates'
 import s from './notes.module.css'
 
 const MarkdownLiveEditor = lazy(() => import('../../ui/MarkdownLiveEditor').then(m => ({ default: m.MarkdownLiveEditor })))
@@ -22,7 +22,7 @@ function when(iso: string | null | undefined) {
   const sameDay = d.toDateString() === today.toDateString()
   return sameDay
     ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-    : `${d.getMonth() + 1}月${d.getDate()}日`
+    : formatMonthDay(localDay(d))
 }
 
 export function NotesPage() {

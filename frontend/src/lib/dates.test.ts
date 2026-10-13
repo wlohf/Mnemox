@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { addDays, dayDiff, deadlineLabel, dueLabel, formatStamp, fromLocalDay, localDay, minutesSince, parseServerTime, shortDate, toLocalDay } from './dates'
+import { addDays, dayDiff, deadlineLabel, dueLabel, formatFullDay, formatMonth, formatMonthDay, formatNumber, formatStamp, formatWeekday, fromLocalDay, localDay, minutesSince, parseServerTime, shortDate, toLocalDay } from './dates'
+import { useLocaleStore } from '../i18n'
 
 function inTimezone(zone: string, test: () => void) {
   vi.stubEnv('TZ', zone)
@@ -8,6 +9,22 @@ function inTimezone(zone: string, test: () => void) {
 }
 
 describe('date helpers', () => {
+  it('renders complete dates by locale instead of translating Hanzi fragments', () => {
+    useLocaleStore.getState().setLocale('zh-CN')
+    expect(formatFullDay('2026-10-13')).toBe('10月13日 星期二')
+    expect(formatMonth('2026-10')).toBe('2026年10月')
+    try {
+      useLocaleStore.getState().setLocale('en-US')
+      expect(formatMonthDay('2026-10-13')).toBe('Oct 13')
+      expect(formatWeekday('2026-10-13')).toBe('Tue')
+      expect(formatFullDay('2026-10-13')).toBe('Tuesday, Oct 13')
+      expect(formatMonth('2026-10')).toBe('October 2026')
+      expect(formatNumber(12345)).toBe('12,345')
+    } finally {
+      useLocaleStore.getState().setLocale('zh-CN')
+    }
+  })
+
   it('uses Shanghai 07:30 on the correct calendar date', () => {
     inTimezone('Asia/Shanghai', () => {
       const instant = new Date('2026-10-12T23:30:00Z')
