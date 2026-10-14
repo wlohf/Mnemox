@@ -720,10 +720,22 @@ async def generate_next_week_tasks(
     if not goal.plan_start_date:
         raise HTTPException(status_code=400, detail="请先设定学习计划")
 
+    # Serialize concurrent clicks; the following whole-goal dedupe executes
+    # inside the same write transaction as insertion.
+    from app.utils.mutation_lock import lock_user_mutation
+    await lock_user_mutation(db, int(current_user.id))
+
     # Calculate next week start
     from datetime import timedelta
     today = await user_today(db, int(current_user.id))
     next_monday = today + timedelta(days=(7 - today.weekday()))
+    if goal.plan_last_generated_week == next_monday:
+        return {
+            "goal_id": goal.id,
+            "week_start": str(next_monday),
+            "generated_tasks": 0,
+            "tasks": [],
+        }
 
     # Update last generated week
     goal.plan_last_generated_week = next_monday
@@ -741,81 +753,73 @@ async def generate_next_week_tasks(
 
 
 async def _generate_weekly_tasks(goal: Goal, db: AsyncSession, week_start: date) -> list:
-    """根据学习计划生成一周的任务"""
-    from datetime import timedelta
+    """Next confirmed-plan week: whole-goal dedupe and learner weekdays.
 
+    A chapter can only have one task in this goal, irrespective of which
+    earlier week contains it. Never invent weekend work for a weekday plan.
+    """
     if not goal.material_id:
         return []
-
-    # Get all chapters for this material
-    ch_result = await db.execute(
-        select(Chapter)
-        .where(Chapter.material_id == goal.material_id)
-        .order_by(Chapter.order_index)
-    )
-    chapters = ch_result.scalars().all()
-
+    chapters = (await db.scalars(select(Chapter).where(
+        Chapter.material_id == goal.material_id,
+    ).order_by(Chapter.order_index, Chapter.id))).all()
     if not chapters:
         return []
-
-    # Find current chapter index
-    current_idx = 0
+    existing = set((await db.scalars(select(Task.chapter_id).where(
+        Task.goal_id == goal.id, Task.chapter_id.is_not(None),
+    ))).all())
+    first = 0
     if goal.plan_current_chapter_id:
-        for i, ch in enumerate(chapters):
-            if ch.id == goal.plan_current_chapter_id:
-                current_idx = i
-                break
-
-    # Calculate how many chapters to cover this week
-    study_days = goal.plan_study_days_per_week or 5
-    chapters_this_week = chapters[current_idx:current_idx + study_days]
-
-    # Get existing tasks for this week to avoid duplicates
-    week_end = week_start + timedelta(days=6)
-    existing_result = await db.execute(
-        select(Task).where(
-            Task.goal_id == goal.id,
-            Task.planned_date >= week_start,
-            Task.planned_date <= week_end,
-        )
-    )
-    existing_chapter_ids = {t.chapter_id for t in existing_result.scalars().all() if t.chapter_id}
-
-    # Generate tasks for this week
-    tasks = []
+        first = next((idx for idx, ch in enumerate(chapters)
+                      if ch.id == goal.plan_current_chapter_id), 0)
+    remaining = [ch for ch in chapters[first:] if ch.id not in existing]
+    if not remaining:
+        return []
+    raw_days = (goal.plan_weekdays or '').split(',')
+    try:
+        weekdays = sorted({int(day) for day in raw_days if day.strip()})
+    except ValueError:
+        weekdays = []
+    if not weekdays or any(day < 0 or day > 6 for day in weekdays):
+        weekdays = list(range(min(7, max(1, goal.plan_study_days_per_week or 5))))
+    per_session = min(3, max(1, int(goal.plan_per_session or 1)))
     locale = await user_locale(db, int(goal.user_id))
-    day_offset = 0
-    for ch in chapters_this_week:
-        if ch.id in existing_chapter_ids:
+    from datetime import timedelta
+    tasks = []
+    covered = iter(remaining)
+    for offset in range(7):
+        planned = week_start + timedelta(days=offset)
+        if planned.weekday() not in weekdays:
             continue
-
-        # Skip weekends (assuming Monday=0, Sunday=6)
-        while (week_start + timedelta(days=day_offset)).weekday() >= 5:
-            day_offset += 1
-
-        planned_date = week_start + timedelta(days=day_offset)
-        task = Task(
-            goal_id=goal.id,
-            chapter_id=ch.id,
-            title=t("学习：{chapter}", locale, chapter=ch.title),
-            description=t("学习章节「{chapter}」", locale, chapter=ch.title),
-            task_type="learn",
-            status="pending",
-            planned_date=planned_date,
-        )
-        db.add(task)
-        tasks.append({
-            "title": task.title,
-            "chapter_id": ch.id,
-            "planned_date": str(planned_date),
-        })
-        day_offset += 1
-
+        for _ in range(per_session):
+            chapter = next(covered, None)
+            if chapter is None:
+                break
+            db.add(Task(
+                goal_id=goal.id, chapter_id=chapter.id,
+                title=t('学习：{chapter}', locale, chapter=chapter.title),
+                description=t('学习章节「{chapter}」', locale, chapter=chapter.title),
+                task_type='learn', status='pending', planned_date=planned,
+            ))
+            tasks.append({
+                'title': t('学习：{chapter}', locale, chapter=chapter.title),
+                'chapter_id': chapter.id, 'planned_date': str(planned),
+            })
+        if len(tasks) == len(remaining):
+            break
     if tasks:
+        goal.plan_current_chapter_id = tasks[-1]['chapter_id']
         await db.flush()
-        # Update current chapter to the last one generated
-        if chapters_this_week:
-            goal.plan_current_chapter_id = chapters_this_week[-1].id
-            await db.flush()
-
+        # Maintain canonical history used by Today and Coach.
+        for row in (await db.scalars(select(Task).where(
+            Task.goal_id == goal.id,
+            Task.chapter_id.in_([t['chapter_id'] for t in tasks]),
+        ))).all():
+            await record_learning_event(
+                db, int(goal.user_id), 'task.created', source='goals_router',
+                payload={'title': row.title,
+                         'planned_date': row.planned_date.isoformat() if row.planned_date else None},
+                chapter_id=row.chapter_id, goal_id=int(goal.id), task_id=int(row.id),
+                dedupe_key=f'task.created:{row.id}',
+            )
     return tasks
