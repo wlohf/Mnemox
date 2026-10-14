@@ -10,7 +10,16 @@ export interface AccountExportJob {
   expires_at: string | null
 }
 
+export interface AccountDeletionResponse {
+  deletion_id: string
+  status: 'cleanup_pending' | 'completed'
+}
+
 export const accountApi = {
+  deleteAccount: (password: string, confirmUsername: string) =>
+    apiFetch<AccountDeletionResponse>('/api/account/delete', {
+      method: 'POST', body: JSON.stringify({ password, confirm_username: confirmUsername }),
+    }),
   listExports: () => apiFetch<AccountExportJob[]>('/api/account/export'),
   startExport: () => apiFetch<AccountExportJob>('/api/account/export', { method: 'POST' }),
   async downloadExport(jobId: number): Promise<void> {

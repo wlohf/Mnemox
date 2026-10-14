@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Dialog, Field, Input, Notice, toast } from '../../../ui'
 import { useAuthStore } from '../../../stores/authStore'
@@ -9,9 +10,11 @@ import { formatStamp } from '../../../lib/dates'
 import { tr, trf } from '../../../i18n'
 import { usePublicConfig } from '../../../app/useSourceCodeUrl'
 import { accountApi } from '../../../services/accountApi'
+import { purgeDeletedAccountLocalData } from '../../../services/accountDeletion'
 import { Group, Row, Rows } from '../SettingsDialog'
 
 export function AccountSection() {
+  const navigate = useNavigate()
   const user = useAuthStore(st => st.user)
   const publicConfig = usePublicConfig()
   const emailEnabled = publicConfig.data?.email_enabled === true
@@ -28,6 +31,12 @@ export function AccountSection() {
   const [mailBusy, setMailBusy] = useState(false)
   const queryClient = useQueryClient()
   const [exportBusy, setExportBusy] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deletePassword, setDeletePassword] = useState('')
+  const [deleteConfirmation, setDeleteConfirmation] = useState('')
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+
   const exports = useQuery({
     queryKey: ['account', 'exports', user?.id],
     queryFn: accountApi.listExports,
@@ -37,6 +46,37 @@ export function AccountSection() {
     ) ? 5000 : false,
   })
   const latestExport = exports.data?.[0]
+
+  const closeDelete = () => {
+    setDeleteOpen(false)
+    setDeletePassword('')
+    setDeleteConfirmation('')
+    setDeleteError('')
+  }
+
+  const deleteAccount = async () => {
+    if (!user || deleteConfirmation !== user.username || !deletePassword) return
+    setDeleteBusy(true)
+    setDeleteError('')
+    try {
+      await accountApi.deleteAccount(deletePassword, deleteConfirmation)
+      // The server has disabled this account, but cleanup is still pending.
+      logout({ allDevices: true, clearSavedPassword: true })
+      try {
+        await purgeDeletedAccountLocalData(user)
+      } catch {
+        // Local cleanup can fail if another tab keeps IndexedDB open.
+        // Never treat this as a completed deletion.
+        sessionStorage.setItem('maieutor.local-delete-warning', '1')
+      }
+      closeDelete()
+      navigate('/login?deleted=pending', { replace: true })
+    } catch (error) {
+      setDeleteError(getApiErrorMessage(error, '暂时无法提交注销请求'))
+    } finally {
+      setDeleteBusy(false)
+    }
+  }
 
   const beginExport = async () => {
     setExportBusy(true)
@@ -195,6 +235,20 @@ export function AccountSection() {
         </Rows>
       </Group>
 
+      <Group title={tr('危险操作')}>
+        <Rows>
+          <Row label={tr('注销账号')}
+            hint={tr('永久删除账号和全部学习数据，无法恢复。建议先导出数据。')}>
+            <Button size="sm" variant="danger" onClick={() => setDeleteOpen(true)}>
+              {tr('注销账号')}
+            </Button>
+          </Row>
+        </Rows>
+        <p style={{ fontSize: 12, color: 'var(--mx-text-3)', marginTop: 12 }}>
+          {tr('确认注销立即停用账号。在线数据分阶段清理；历史灾难恢复备份按实际日龄最多保留 14 天。')}
+        </p>
+      </Group>
+
       <Group title={tr('登录设备')}>
         <Rows>
           <Row label={tr('退出所有设备')} hint={tr('所有设备的登录状态都会失效，包括当前设备。')}>
@@ -206,6 +260,29 @@ export function AccountSection() {
           </Row>
         </Rows>
       </Group>
+      <Dialog open={deleteOpen} onOpenChange={v => !v && closeDelete()}
+        title={tr('注销账号')}
+        description={tr('将永久删除：账号、学习记录、对话、笔记、资料文件、记忆，以及已连接应用的授权。此操作无法撤销。')}
+        footer={<>
+          <Button onClick={closeDelete}>{tr('取消')}</Button>
+          <Button variant="danger" loading={deleteBusy}
+            disabled={!deletePassword || deleteConfirmation !== user?.username}
+            onClick={() => void deleteAccount()}>{tr('永久删除')}</Button>
+        </>}>
+        <div style={{ display: 'grid', gap: 12 }}>
+          <Notice tone="warning">{tr('请求被接受后立即停用账号，但只有全部在线数据完成清理后才算注销完成。历史灾难恢复备份按真实日龄最多保留 14 天。')}</Notice>
+          <Field label={tr('当前密码')} htmlFor="account-delete-password">
+            <Input id="account-delete-password" type="password" autoComplete="current-password"
+              value={deletePassword} onChange={e => setDeletePassword(e.target.value)} />
+          </Field>
+          <Field label={trf('输入你的用户名 {0} 以确认', [user?.username || ''])}
+            htmlFor="account-delete-confirm">
+            <Input id="account-delete-confirm" autoComplete="off" value={deleteConfirmation}
+              onChange={e => setDeleteConfirmation(e.target.value)} />
+          </Field>
+          {deleteError && <Notice tone="danger" role="alert">{deleteError}</Notice>}
+        </div>
+      </Dialog>
       <Dialog open={emailEditing} onOpenChange={v => !v && setEmailEditing(false)} title={tr('修改邮箱')}
         description={tr(emailEnabled ? '新邮箱验证完成后才会生效。' : '未配置邮件服务时，新邮箱会直接生效。')}
         footer={<>

@@ -7,6 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
+
+from app.auth import verify_password
+from app.routers.auth import _ensure_login_not_throttled, _record_account_login_failure
+from app.services.account_deletion import (
+    account_deletion_runner, resume_deletion, start_deletion,
+)
 
 from app.auth import get_current_user
 from app.config import settings
@@ -100,3 +108,36 @@ async def download_export(
         filename=f"maieutor-export-{safe_name}-{safe_date}.zip",
         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
     )
+
+
+class DeleteOwnAccountRequest(BaseModel):
+    password: str
+    confirm_username: str
+
+
+@router.post("/delete", status_code=202)
+async def delete_own_account(
+    body: DeleteOwnAccountRequest, response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    # A password and exact-case username are both required. Wrong passwords
+    # count toward the durable login throttle.
+    if body.confirm_username != current_user.username:
+        raise HTTPException(400, "输入的用户名不一致")
+    _ensure_login_not_throttled(current_user.username, current_user)
+    if not await run_in_threadpool(verify_password, body.password, current_user.hashed_password):
+        await _record_account_login_failure(db, current_user)
+        await db.commit()
+        raise HTTPException(400, "当前密码不正确")
+    user_id = int(current_user.id)
+    # Auth's request-scoped DB read transaction must not hold a SQLite lock
+    # while the deletion service acquires its own writer transaction.
+    await db.rollback()
+    intent = await start_deletion(user_id)
+    account_deletion_runner.submit(
+        user_id, lambda: resume_deletion(intent["deletion_id"])
+    )
+    response.delete_cookie(key=settings.AUTH_COOKIE_NAME, path="/")
+    response.headers["Cache-Control"] = "no-store"
+    return intent

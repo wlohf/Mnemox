@@ -99,8 +99,10 @@ material_projection_runner = BackgroundTaskRunner("material-projection", max_con
 async def drain_background_runners(timeout: float) -> None:
     """Give request-detached work a bounded grace period during shutdown."""
     from app.services.account_export import account_export_runner
+    from app.services.account_deletion import account_deletion_runner
     await asyncio.gather(
         chat_turn_enrichment_runner.drain(timeout),
         material_projection_runner.drain(timeout),
         account_export_runner.drain(timeout),
+        account_deletion_runner.drain(timeout),
     )

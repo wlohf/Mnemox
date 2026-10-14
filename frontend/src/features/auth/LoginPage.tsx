@@ -273,6 +273,15 @@ export function LoginPage() {
           <h1 className={s.cardTitle}>{mode === 'recover' ? '找回密码' : mode === 'login' ? '欢迎回来' : '开始一段学习'}</h1>
           <p className={s.cardLead}>{mode === 'recover' ? tr(publicConfig.data?.email_enabled ? '填写用户名或邮箱，我们会发送一次性重置链接。' : '联系站点管理员获取一次性重置密码链接。') : mode === 'login' ? '登录后继续你的学习闭环。' : '创建账号，数据只属于你。'}</p>
 
+          {new URLSearchParams(location.search).get('deleted') === 'pending' && (
+            <>
+              <Notice tone="warning">{tr('账号已停用，数据删除尚在进行，请稍后查询处理结果')}</Notice>
+              {sessionStorage.getItem('maieutor.local-delete-warning') === '1' && (
+                <Notice tone="danger">{tr('账号已停用，但本机缓存清理失败。请在浏览器设置中清除本站数据。')}</Notice>
+              )}
+            </>
+          )}
+
           {mode !== 'recover' && <div className={s.switcher}>
             <Segmented
               block

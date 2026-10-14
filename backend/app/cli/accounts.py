@@ -34,10 +34,43 @@ def parser() -> argparse.ArgumentParser:
     for name in ("promote", "demote", "reset-link", "set-password"):
         subs.add_parser(name).add_argument("username")
     subs.add_parser("set-registration").add_argument("mode", choices=("open", "invite", "closed"))
+    subs.add_parser("delete").add_argument("username")
+    subs.choices["delete"].add_argument("--yes", action="store_true", required=True)
+    subs.add_parser("reapply-deletions")
+    subs.add_parser("list-deletions")
+    subs.add_parser("retry-deletion").add_argument("deletion_id")
     return p
 
 
 async def run(args: argparse.Namespace, password: str | None = None) -> str:
+    if args.command in {"delete", "reapply-deletions", "retry-deletion", "list-deletions"}:
+        from app.services.account_deletion import (
+            pending_deletions, reapply_deletions, resume_deletion, start_deletion,
+        )
+        from app.services.account_deletion_journal import read_latest
+        if args.command == "list-deletions":
+            entries = read_latest().values()
+            return "\n".join(
+                f"{e['deletion_id']} user_id={e['user_id']} stage={e['stage']} attempts={e.get('attempts', 0)}"
+                for e in entries
+            ) or "No deletion jobs."
+        if args.command == "reapply-deletions":
+            results = await reapply_deletions(factory=async_session_maker)
+            return "\n".join(str(item) for item in results) or "No deletions to replay."
+        if args.command == "retry-deletion":
+            result = await resume_deletion(args.deletion_id, factory=async_session_maker)
+            return str(result)
+        if not getattr(args, "yes", False):
+            raise ValueError("Account deletion requires --yes.")
+        async with async_session_maker() as db:
+            user = await find_user(db, args.username)
+            if not user:
+                raise ValueError("No matching username")
+            user_id = int(user.id)
+            await db.rollback()
+        intent = await start_deletion(user_id, factory=async_session_maker)
+        result = await resume_deletion(intent["deletion_id"], factory=async_session_maker)
+        return str(result)
     async with async_session_maker() as db:
         async with db.begin():
             if args.command == "list":

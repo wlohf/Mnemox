@@ -184,6 +184,39 @@ async def lifespan(app: FastAPI):
     import asyncio
     export_cleanup_task = asyncio.create_task(_export_retention_loop())
 
+    # Pending D4 cleanup survives process crashes and dropped HTTP clients.
+    # Never claim completion until SQL/files/all external projections verify.
+    from app.services.account_deletion import (
+        pending_deletions, resume_deletion, account_deletion_runner,
+    )
+
+    def _schedule_deletion_retries():
+        from datetime import datetime, timezone
+        for item in pending_deletions():
+            until = item.get("next_retry_at")
+            if until:
+                try:
+                    retry_at = datetime.fromisoformat(until.replace("Z", "+00:00"))
+                    if retry_at > datetime.now(timezone.utc):
+                        continue
+                except (ValueError, TypeError):
+                    # Invalid retry metadata must not block the durable intent.
+                    pass
+            did = item["deletion_id"]
+            uid = item["user_id"]
+            account_deletion_runner.submit(
+                uid, lambda did=did: resume_deletion(did)
+            )
+
+    _schedule_deletion_retries()
+
+    async def _deletion_retry_loop():
+        while True:
+            await asyncio.sleep(900)
+            _schedule_deletion_retries()
+
+    deletion_retry_task = asyncio.create_task(_deletion_retry_loop())
+
     outbox_worker = None
     agent_runtime_worker = None
     agent_job_recovery_worker = None
@@ -395,8 +428,9 @@ async def lifespan(app: FastAPI):
         else:
             yield
     finally:
+        deletion_retry_task.cancel()
         export_cleanup_task.cancel()
-        await asyncio.gather(export_cleanup_task, return_exceptions=True)
+        await asyncio.gather(deletion_retry_task, export_cleanup_task, return_exceptions=True)
         # Request-detached work (chat enrichment, material vectorization) uses
         # the database; let it finish briefly before workers and the engine stop.
         try:

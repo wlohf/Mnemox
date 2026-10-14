@@ -48,6 +48,10 @@ export const adminApi = {
   changeUser: (id: number, body: { is_active?: boolean; is_admin?: boolean }) => apiFetch<AdminUser>(`/api/admin/users/${id}`, {
     method: 'PATCH', body: JSON.stringify(body),
   }),
+  deleteUser: (id: number, adminPassword: string) => apiFetch<{ deletion_id: string; status: string }>(
+    '/api/admin/users/' + id, {
+      method: 'DELETE', body: JSON.stringify({ password: adminPassword }),
+    }),
   resetLink: (id: number) => apiFetch<{ token: string; expires_at: string }>(`/api/admin/users/${id}/reset-link`, { method: 'POST' }),
   invites: () => apiFetch<Invite[]>('/api/admin/invites'),
   createInvite: (body: { note: string; max_uses: number; expires_in_days: number }) => apiFetch<{ invite: Invite; code: string }>('/api/admin/invites', {

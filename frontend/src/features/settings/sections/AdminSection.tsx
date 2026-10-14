@@ -43,6 +43,31 @@ export function AdminSection() {
   const [email, setEmail] = useState('')
   const [secret, setSecret] = useState<{ title: string; url: string; expiresAt: string } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null)
+  const [adminPassword, setAdminPassword] = useState('')
+  const [deleting, setDeleting] = useState(false)
+  const [deletionError, setDeletionError] = useState('')
+
+  const closeDelete = () => {
+    setDeleteTarget(null)
+    setAdminPassword('')
+    setDeletionError('')
+  }
+
+  const permanentlyDeleteUser = async () => {
+    if (!deleteTarget || deleteTarget.id === currentUserId || !adminPassword) return
+    setDeleting(true)
+    setDeletionError('')
+    try {
+      await adminApi.deleteUser(deleteTarget.id, adminPassword)
+      toast.success(tr('账号已停用，数据清理正在进行。'))
+      closeDelete()
+      refresh()
+    } catch (error) {
+      setDeletionError(getApiErrorMessage(error, '无法提交删除请求'))
+    } finally { setDeleting(false) }
+  }
+
 
   const refresh = () => {
     void client.invalidateQueries({ queryKey: ['admin'] })
@@ -192,6 +217,8 @@ export function AdminSection() {
                   onSelect: () => void setUser(user, { is_admin: !user.is_admin }) },
                 { key: 'active', label: tr(user.is_active ? '停用账号' : '恢复账号'), disabled: user.id === currentUserId,
                   onSelect: () => void setUser(user, { is_active: !user.is_active }) },
+                { key: 'delete', label: tr('删除账号'), disabled: user.id === currentUserId,
+                  onSelect: () => { setDeleteTarget(user); setAdminPassword(''); setDeletionError('') } },
               ]} />
             </Row>
           ))}
@@ -212,6 +239,23 @@ export function AdminSection() {
         </Rows>
       </Group>
 
+      <Dialog open={deleteTarget !== null} onOpenChange={value => !value && closeDelete()}
+        title={tr('删除账号')}
+        description={trf('将永久删除 {0} 的账号和全部数据，无法恢复。', [deleteTarget?.username || ''])}
+        footer={<>
+          <Button onClick={closeDelete}>{tr('取消')}</Button>
+          <Button variant="danger" loading={deleting} disabled={!adminPassword}
+            onClick={() => void permanentlyDeleteUser()}>{tr('永久删除')}</Button>
+        </>}>
+        <div style={{ display: 'grid', gap: 12 }}>
+          <Notice tone="warning">{tr('账号会立即停用，在线数据的分阶段清理可能需要时间。')}</Notice>
+          <Field label={tr('你的密码')} htmlFor="admin-delete-password">
+            <Input id="admin-delete-password" type="password" autoComplete="current-password"
+              value={adminPassword} onChange={e => setAdminPassword(e.target.value)} />
+          </Field>
+          {deletionError && <Notice tone="danger" role="alert">{deletionError}</Notice>}
+        </div>
+      </Dialog>
       <Dialog open={newInvite} onOpenChange={setNewInvite} title={tr('生成邀请码')}
         footer={<><Button onClick={() => setNewInvite(false)}>{tr('取消')}</Button>
           <Button variant="primary" loading={busy} onClick={() => void makeInvite()}>{tr('生成')}</Button></>}>

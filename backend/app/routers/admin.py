@@ -132,6 +132,12 @@ async def edit_user(
         raise HTTPException(404, "用户不存在")
     if user.id == actor.id and (body.is_active is False or body.is_admin is False):
         raise HTTPException(400, "不能停用或降级你自己")
+    if body.is_active is True and not user.is_active:
+        from app.services.account_deletion_journal import account_identity, read_latest
+        for item in read_latest().values():
+            if (item["user_id"] == int(user.id)
+                    and item["account_created_at"] == account_identity(user)):
+                raise HTTPException(409, "注销清理中的账号不能恢复")
     new_active = user.is_active if body.is_active is None else body.is_active
     new_admin = user.is_admin if body.is_admin is None else body.is_admin
     if user.is_active and user.is_admin and (not new_active or not new_admin):
@@ -261,6 +267,37 @@ async def test_email_service(
         kind = detail if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}", detail) else "SMTPError"
         raise HTTPException(503, f"邮件发送失败：{kind}") from None
     return {"ok": True, "email": email}
+
+
+class AdminDeleteAccountRequest(BaseModel):
+    password: str
+
+
+@router.delete("/users/{user_id}")
+async def delete_other_account(
+    user_id: int, body: AdminDeleteAccountRequest,
+    db: AsyncSession = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    from app.auth import verify_password
+    from app.routers.auth import _ensure_login_not_throttled, _record_account_login_failure
+    from app.services.account_deletion import (
+        account_deletion_runner, resume_deletion, start_deletion,
+    )
+    if int(user_id) == int(admin.id):
+        raise HTTPException(400, "管理员请到账号设置注销自己的账号")
+    _ensure_login_not_throttled(admin.username, admin)
+    if not await run_in_threadpool(verify_password, body.password, admin.hashed_password):
+        await _record_account_login_failure(db, admin)
+        await db.commit()
+        raise HTTPException(400, "当前密码不正确")
+    actor_id = int(admin.id)
+    await db.rollback()
+    intent = await start_deletion(int(user_id), actor_user_id=actor_id)
+    account_deletion_runner.submit(
+        int(user_id), lambda: resume_deletion(intent["deletion_id"])
+    )
+    return intent
 
 
 @router.get("/events")

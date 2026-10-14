@@ -126,6 +126,16 @@ class OwnerScopedTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(OwnershipError, 'tasks: .*chapter_id'):
                 await audit_ownership(db,a)
 
+    async def test_other_user_row_pointing_to_target_is_not_attributed_to_target(self):
+        a,b,task_a,chapter_b,_ = await self.seed()
+        async with self.factory.begin() as db:
+            await db.execute(text(
+                "UPDATE output_evaluations SET task_id=:id WHERE user_id=:other"
+            ), {"id": task_a, "other": b})
+        async with self.factory() as db:
+            with self.assertRaisesRegex(OwnershipError, "direct user_id disagrees"):
+                await audit_ownership(db,a)
+
     async def test_polymorphic_link_reference_is_verified(self):
         a,b,task_a,chapter_b,note_a = await self.seed()
         async with self.factory.begin() as db:

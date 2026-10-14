@@ -185,6 +185,12 @@ async def audit_ownership(db: AsyncSession, user_id: int) -> dict[str, dict[str,
         pred = owner_predicate(table, user_id)
         count = int(await db.scalar(select(func.count()).select_from(table).where(pred)) or 0)
         conflicts = []
+        if "user_id" in table.c:
+            crossed_direct = int(await db.scalar(select(func.count()).select_from(table).where(
+                pred, table.c.user_id.is_not(None), table.c.user_id != int(user_id)
+            )) or 0)
+            if crossed_direct:
+                conflicts.append(f"direct user_id disagrees with linked owner: {crossed_direct}")
         if name == "review_schedule_merge_audit":
             # An audit snapshot with missing/invalid owner cannot be safely
             # assigned to any account; prevent pretending everything was deleted.
