@@ -32,7 +32,7 @@ class EmailUpgradeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "fresh.sqlite3"
             cfg = _alembic_config(f"sqlite+aiosqlite:///{path}")
-            command.upgrade(cfg, "head")
+            command.upgrade(cfg, "20261014_50")
             with sqlite3.connect(path) as db:
                 self.assertEqual(db.execute("SELECT version_num FROM alembic_version").fetchone()[0], "20261014_50")
                 self.assertTrue({"email_verified_at", "pending_email"} <= {

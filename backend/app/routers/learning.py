@@ -1381,6 +1381,7 @@ async def evaluate_output(
 
     db.add(
         OutputEvaluation(
+            user_id=int(current_user.id),
             task_id=task.id,
             material_id=material_id,
             score=score,

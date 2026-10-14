@@ -22,6 +22,7 @@ class OutputEvaluation(Base):
     """学习产出评估记录"""
     __tablename__ = "output_evaluations"
 
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True)
     id = Column(Integer, primary_key=True, autoincrement=True)
     task_id = Column(Integer, ForeignKey("tasks.id", ondelete="SET NULL"))
     material_id = Column(Integer, ForeignKey("materials.id", ondelete="SET NULL"))
