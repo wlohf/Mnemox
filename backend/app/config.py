@@ -293,6 +293,9 @@ class Settings(BaseSettings):
     SMTP_TIMEOUT_SECONDS: float = Field(default=15, gt=0, le=60)
     EMAIL_RESET_TOKEN_MINUTES: int = Field(default=30, ge=5, le=240)
     EMAIL_VERIFY_TOKEN_HOURS: int = Field(default=48, ge=1, le=168)
+    ACCOUNT_EXPORT_RETENTION_HOURS: int = Field(default=24, ge=1, le=168)
+    ACCOUNT_EXPORT_MAX_BYTES: int = Field(default=524288000, ge=1048576, le=2147483648)
+    ACCOUNT_EXPORT_MAX_SECONDS: int = Field(default=300, ge=30, le=1800)
     AUTH_COOKIE_NAME: str = "mnemox_access_token"
     AUTH_PASSWORD_MIN_LENGTH: int = Field(default=12, ge=8, le=128)
     AUTH_ACCOUNT_MAX_FAILURES: int = Field(default=5, ge=3, le=20)

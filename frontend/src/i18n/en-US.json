@@ -2825,5 +2825,22 @@
   "这个站点没有开启邮件找回，请联系管理员": "Email reset is disabled on this site. Contact the administrator.",
   "发送太频繁，请稍后再试": "Too many emails sent. Please try again later.",
   "邮箱已经验证过了": "This address has already been verified.",
-  "填写用户名或邮箱，我们会发送一次性重置链接。": "Enter your username or email address to request a one-time reset link."
+  "填写用户名或邮箱，我们会发送一次性重置链接。": "Enter your username or email address to request a one-time reset link.",
+  "你的数据": "Your data",
+  "导出全部数据": "Export all data",
+  "打包你的学习记录、对话、笔记、资料文件等，生成后 24 小时内可以下载。不包含密码和 API Key。": "Package your learning records, chats, notes and uploaded files. The download stays available for 24 hours. Passwords and API keys are excluded.",
+  "开始导出": "Start export",
+  "正在打包…完成后会通知你。": "Packaging… We'll notify you when the export is ready.",
+  "下载（{0}）": "Download ({0})",
+  "{0} 前有效": "Available until {0}",
+  "有效期": "Expires",
+  "上次导出失败": "The last export failed",
+  "导出状态": "Export status",
+  "无法开始数据导出": "Could not start export",
+  "导出文件不存在或已过期": "Export not found or expired",
+  "暂时无法读取导出任务": "Could not load export jobs",
+  "数据导出已完成": "Your data export is ready",
+  "数据导出失败，请稍后重试。": "Data export failed. Try again later.",
+  "导出太频繁，请稍后再试": "Too many exports. Try again later.",
+  "已有导出任务正在进行": "An export is already in progress."
 }

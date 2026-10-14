@@ -158,6 +158,26 @@ async def lifespan(app: FastAPI):
             User.is_admin.is_(True), User.is_active.is_(True)).limit(1)):
             logger.warning("还没有管理员账号。运行 python -m app.cli.accounts promote <用户名> 指定一个。")
 
+    # Restart-safe export jobs: only truly stale jobs are marked failed.
+    # The main data export lifecycle is never started inside a GET request.
+    from app.services.account_export import cleanup_exports
+    try:
+        await cleanup_exports(restart_recovery=True)
+    except Exception as exc:
+        logger.warning("账号导出清理启动检查失败: %s", safe_exception_summary(exc))
+
+    async def _export_retention_loop():
+        import asyncio
+        while True:
+            await asyncio.sleep(3600)
+            try:
+                await cleanup_exports(restart_recovery=True)
+            except Exception as exc:
+                logger.warning("账号导出文件清理失败: %s", safe_exception_summary(exc))
+
+    import asyncio
+    export_cleanup_task = asyncio.create_task(_export_retention_loop())
+
     outbox_worker = None
     agent_runtime_worker = None
     agent_job_recovery_worker = None
@@ -369,6 +389,8 @@ async def lifespan(app: FastAPI):
         else:
             yield
     finally:
+        export_cleanup_task.cancel()
+        await asyncio.gather(export_cleanup_task, return_exceptions=True)
         # Request-detached work (chat enrichment, material vectorization) uses
         # the database; let it finish briefly before workers and the engine stop.
         try:
@@ -530,6 +552,8 @@ app.include_router(sync_router.router, prefix="/api/sync", tags=["离线同步"]
 app.include_router(auth.router, prefix="/api/auth", tags=["认证"])
 from app.routers import admin as account_admin
 app.include_router(account_admin.router, prefix="/api/admin", tags=["用户管理"])
+from app.routers import account as account_router
+app.include_router(account_router.router, prefix="/api/account", tags=["账号数据"])
 
 app.include_router(materials.router, prefix="/api/materials", tags=["资料管理"])
 app.include_router(pomodoro.router, prefix="/api/pomodoro", tags=["番茄钟"])

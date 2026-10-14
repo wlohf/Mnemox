@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Dialog, Field, Input, Notice, toast } from '../../../ui'
 import { useAuthStore } from '../../../stores/authStore'
 import { changePassword, changeEmail, sendVerificationEmail, cancelPendingEmail, getMe } from '../../../services/authApi'
@@ -7,6 +8,7 @@ import { getApiErrorMessage } from '../../../services/apiClient'
 import { formatStamp } from '../../../lib/dates'
 import { tr, trf } from '../../../i18n'
 import { usePublicConfig } from '../../../app/useSourceCodeUrl'
+import { accountApi } from '../../../services/accountApi'
 import { Group, Row, Rows } from '../SettingsDialog'
 
 export function AccountSection() {
@@ -24,6 +26,34 @@ export function AccountSection() {
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [mailBusy, setMailBusy] = useState(false)
+  const queryClient = useQueryClient()
+  const [exportBusy, setExportBusy] = useState(false)
+  const exports = useQuery({
+    queryKey: ['account', 'exports', user?.id],
+    queryFn: accountApi.listExports,
+    enabled: !!user?.id,
+    refetchInterval: query => query.state.data?.some(
+      item => item.status === 'pending' || item.status === 'running'
+    ) ? 5000 : false,
+  })
+  const latestExport = exports.data?.[0]
+
+  const beginExport = async () => {
+    setExportBusy(true)
+    try {
+      await accountApi.startExport()
+      toast.success(tr('正在打包…完成后会通知你。'))
+      await queryClient.invalidateQueries({ queryKey: ['account', 'exports', user?.id] })
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, '无法开始数据导出'))
+    } finally { setExportBusy(false) }
+  }
+
+  const downloadExport = async (id: number) => {
+    try { await accountApi.downloadExport(id) }
+    catch (error) { toast.error(getApiErrorMessage(error, '下载失败')) }
+  }
+
 
   const reloadAccount = async () => {
     const fresh = await getMe()
@@ -132,6 +162,39 @@ export function AccountSection() {
           </Row>
         </Rows>
       </Group>
+      <Group title={tr('你的数据')}>
+        <Rows>
+          <Row label={tr('导出全部数据')}
+            hint={tr('打包你的学习记录、对话、笔记、资料文件等，生成后 24 小时内可以下载。不包含密码和 API Key。')}>
+            {latestExport?.status === 'ready' && latestExport.expires_at ? (
+              <Button size="sm" variant="primary" onClick={() => void downloadExport(latestExport.id)}>
+                {trf('下载（{0}）', [latestExport.size_bytes
+                  ? (latestExport.size_bytes / 1024 / 1024).toFixed(1) + ' MB' : 'ZIP'])}
+              </Button>
+            ) : (
+              <Button size="sm" loading={exportBusy || latestExport?.status === 'pending' || latestExport?.status === 'running'}
+                disabled={latestExport?.status === 'pending' || latestExport?.status === 'running'}
+                onClick={() => void beginExport()}>
+                {tr(latestExport?.status === 'pending' || latestExport?.status === 'running'
+                  ? '正在打包…完成后会通知你。'
+                  : latestExport?.status === 'failed' ? '重试' : '开始导出')}
+              </Button>
+            )}
+          </Row>
+          {latestExport?.status === 'ready' && latestExport.expires_at && (
+            <Row label={tr('有效期')}>
+              <span>{trf('{0} 前有效', [formatStamp(latestExport.expires_at)])}</span>
+            </Row>
+          )}
+          {latestExport?.status === 'failed' && (
+            <Row label={tr('导出状态')}>
+              <span>{tr('上次导出失败')}</span>
+            </Row>
+          )}
+          {exports.isError && <Notice tone="danger">{tr('暂时无法读取导出任务')}</Notice>}
+        </Rows>
+      </Group>
+
       <Group title={tr('登录设备')}>
         <Rows>
           <Row label={tr('退出所有设备')} hint={tr('所有设备的登录状态都会失效，包括当前设备。')}>

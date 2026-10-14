@@ -34,7 +34,7 @@ class EvaluationOwnerMigrationTests(unittest.TestCase):
                 c.execute("INSERT INTO output_evaluations(task_id,material_id,score) VALUES (1,1,80)")
                 c.execute("INSERT INTO output_evaluations(task_id,material_id,score) VALUES (NULL,2,60)")
                 c.execute("INSERT INTO output_evaluations(task_id,material_id,score) VALUES (NULL,NULL,40)")
-            command.upgrade(cfg, "head")
+            command.upgrade(cfg, "20261014_51")
             with sqlite3.connect(path) as c:
                 assert c.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "20261014_51"
                 rows = c.execute("SELECT user_id FROM output_evaluations ORDER BY id").fetchall()
