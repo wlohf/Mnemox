@@ -25,6 +25,8 @@ from app.models.user import User
 from app.services.behavior_evidence_service import get_behavior_evidence
 from app.services.coach_time_service import local_day_utc_bounds
 from app.services.user_today import user_today
+from app.services.task_completion import complete_task
+from app.utils.sync import flush_sync_mutation
 from app.utils.utc import utc_now_db, to_db_utc
 
 router = APIRouter()
@@ -1369,9 +1371,12 @@ async def evaluate_output(
     next_actions = result_obj.get("next_actions", [])
     verdict = str(result_obj.get("verdict", "需改进"))
 
+    completion = None
     if body.mark_task_completed and score >= 80:
-        task.status = "completed"
-        task.completed_at = utc_now_db()
+        completion = await complete_task(db, int(current_user.id), task, source="evaluation")
+    elif task.status == "pending":
+        task.status = "in_progress"
+        await flush_sync_mutation(db)
     # 关联 material_id 以支持进度引擎汇总
     material_id = None
     if task.goal_id:
@@ -1393,9 +1398,19 @@ async def evaluate_output(
     )
     await db.flush()
 
+    # Server-side updated_at/version fields can be expired by flush; explicitly
+    # refresh before accessing them in sync response (avoids async implicit IO).
+    await db.refresh(task)
+    from app.routers.goals import _task_item
     return {
         "task_id": task.id,
         "task_title": task.title,
+        "task": _task_item(task),
+        "day_progress": (
+            {"done": completion.day_done, "total": completion.day_total,
+             "all_done_now": completion.day_all_done_now}
+            if completion is not None else None
+        ),
         "score": score,
         "strengths": strengths,
         "gaps": gaps,

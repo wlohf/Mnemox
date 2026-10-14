@@ -18,6 +18,7 @@ from app.models.material import Material, Chapter
 from app.auth import get_current_user
 from app.models.user import User
 from app.services.learning_event_service import record_learning_event
+from app.services.task_completion import complete_task
 from app.utils.pydantic_compat import provided_model_fields
 from app.utils.sync import begin_idempotent_operation, complete_idempotent_operation, flush_sync_mutation, require_matching_version
 from app.utils.utc import to_utc_iso, utc_now_db
@@ -249,42 +250,43 @@ async def update_task(
         task.task_type = body.task_type
     if body.planned_date is not None:
         task.planned_date = body.planned_date
-    if body.status is not None:
-        previous_status = task.status
+    if body.status is not None and body.status != "completed":
         task.status = body.status
-        if body.status == "completed":
-            task.completed_at = task.completed_at or utc_now_db()
-        else:
-            task.completed_at = None
+        task.completed_at = None
 
     for field in ("description", "task_type", "planned_date", "chapter_id"):
         if field in fields_set and getattr(body, field) is None:
             setattr(task, field, None)
-    await flush_sync_mutation(db)
-    await db.refresh(task)
-    if body.status == "completed" and previous_status != "completed":
-        await record_learning_event(
-            db,
-            int(current_user.id),
-            "task.completed",
-            source="goals_router",
-            payload={"title": task.title, "planned_date": task.planned_date.isoformat() if task.planned_date else None},
-            goal_id=int(task.goal_id),
-            task_id=int(task.id),
-            dedupe_key=f"task.completed:{task.id}:{task.completed_at.date().isoformat() if task.completed_at else utc_today().isoformat()}",
+    if body.status == "completed":
+        completion = await complete_task(
+            db, int(current_user.id), task, source="goals_router",
         )
+        # A status that was already completed can still carry title/date edits.
+        # Flush first: async refresh must not discard those pending mutations.
+        await flush_sync_mutation(db)
+        await db.refresh(task)
+        item = _task_item(task)
+        item["day_progress"] = {
+            "done": completion.day_done, "total": completion.day_total,
+            "all_done_now": completion.day_all_done_now,
+        }
+        if not completion.newly_completed:
+            await record_learning_event(
+                db, int(current_user.id), "task.updated", source="goals_router",
+                payload={"title": task.title, "status": task.status},
+                goal_id=int(task.goal_id), task_id=int(task.id),
+                dedupe_key=f"task.updated:{task.id}:{utc_now_db().strftime('%Y%m%d%H%M%S')}",
+            )
     else:
+        await flush_sync_mutation(db)
+        await db.refresh(task)
         await record_learning_event(
-            db,
-            int(current_user.id),
-            "task.updated",
-            source="goals_router",
+            db, int(current_user.id), "task.updated", source="goals_router",
             payload={"title": task.title, "status": task.status},
-            goal_id=int(task.goal_id),
-            task_id=int(task.id),
+            goal_id=int(task.goal_id), task_id=int(task.id),
             dedupe_key=f"task.updated:{task.id}:{utc_now_db().strftime('%Y%m%d%H%M%S')}",
         )
-    item = _task_item(task)
+        item = _task_item(task)
     await complete_idempotent_operation(db, operation, item)
     return item
 

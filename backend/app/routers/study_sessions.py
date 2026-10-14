@@ -12,6 +12,7 @@ from app.database import get_db
 from app.models.session import StudySession, Conversation
 from app.models.goal import Goal, Task
 from app.models.question import ReviewSchedule
+from app.services.task_completion import complete_task
 from app.auth import get_current_user
 from app.models.user import User
 
@@ -32,7 +33,7 @@ class AddMessageRequest(BaseModel):
 class CompleteSessionRequest(BaseModel):
     summary: Optional[str] = None
     ai_feedback: Optional[str] = None
-    mark_task_completed: bool = True
+    mark_task_completed: bool = False
 
 
 def _session_item(s: StudySession) -> dict:
@@ -78,7 +79,9 @@ async def start_session(
     )
     active = active_result.scalar_one_or_none()
     if active:
-        return _session_item(active)
+        await db.refresh(task)
+        from app.routers.goals import _task_item
+        return {**_session_item(active), "task": _task_item(task)}
 
     now = utc_now_db()
     session = StudySession(
@@ -96,7 +99,9 @@ async def start_session(
 
     await db.flush()
     await db.refresh(session)
-    return _session_item(session)
+    await db.refresh(task)
+    from app.routers.goals import _task_item
+    return {**_session_item(session), "task": _task_item(task)}
 
 
 @router.post("/{session_id}/messages")
@@ -186,8 +191,7 @@ async def complete_session(
         task_result = await db.execute(select(Task).where(Task.id == session.task_id))
         task = task_result.scalar_one_or_none()
         if task:
-            task.status = "completed"
-            task.completed_at = now
+            await complete_task(db, int(current_user.id), task, source="study_session", completed_at=now)
 
     # An existing archived or completed schedule is still the same item.
     if session.chapter_id:
