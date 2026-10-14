@@ -14,6 +14,7 @@ from app.models.oauth import OAuthAuthorization, OAuthGrant, OAuthToken  # noqa:
 from app.models.notification import UserNotification  # noqa: F401
 from app.models.material import Material, Chapter  # noqa: F401
 from app.models.goal import Goal, Task  # noqa: F401
+from app.models.study_plan_proposal import StudyPlanProposal  # noqa: F401
 from app.models.session import StudySession, Conversation  # noqa: F401
 from app.models.question import Question, QuizRecord, WrongQuestion, ReviewSchedule  # noqa: F401
 from app.models.note import Note, NoteLink  # noqa: F401

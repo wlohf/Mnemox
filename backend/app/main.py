@@ -586,6 +586,7 @@ async def health():
 # 引入路由
 from app.routers import materials, pomodoro, rag, plans, ai_settings, chat, conversations, chat_projects, wrong_questions, review, goals, study_sessions, memory, notes, learning, images, obsidian_import, auth, motivation, profile, prompt_templates, analytics, interventions, anki, system, agent, agent_memory, coach, concepts, learner_model, knowledge, outbox_operations
 
+from app.routers import plan_proposals
 from app.routers import sync as sync_router
 
 app.include_router(sync_router.router, prefix="/api/sync", tags=["离线同步"])
@@ -610,6 +611,7 @@ app.include_router(study_sessions.router, prefix="/api/study-sessions", tags=["�
 app.include_router(memory.router, prefix="/api/memory", tags=["AI记忆"])
 app.include_router(notes.router, prefix="/api/notes", tags=["笔记"])
 app.include_router(learning.router, prefix="/api/learning", tags=["学习驾驶舱"])
+app.include_router(plan_proposals.router, prefix="/api/plan-proposals", tags=["学习方案"])
 app.include_router(images.router, prefix="/api/images", tags=["图片上传"])
 app.include_router(obsidian_import.router, prefix="/api/obsidian", tags=["Obsidian 导入"])
 app.include_router(motivation.router, prefix="/api/motivation", tags=["今日激励"])

@@ -22,6 +22,8 @@ class Goal(Base):
     plan_total_days = Column(Integer, comment="计划总天数")
     plan_current_chapter_id = Column(Integer, ForeignKey("chapters.id"), comment="当前进度章节")
     plan_study_days_per_week = Column(Integer, comment="每周学习天数")
+    plan_weekdays = Column(String(20), comment="学习日编号 0..6，逗号分隔")
+    plan_per_session = Column(Integer, comment="每个学习日的章节数")
     plan_start_date = Column(Date, comment="计划开始日期")
     plan_last_generated_week = Column(Date, comment="最后生成任务的周起始日期")
 
