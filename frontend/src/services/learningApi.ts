@@ -213,17 +213,23 @@ export async function evaluateTaskOutput(data: {
   })
 }
 
-export async function startLearningPipeline(materialId: number): Promise<{
+export interface LearningAnalysisResponse {
   material_id: number
   is_textbook: boolean
   confidence: number
   created_chapters: number
   chapter_count: number
-  goal_id: number | null
-  auto_created_tasks: number
-  tasks: Array<{ id: number; title: string; task_type?: string; status: string; planned_date?: string | null }>
-}> {
-  return await apiFetch(`/api/learning/materials/${materialId}/start-learning`, { method: 'POST' })
+  status: 'ok' | 'partial' | 'no_chapters' | 'no_text' | 'already_planned'
+  chapter_source: string
+  ai: 'ok' | 'failed' | 'not_configured' | 'skipped'
+  coverage: { chapters: number; chapters_with_points: number; truncated: boolean }
+  proposal: { id: number; status: string } | null
+  goal_id?: number | null
+  next_task?: { id: number; title: string; planned_date?: string | null } | null
+}
+
+export async function startLearningPipeline(materialId: number): Promise<LearningAnalysisResponse> {
+  return apiFetch<LearningAnalysisResponse>(`/api/learning/materials/${materialId}/start-learning`, { method: 'POST' })
 }
 
 export interface BatchLearningResult {

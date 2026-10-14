@@ -1,0 +1,9 @@
+# 2026-10-14 | D1 material learning-plan approval UI
+
+- Material Reader no longer assumes that analysis creates goals or tasks. It shows an editable PlanProposalSheet when analysis returns a pending proposal, distinguishes unreadable text vs unstructured text vs already planned, and offers a retry rather than silently claiming a goal exists.
+- One reusable proposal API contract and React Query hook now load the persisted proposal, serialize 320 ms-debounced full schedule previews, accept plan option, desired weekdays, chapters/session, start date, optional deadline, goal title, and selected chapters, and show the full dated task list.
+- The create button is disabled until the latest normalized user settings have a matching preview response. POST /confirm sends only its revision and preview_hash plus an explicit UUID Idempotency-Key; server code is the actual Goal/Task write barrier. Sync and Today/Goals caches are refreshed after confirmed creation.
+- Reading a proposal, clicking "Not now", or an invalid/failed preview does not invoke confirm. A working instance can reopen the same draft; last server preview/revision also survives reload.
+- Two pages share a bounded modal with desktop option cards, arrow-key radio navigation and a mobile stacked full-screen layout. English UI strings passed the i18n audit. Chapter mastery with no evidence appears as unverified, never as falsely mastered.
+- D1 proposal UI component tests 3 passed, the frontend full suite 76 files / 491 passed; after fixing two type-compatibility test issues, TypeScript, ESLint, i18n audit (2528 strings) and production build all passed; final targeted 21 tests passed.
+- Remaining scope per accepted D1 design: conversation propose_study_plan tool and card, legacy Goal plan + Progress bulk write endpoints (§9.7), server E2E with real browser, and resume learning in same chapter (§F1). No deployment or push.

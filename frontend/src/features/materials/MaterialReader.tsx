@@ -21,6 +21,9 @@ import { Prose } from '../../ui/Prose'
 import type { MaterialChapter, MaterialItem } from '../../services/materialApi'
 import type { ChatProject } from '../../services/conversationApi'
 import { getApiErrorMessage } from '../../services/apiClient'
+import type { LearningAnalysisResponse } from '../../services/learningApi'
+import { PlanProposalSheet } from '../learning/PlanProposalSheet'
+import { getLocale } from '../../i18n'
 import { shortDate } from '../../lib/dates'
 import { KIND_META, displayTitle, formatCount, headingId, kindOf, outlineOf, readinessOf, readingMinutes, stripLeadingTitle, textLength } from './materialModel'
 import { useMaterialDetail } from './useMaterials'
@@ -38,7 +41,7 @@ interface ReaderProps {
   onRemove: (m: MaterialItem) => Promise<void>
   onRetryIndex: (m: MaterialItem) => Promise<void>
   onSetProjects: (m: MaterialItem, ids: number[]) => Promise<void>
-  onStartLearning: (m: MaterialItem) => Promise<{ auto_created_tasks: number; is_textbook: boolean; chapter_count: number }>
+  onStartLearning: (m: MaterialItem) => Promise<LearningAnalysisResponse>
 }
 
 export function MaterialReader({ material, projects, semanticAvailable, onBack, onRemove, onRetryIndex, onSetProjects, onStartLearning }: ReaderProps) {
@@ -47,6 +50,10 @@ export function MaterialReader({ material, projects, semanticAvailable, onBack, 
   const [removing, setRemoving] = useState(false)
   const [projectsOpen, setProjectsOpen] = useState(false)
   const [learning, setLearning] = useState(false)
+  const [proposalId, setProposalId] = useState<number | null>(null)
+  const [savedProposalId, setSavedProposalId] = useState<number | null>(null)
+  const [studyResult, setStudyResult] = useState<LearningAnalysisResponse | null>(null)
+  const [alreadyPlanned, setAlreadyPlanned] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [limit, setLimit] = useState(RENDER_CHUNK)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -71,20 +78,47 @@ export function MaterialReader({ material, projects, semanticAvailable, onBack, 
   const ask = (question: string) =>
     navigate(`/?${new URLSearchParams({ ask: question, context: title })}`)
 
+  const discussPlan = () => {
+    const en = getLocale() === 'en-US'
+    const ask = en
+      ? 'I want to study ' + title + '. Help me work out a study plan.'
+      : '我想学《' + title + '》，帮我一起定一个学习方案。'
+    navigate('/?' + new URLSearchParams({ ask, context: title, material_id: String(material.id) }))
+  }
+
   const learn = async () => {
+    if (alreadyPlanned) {
+      navigate('/goals')
+      return
+    }
+    if (savedProposalId) {
+      setProposalId(savedProposalId)
+      return
+    }
     setLearning(true)
     try {
       const r = await onStartLearning(material)
-      if (r.auto_created_tasks > 0) {
-        toast.success(`已排出 ${r.auto_created_tasks} 个学习任务`, {
-          description: r.is_textbook ? `按 ${r.chapter_count} 个章节拆好了，放进了目标里。` : '已放进目标里。',
-          actions: [{ label: '去看看', onClick: () => navigate('/goals') }],
+      setStudyResult(r)
+      if (r.status === 'already_planned') {
+        setAlreadyPlanned(true)
+        toast.info('这份资料已经安排过学习任务', {
+          description: '前往目标页，继续完成尚未学完的任务。',
+          actions: [{ label: '查看目标', onClick: () => navigate('/goals') }],
         })
+      } else if (r.status === 'no_text') {
+        toast.warning('这份资料里没有能识别的文字', {
+          description: '可能是扫描版 PDF。请尝试上传带有文字的文件。',
+        })
+      } else if (r.status === 'no_chapters') {
+        toast.warning('没能识别出这份资料的章节', {
+          description: '可以重试，或者手动添加章节后再开始学习。',
+          actions: [{ label: '重试', onClick: () => void learn() }],
+        })
+      } else if (r.proposal?.id) {
+        setSavedProposalId(r.proposal.id)
+        setProposalId(r.proposal.id)
       } else {
-        toast.info('已为这份资料建好学习目标', {
-          description: r.is_textbook ? '章节都已经有任务了。' : '它不像教材，没有按章节拆任务。可以在目标里手动添加。',
-          actions: [{ label: '打开目标', onClick: () => navigate('/goals') }],
-        })
+        toast.warning('学习方案暂时不可用，请重新分析资料。')
       }
     } catch (error) {
       toast.error(getApiErrorMessage(error, '没能开始学习，请稍后重试'))
@@ -186,9 +220,9 @@ export function MaterialReader({ material, projects, semanticAvailable, onBack, 
 
               <div className={s.actions}>
                 <Button variant="primary" icon={<GraduationCap />} loading={learning} onClick={() => void learn()}>
-                  开始学这份资料
+                  {alreadyPlanned ? '继续学习' : savedProposalId ? '查看学习方案' : '开始学这份资料'}
                 </Button>
-                <Button variant="secondary" icon={<CalendarDays />} onClick={() => ask('按这份资料帮我排一个 7 天的学习计划，每天一个最小可完成的任务，先给我草案。')}>
+                <Button variant="secondary" icon={<CalendarDays />} onClick={discussPlan}>
                   排学习计划
                 </Button>
                 <Button variant="ghost" icon={<BookOpenText />} onClick={() => ask('根据这份资料出 5 道主动回忆题考我，一题一题来，先别给答案。')}>
@@ -266,6 +300,19 @@ export function MaterialReader({ material, projects, semanticAvailable, onBack, 
             toast.error(getApiErrorMessage(error, '更新项目失败'))
           }
         }}
+      />
+
+      <PlanProposalSheet
+        key={proposalId ?? 'closed'}
+        proposalId={proposalId}
+        analysis={studyResult ? {
+          status: studyResult.status, ai: studyResult.ai,
+          chapterCount: studyResult.chapter_count,
+          withoutPoints: studyResult.coverage.chapters - studyResult.coverage.chapters_with_points,
+        } : null}
+        onClose={() => setProposalId(null)}
+        onDiscuss={discussPlan}
+        onConfirmed={() => setAlreadyPlanned(true)}
       />
 
       <Confirm

@@ -2868,5 +2868,17 @@
   "返回启问": "Back to Maieutor",
   "备忘（不计入任务完成数）": "Notes (not counted as completed tasks)",
   "写一条备忘（不计入任务），回车确认": "Write a note (not a task), press Enter",
-  "新备忘": "New note"
+  "新备忘": "New note",
+  "继续学习": "Continue studying",
+  "建立失败，请检查方案状态": "Could not create the plan. Check its status.",
+  "可能是扫描版 PDF。请尝试上传带有文字的文件。": "This may be a scanned PDF. Try a file containing selectable text.",
+  "可以重试，或者手动添加章节后再开始学习。": "Retry, or add chapters manually before starting your study.",
+  "没能识别出这份资料的章节": "We couldn't identify chapters in this material",
+  "前往目标页，继续完成尚未学完的任务。": "Go to Goals to continue your remaining tasks.",
+  "刷新后再试": "Refresh and try again",
+  "学习方案暂时不可用，请重新分析资料。": "The plan is unavailable. Please analyze the material again.",
+  "预览没能更新，请再试一次": "Could not update the preview. Please try again.",
+  "这份资料里没有能识别的文字": "No readable text was found in this material",
+  "这份资料已经安排过学习任务": "This material already has scheduled learning tasks",
+  "查看学习方案": "View study plan"
 }
