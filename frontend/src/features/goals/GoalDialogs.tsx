@@ -7,6 +7,8 @@ import type { OfflineGoalTaskItem } from '../../hooks/useOfflineGoalTasks'
 import { listMaterials, listMaterialChapters } from '../../services/materialApi'
 import { createGoalPlan, createGoalTask } from '../../services/goalApi'
 import { evaluateTaskOutput, type OutputEvalResult } from '../../services/learningApi'
+import { adoptServerTask } from '../../sync/adoptServerTask'
+import { syncEngine } from '../../sync/SyncEngine'
 import { getApiErrorMessage } from '../../services/apiClient'
 import { qk } from '../../app/queryClient'
 import { TASK_TYPES, taskTypeLabel } from './taskTree'
@@ -583,6 +585,14 @@ export function EvalDialog({
         rubric: rubric.trim() || DEFAULT_RUBRIC,
         mark_task_completed: true,
       })
+      if (r.task) {
+        // The evaluation has ALREADY written the task and incremented its
+        // version. Adopt it; never queue a second stale If-Match update.
+        const adopted = await adoptServerTask(r.task)
+        if (!adopted) void syncEngine.syncAll()
+      } else {
+        void syncEngine.syncAll()
+      }
       setResult(r)
       await onEvaluated(r, r.score >= PASS_SCORE)
     } catch (error) {

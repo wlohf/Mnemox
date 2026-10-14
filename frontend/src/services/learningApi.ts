@@ -80,6 +80,8 @@ export interface ProgressEngineData {
 }
 
 export interface OutputEvalResult {
+  task?: import('../sync/syncProtocol').ServerEntity
+  day_progress?: { done: number; total: number; all_done_now: boolean } | null
   task_id: number
   task_title: string
   score: number

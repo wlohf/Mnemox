@@ -1,6 +1,7 @@
 import { apiFetch } from './apiClient'
 
 export interface StudySessionItem {
+  task?: import('../sync/syncProtocol').ServerEntity
   id: number
   task_id?: number | null
   chapter_id?: number | null

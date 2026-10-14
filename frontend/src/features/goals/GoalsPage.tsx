@@ -35,6 +35,7 @@ import {
 import { generateNextWeekGoalTasks } from '../../services/goalApi'
 import { getApiErrorMessage } from '../../services/apiClient'
 import { syncEngine } from '../../sync/SyncEngine'
+import { adoptServerTask } from '../../sync/adoptServerTask'
 import { useSyncStatus } from '../../sync/useSyncStatus'
 import { usePageChrome } from '../../app/shell/shellStore'
 import { qk } from '../../app/queryClient'
@@ -177,7 +178,13 @@ export function GoalsPage() {
     try {
       const session = await startStudySession(t._serverId)
       if (!session) throw new Error('开始学习失败')
-      if (t.status === 'pending') await updateGoalTask(t._localId, { status: 'in_progress' })
+      // POST /start already transitions pending->in_progress on the server.
+      // Do not enqueue a second local update with an obsolete If-Match.
+      if (session.task) {
+        if (!await adoptServerTask(session.task)) void syncEngine.syncAll()
+      } else {
+        void syncEngine.syncAll()
+      }
       await sessions.refetch()
       toast.info('学习计时开始', { description: '结束时记得写下这次的产出。' })
     } catch (error) {
@@ -355,12 +362,8 @@ export function GoalsPage() {
         open={Boolean(evalTask)}
         onOpenChange={v => !v && setEvalTask(null)}
         task={evalTask}
-        onEvaluated={async (_r, passed) => {
-          if (!evalTask) return
-          await updateGoalTask(evalTask._localId, {
-            status: passed ? 'completed' : 'in_progress',
-            completed_at: passed ? new Date().toISOString() : null,
-          })
+        onEvaluated={async () => {
+          // EvalDialog adopts the authoritative server state itself.
           invalidateToday(qc)
         }}
         onSkip={async () => {
