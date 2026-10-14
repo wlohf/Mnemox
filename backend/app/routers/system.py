@@ -48,6 +48,8 @@ class PublicConfigOut(BaseModel):
     community_group_text: str = ""
     mcp_public_url: str = ""
     registration_mode: str = "open"
+    email_enabled: bool = False
+    email_reset_minutes: int = 30
     first_user: bool = False
 
 
@@ -55,10 +57,13 @@ class PublicConfigOut(BaseModel):
 async def public_config(db: AsyncSession = Depends(get_db)) -> PublicConfigOut:
     """Public login controls are read-only and reveal no account identities."""
     from app.services.account_service import registration_mode
+    from app.services.mailer import mail_enabled
     mode, _ = await registration_mode(db)
     first_user = not bool(await db.scalar(select(User.id).limit(1)))
     return PublicConfigOut(
         registration_mode=mode, first_user=first_user,
+        email_enabled=mail_enabled(),
+        email_reset_minutes=settings.EMAIL_RESET_TOKEN_MINUTES,
         app_name="启问",
         source_code_url=settings.SOURCE_CODE_URL,
         license="MIT",

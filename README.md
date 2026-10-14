@@ -66,6 +66,8 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 
 **忘记密码怎么办？** 如果站点还没有配置邮件服务，请联系管理员在「设置 → 用户管理」生成一次性重置链接。管理员自己忘记密码时，在服务器的 backend 目录执行 `python -m app.cli.accounts reset-link <用户名>`；Docker 部署执行 `docker compose exec backend python -m app.cli.accounts reset-link <用户名>`，只把生成的链接发给本人。也可在服务器使用 `set-password <用户名>` 安全交互式设置。重置成功后所有旧登录会话失效。
 
+**如何开启邮件找回和验证？** 邮件功能是可选的。需要在服务器部署配置中同时设置 SMTP_HOST、SMTP_FROM 和 PUBLIC_BASE_URL，并根据邮箱服务商填写 SMTP_PORT、SMTP_USERNAME、SMTP_PASSWORD、SMTP_SECURITY（starttls、ssl 或 none），然后重启后端；没配置这三项就不会显示邮件找回/验证按钮，管理员仍然可以生成重置链接。不要把 SMTP 密码提交到 GitHub。启用后可在「设置 → 用户管理 → 邮件」发送测试邮件。正式上线前请先在隔离环境验证发信和链接地址。
+
 **怎样设置第一个管理员、管理注册？** 全新安装时首位注册用户自动成为管理员；**已有用户的实例不会自动提升任何人**，管理员需在服务器执行 `python -m app.cli.accounts promote <用户名>`。之后可在「设置 → 用户管理」选择开放注册、仅邀请码或关闭注册，并管理用户、邀请码及重置链接。无 SMTP 也能使用这些管理功能。
 
 **学习数据保存在哪里？** 自部署实例的数据保存在你配置的数据库和数据卷里。备份、安全和升级由部署者负责，详见 [部署文档](docs/deployment.md)。

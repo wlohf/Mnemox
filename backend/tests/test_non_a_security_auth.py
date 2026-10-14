@@ -122,6 +122,8 @@ class PublicConfigTests(unittest.IsolatedAsyncioTestCase):
                 "community_group_text": "",
                 "mcp_public_url": "",
                 "registration_mode": "open",
+                "email_enabled": False,
+                "email_reset_minutes": 30,
                 "first_user": True,
             })
             self.assertEqual(hidden.status_code, 200, hidden.text)

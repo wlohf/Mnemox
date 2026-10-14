@@ -11,6 +11,8 @@ export interface PublicSystemConfig {
   mcp_public_url?: string
   registration_mode?: 'open' | 'invite' | 'closed'
   first_user?: boolean
+  email_enabled?: boolean
+  email_reset_minutes?: number
 }
 
 export async function getPublicSystemConfig(): Promise<PublicSystemConfig> {

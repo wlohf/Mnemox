@@ -153,7 +153,13 @@ async def edit_user(
 @router.get("/settings")
 async def get_settings(db: AsyncSession = Depends(get_db), _admin: User = Depends(get_current_admin)):
     mode, source = await registration_mode(db)
-    return {"registration_mode": mode, "registration_mode_source": source}
+    from app.services.mailer import mail_enabled
+    return {
+        "registration_mode": mode, "registration_mode_source": source,
+        "email_enabled": mail_enabled(),
+        "smtp_host": settings.SMTP_HOST.strip(),
+        "public_base_url_set": bool(settings.PUBLIC_BASE_URL.strip()),
+    }
 
 
 class EditSettings(BaseModel):
@@ -233,6 +239,28 @@ async def revoke_invite(
         await account_event(db, "invite_revoked", actor_id=int(admin.id),
                             detail={"invite_id": row.id})
     return _invite_info(row)
+
+
+@router.post("/email/test")
+async def test_email_service(
+    db: AsyncSession = Depends(get_db), admin: User = Depends(get_current_admin),
+):
+    from app.services.mailer import mail_enabled, send_mail
+    from app.services.mail_templates import test_mail
+    if not mail_enabled():
+        raise HTTPException(400, "这个站点没有开启邮件服务")
+    subject, text_body, html_body = test_mail(admin.locale or "zh-CN")
+    email = str(admin.email)
+    # Release the auth DB read transaction before potentially slow SMTP.
+    await db.rollback()
+    try:
+        await send_mail(email, subject, text_body, html_body)
+    except RuntimeError as exc:
+        import re
+        detail = str(exc)
+        kind = detail if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,79}", detail) else "SMTPError"
+        raise HTTPException(503, f"邮件发送失败：{kind}") from None
+    return {"ok": True, "email": email}
 
 
 @router.get("/events")

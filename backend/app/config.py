@@ -284,6 +284,15 @@ class Settings(BaseSettings):
     REGISTRATION_MODE: Literal["open", "invite", "closed"] = "open"
     ADMIN_RESET_LINK_HOURS: int = Field(default=24, ge=1, le=168)
     ADMIN_SETUP_LINK_DAYS: int = Field(default=7, ge=1, le=30)
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = Field(default=587, ge=1, le=65535)
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = ""
+    SMTP_SECURITY: Literal["starttls", "ssl", "none"] = "starttls"
+    SMTP_TIMEOUT_SECONDS: float = Field(default=15, gt=0, le=60)
+    EMAIL_RESET_TOKEN_MINUTES: int = Field(default=30, ge=5, le=240)
+    EMAIL_VERIFY_TOKEN_HOURS: int = Field(default=48, ge=1, le=168)
     AUTH_COOKIE_NAME: str = "mnemox_access_token"
     AUTH_PASSWORD_MIN_LENGTH: int = Field(default=12, ge=8, le=128)
     AUTH_ACCOUNT_MAX_FAILURES: int = Field(default=5, ge=3, le=20)

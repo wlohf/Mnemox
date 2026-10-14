@@ -31,7 +31,13 @@ export interface AdminEvent {
   created_at: string | null
 }
 export const adminApi = {
-  settings: () => apiFetch<{ registration_mode: RegistrationMode; registration_mode_source: 'env' | 'admin' }>('/api/admin/settings'),
+  settings: () => apiFetch<{
+    registration_mode: RegistrationMode
+    registration_mode_source: 'env' | 'admin'
+    email_enabled: boolean
+    smtp_host: string
+    public_base_url_set: boolean
+  }>('/api/admin/settings'),
   saveSettings: (registration_mode: RegistrationMode) => apiFetch<{ registration_mode: RegistrationMode }>('/api/admin/settings', {
     method: 'PUT', body: JSON.stringify({ registration_mode }),
   }),
@@ -48,5 +54,6 @@ export const adminApi = {
     method: 'POST', body: JSON.stringify(body),
   }),
   revokeInvite: (id: number) => apiFetch<Invite>(`/api/admin/invites/${id}`, { method: 'DELETE' }),
+  emailTest: () => apiFetch<{ ok: boolean; email: string }>('/api/admin/email/test', { method: 'POST' }),
   events: () => apiFetch<AdminEvent[]>('/api/admin/events?limit=20'),
 }

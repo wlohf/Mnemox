@@ -134,6 +134,27 @@ export function AdminSection() {
         ) : settings.isError ? <Notice tone="danger">{tr('无法读取注册设置')}</Notice> : <p>{tr('正在加载…')}</p>}
       </Group>
 
+      <Group title={tr('邮件')}>
+        <Rows>
+          <Row label={tr('邮件服务')} hint={settings.data?.email_enabled
+            ? trf('已配置（{0}）', [settings.data?.smtp_host || ''])
+            : tr('未配置：在 .env 里设置 SMTP_HOST、SMTP_FROM 等，然后重启。')}>
+            <Badge>{tr(settings.data?.email_enabled ? '已配置' : '未配置')}</Badge>
+          </Row>
+          <Row label={tr('站点地址 PUBLIC_BASE_URL')}
+            hint={tr(settings.data?.public_base_url_set
+              ? '已设置。邮件中的链接从这里生成。'
+              : '未设置：邮件里的链接需要它。')}>
+            <Badge>{tr(settings.data?.public_base_url_set ? '已设置' : '未设置')}</Badge>
+          </Row>
+          <Row label={tr('发送测试邮件')} hint={tr('向当前管理员邮箱发送测试邮件。')}>
+            <Button size="sm" disabled={!settings.data?.email_enabled} onClick={() => {
+              void adminApi.emailTest().then(out => toast.success(trf('测试邮件已发送到 {0}', [out.email]))).catch(failure)
+            }}>{tr('发送测试邮件')}</Button>
+          </Row>
+        </Rows>
+      </Group>
+
       <Group title={tr('邀请码')} desc={tr('邀请码只在生成时显示一次；之后只显示末四位。')}>
         <Rows>
           <Row label={tr('生成邀请码')}>

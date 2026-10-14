@@ -8,7 +8,7 @@ from typing import Literal
 import jwt
 from jwt import InvalidTokenError
 
-from fastapi import APIRouter, Depends, HTTPException, Response, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Response, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select, or_, delete, func, update
@@ -35,6 +35,16 @@ from app.services.account_service import (
     reset_password_by_token,
 )
 from sqlalchemy.exc import IntegrityError
+from app.services.mailer import mail_enabled, send_mail, safe_send_mail
+from app.services.mail_templates import (
+    password_reset as password_reset_template,
+    verify_email as verify_email_template,
+    security_alert as security_alert_template,
+)
+from app.services.email_account import (
+    consume_email_token, request_mail_token, choose_locale,
+)
+
 
 router = APIRouter()
 
@@ -140,6 +150,8 @@ class UserOut(BaseModel):
     locale: Literal['zh-CN', 'en-US'] = 'zh-CN'
     is_admin: bool = False
     last_login_at: str | None = None
+    email_verified: bool = False
+    pending_email: str | None = None
 
 
 class LocaleUpdateRequest(BaseModel):
@@ -153,11 +165,16 @@ def _user_out(user: User) -> UserOut:
         created_at=to_utc_iso(user.created_at) if user.created_at else "",
         locale=user.locale or "zh-CN", is_admin=bool(user.is_admin),
         last_login_at=to_utc_iso(user.last_login_at) if user.last_login_at else None,
+        email_verified=user.email_verified_at is not None,
+        pending_email=user.pending_email,
     )
 
 
 @router.post("/register", response_model=UserOut)
-async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
+async def register(
+    body: RegisterRequest, background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
     username = validate_username(body.username)
     validate_new_password(body.password, username)
     # Avoid a long, held write transaction while bcrypt hashes the password.
@@ -203,6 +220,15 @@ async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
             await seed_user_providers(db, user.id)
         except Exception:
             pass
+        if mail_enabled():
+            # Persist the registered user and token before the background mail
+            # task starts; delivery errors must not undo a successful signup.
+            token = await request_mail_token(db, user, "email_verify")
+            if token is not None:
+                subject, text_body, html_body = verify_email_template(
+                    token, settings.EMAIL_VERIFY_TOKEN_HOURS, choose_locale(user))
+                await db.commit()
+                background_tasks.add_task(safe_send_mail, user.email, subject, text_body, html_body)
         return _user_out(user)
     except IntegrityError as exc:
         await db.rollback()
@@ -299,12 +325,102 @@ class ChangeEmailRequest(BaseModel):
     new_email: EmailStr
 
 
+class EmailResetRequest(BaseModel):
+    login: str
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str
+
+
+@router.post("/password-reset/request")
+async def request_password_reset(
+    body: EmailResetRequest, background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    if not mail_enabled():
+        raise HTTPException(400, "这个站点没有开启邮件找回，请联系管理员")
+    identifier = body.login.strip()
+    if not identifier or len(identifier) > 250:
+        return {"ok": True}
+    query = (
+        func.lower(User.email) == identifier.lower()
+        if "@" in identifier
+        else User.username_key == username_key(identifier)
+    )
+    await lock_account_writes(db)
+    user = await db.scalar(select(User).where(query, User.is_active.is_(True)))
+    # The exact same outward response must be returned for unknown and known
+    # accounts, rate limited users and SMTP failures.
+    if user:
+        token = await request_mail_token(db, user, "password_reset")
+        if token:
+            subject, text_body, html_body = password_reset_template(
+                token, settings.EMAIL_RESET_TOKEN_MINUTES, choose_locale(user))
+            await db.commit()
+            background_tasks.add_task(safe_send_mail, user.email, subject, text_body, html_body)
+    return {"ok": True}
+
+
+@router.post("/email/verify/send")
+async def send_email_verification(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    locale: str | None = Header(None, alias="X-Mnemox-Locale"),
+):
+    if not mail_enabled():
+        raise HTTPException(400, "这个站点没有开启邮件找回，请联系管理员")
+    await lock_account_writes(db)
+    user = await db.scalar(select(User).where(User.id == current_user.id).with_for_update())
+    if user.email_verified_at is not None and not user.pending_email:
+        raise HTTPException(400, "邮箱已经验证过了")
+    purpose = "email_change" if user.pending_email else "email_verify"
+    target = user.pending_email or user.email
+    token = await request_mail_token(db, user, purpose, target_email=target)
+    if token is None:
+        raise HTTPException(429, "发送太频繁，请稍后再试")
+    subject, text_body, html_body = verify_email_template(
+        token, settings.EMAIL_VERIFY_TOKEN_HOURS, choose_locale(user, locale),
+        change=purpose == "email_change")
+    await db.commit()
+    try:
+        await send_mail(target, subject, text_body, html_body)
+    except RuntimeError as exc:
+        raise HTTPException(503, "邮件暂时发送失败，请稍后重试") from exc
+    return {"ok": True}
+
+
+@router.post("/email/verify/confirm")
+async def confirm_email_verification(
+    body: VerifyEmailRequest, db: AsyncSession = Depends(get_db),
+):
+    outcome, user = await consume_email_token(db, body.token)
+    return {"status": outcome}
+
+
+@router.delete("/email/pending")
+async def cancel_pending_email(
+    db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    await lock_account_writes(db)
+    user = await db.get(User, int(current_user.id))
+    user.pending_email = None
+    await db.execute(update(AccountToken).where(
+        AccountToken.user_id == user.id,
+        AccountToken.purpose == "email_change",
+        AccountToken.used_at.is_(None),
+    ).values(used_at=utc_now_db()))
+    return {"ok": True}
+
+
 @router.post("/email/change")
 async def change_email(
-    body: ChangeEmailRequest, db: AsyncSession = Depends(get_db),
+    body: ChangeEmailRequest, background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    # U1's no-SMTP flow. U2 adds the email-verification pending path.
+    # The same serial lock is shared with token confirm/reset operations.
+    await lock_account_writes(db)
     user = await db.scalar(select(User).where(User.id == current_user.id).with_for_update())
     _ensure_login_not_throttled(user.username, user)
     if not await run_in_threadpool(verify_password, body.current_password, user.hashed_password):
@@ -315,7 +431,39 @@ async def change_email(
         raise HTTPException(400, "新邮箱和当前邮箱相同")
     if await db.scalar(select(User.id).where(func.lower(User.email) == new_email, User.id != user.id)):
         raise HTTPException(400, "这个邮箱无法使用")
+    if mail_enabled():
+        user.pending_email = new_email
+        token = await request_mail_token(db, user, "email_change", target_email=new_email)
+        if token is None:
+            raise HTTPException(429, "发送太频繁，请稍后再试")
+        await account_event(db, "email_change_requested",
+                            actor_id=int(user.id), target_id=int(user.id))
+        subject, text_body, html_body = verify_email_template(
+            token, settings.EMAIL_VERIFY_TOKEN_HOURS, choose_locale(user), change=True)
+        alert_subject, alert_text, alert_html = security_alert_template(
+            choose_locale(user), reason="email")
+        old_email = user.email
+        await db.commit()
+        # Protect the operation state even when SMTP is offline. New-address
+        # confirmation is not granted until that mailbox owner opens the link.
+        background_tasks.add_task(safe_send_mail, old_email, alert_subject, alert_text, alert_html)
+        try:
+            await send_mail(new_email, subject, text_body, html_body)
+        except RuntimeError as exc:
+            # A pending change is already persisted. When the new mailbox is
+            # unreachable, still notify the old address: the background task
+            # would otherwise never execute after an HTTP exception.
+            await safe_send_mail(old_email, alert_subject, alert_text, alert_html)
+            raise HTTPException(503, "邮件暂时发送失败，请稍后重试") from exc
+        return {"status": "pending", "user": _user_out(user)}
+    user.pending_email = None
+    user.email_verified_at = None
     user.email = new_email
+    await db.execute(update(AccountToken).where(
+        AccountToken.user_id == user.id,
+        AccountToken.purpose.in_(("email_change", "email_verify")),
+        AccountToken.used_at.is_(None),
+    ).values(used_at=utc_now_db()))
     await account_event(db, "email_changed", actor_id=int(user.id), target_id=int(user.id))
     try:
         await db.flush()
@@ -327,10 +475,11 @@ async def change_email(
 
 @router.post("/password")
 async def change_password(
-    body: ChangePasswordRequest, response: Response,
+    body: ChangePasswordRequest, response: Response, background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    await lock_account_writes(db)
     user = await db.scalar(select(User).where(User.id == current_user.id).with_for_update())
     _ensure_login_not_throttled(user.username, user)
     if not await run_in_threadpool(verify_password, body.current_password, user.hashed_password):
@@ -349,6 +498,10 @@ async def change_password(
         AccountToken.used_at.is_(None),
     ).values(used_at=utc_now_db()))
     await account_event(db, "password_changed", actor_id=int(user.id), target_id=int(user.id))
+    if mail_enabled():
+        subject, text_body, html_body = security_alert_template(choose_locale(user), reason="password")
+        await db.commit()
+        background_tasks.add_task(safe_send_mail, user.email, subject, text_body, html_body)
     _set_auth_cookie(response, create_access_token({
         "sub": str(user.id), "token_version": int(user.token_version)
     }))

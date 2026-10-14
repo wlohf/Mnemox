@@ -66,6 +66,8 @@ See the [deployment guide](docs/deployment.md) for public hosting, security and 
 
 **Forgot your password?** If your site has not configured email delivery, ask an administrator to create a one-time reset link in **Settings → User administration**. Administrators can run `python -m app.cli.accounts reset-link <username>` from the backend directory (or `docker compose exec backend python -m app.cli.accounts reset-link <username>` in Docker). Use `set-password <username>` to reset a password interactively on the server. Previous sessions are revoked after a password reset.
 
+**How do I enable password reset and email verification?** Email is optional. Configure SMTP_HOST, SMTP_FROM, and PUBLIC_BASE_URL, plus SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD, and SMTP_SECURITY (starttls, ssl, or none) as needed, then restart the backend. Without those three required settings, users can still obtain one-time password reset links from an administrator. Keep SMTP credentials out of version control. After setup, use **Settings → User administration → Email → Send test email** to check delivery.
+
 **Who is an administrator, and how is registration controlled?** On a fresh installation the first registered user becomes an administrator. On an existing installation **no user is automatically promoted**; use `python -m app.cli.accounts promote <username>` to explicitly designate one. Administrators can then manage users, invite codes, reset links, and open/invite-only/closed sign-ups in **Settings → User administration**. SMTP is not required for these functions.
 
 **Where is my data?** In your instance's database and volumes. You manage backups and access control; see [deployment](docs/deployment.md).

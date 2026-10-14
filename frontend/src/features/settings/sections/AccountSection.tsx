@@ -1,15 +1,18 @@
 import { useState } from 'react'
 import { Badge, Button, Dialog, Field, Input, Notice, toast } from '../../../ui'
 import { useAuthStore } from '../../../stores/authStore'
-import { changePassword, changeEmail } from '../../../services/authApi'
+import { changePassword, changeEmail, sendVerificationEmail, cancelPendingEmail, getMe } from '../../../services/authApi'
 import { clearSavedLogin } from '../../../services/desktopAuth'
 import { getApiErrorMessage } from '../../../services/apiClient'
 import { formatStamp } from '../../../lib/dates'
-import { tr } from '../../../i18n'
+import { tr, trf } from '../../../i18n'
+import { usePublicConfig } from '../../../app/useSourceCodeUrl'
 import { Group, Row, Rows } from '../SettingsDialog'
 
 export function AccountSection() {
   const user = useAuthStore(st => st.user)
+  const publicConfig = usePublicConfig()
+  const emailEnabled = publicConfig.data?.email_enabled === true
   const logout = useAuthStore(st => st.logout)
   const [editing, setEditing] = useState(false)
   const [emailEditing, setEmailEditing] = useState(false)
@@ -20,6 +23,35 @@ export function AccountSection() {
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [mailBusy, setMailBusy] = useState(false)
+
+  const reloadAccount = async () => {
+    const fresh = await getMe()
+    if (fresh) useAuthStore.setState({ user: fresh })
+  }
+
+  const resendVerification = async () => {
+    setMailBusy(true)
+    try {
+      await sendVerificationEmail()
+      toast.success(tr('验证邮件已发送，请检查邮箱。'))
+      await reloadAccount()
+    } catch (e) {
+      toast.error(getApiErrorMessage(e, '无法发送验证邮件'))
+    } finally { setMailBusy(false) }
+  }
+
+  const stopPendingEmail = async () => {
+    setMailBusy(true)
+    try {
+      await cancelPendingEmail()
+      await reloadAccount()
+      toast.success(tr('已取消邮箱修改'))
+    } catch (e) {
+      toast.error(getApiErrorMessage(e, '无法取消邮箱修改'))
+    } finally { setMailBusy(false) }
+  }
+
 
   const close = () => {
     setEditing(false)
@@ -34,11 +66,11 @@ export function AccountSection() {
     setSaving(true)
     try {
       const result = await changeEmail(emailPassword, newEmail)
+      useAuthStore.setState({ user: result.user })
       if (result.status === 'changed') {
-        useAuthStore.setState({ user: result.user })
         toast.success(tr('邮箱已修改'))
       } else {
-        toast.success(tr('验证邮件已发送，请检查新邮箱。'))
+        toast.success(trf('验证邮件已发到 {0}。点击邮件里的链接后，新邮箱才会生效。', [newEmail.trim()]))
       }
       setEmailEditing(false)
       setNewEmail('')
@@ -73,9 +105,22 @@ export function AccountSection() {
             <span>{user?.username} {user?.is_admin && <Badge>{tr('管理员')}</Badge>}</span>
           </Row>
           <Row label={tr('邮箱')}>
-            <span>{user?.email}</span>
+            <span>{user?.email} {emailEnabled &&
+              <Badge>{tr(user?.email_verified ? '已验证' : '未验证')}</Badge>}</span>
             <Button size="sm" onClick={() => { setError(''); setEmailEditing(true) }}>{tr('修改')}</Button>
           </Row>
+          {emailEnabled && !user?.email_verified && !user?.pending_email && (
+            <Row label={tr('验证邮箱')} hint={tr('邮箱还没有验证。验证后可以用邮件找回密码。')}>
+              <Button size="sm" loading={mailBusy} onClick={() => void resendVerification()}>{tr('发送验证邮件')}</Button>
+            </Row>
+          )}
+          {emailEnabled && user?.pending_email && (
+            <Row label={trf('待验证：{0}', [user.pending_email])}
+              hint={tr('点击新邮箱收到的链接，确认后才会更新。')}>
+              <Button size="sm" loading={mailBusy} onClick={() => void resendVerification()}>{tr('重新发送')}</Button>
+              <Button size="sm" variant="ghost" disabled={mailBusy} onClick={() => void stopPendingEmail()}>{tr('取消')}</Button>
+            </Row>
+          )}
           <Row label={tr('注册时间')}>{user?.created_at ? formatStamp(user.created_at) : '—'}</Row>
           <Row label={tr('最近登录')}>{user?.last_login_at ? formatStamp(user.last_login_at) : tr('从未登录')}</Row>
         </Rows>
@@ -99,7 +144,7 @@ export function AccountSection() {
         </Rows>
       </Group>
       <Dialog open={emailEditing} onOpenChange={v => !v && setEmailEditing(false)} title={tr('修改邮箱')}
-        description={tr('未配置邮件服务时，新邮箱会直接生效。')}
+        description={tr(emailEnabled ? '新邮箱验证完成后才会生效。' : '未配置邮件服务时，新邮箱会直接生效。')}
         footer={<>
           <Button onClick={() => setEmailEditing(false)}>{tr('取消')}</Button>
           <Button variant="primary" loading={saving} onClick={() => void saveEmail()}>{tr('保存')}</Button>

@@ -16,6 +16,8 @@ class User(Base):
     last_login_at = Column(DateTime)
     password_changed_at = Column(DateTime)
     invite_code_id = Column(Integer, ForeignKey("invite_codes.id", ondelete="SET NULL"))
+    email_verified_at = Column(DateTime)
+    pending_email = Column(String(200))
     locale = Column(String(10), nullable=False, default="zh-CN", server_default="zh-CN", comment="界面和后台任务语言")
     hashed_password = Column(String(200), nullable=False, comment="哈希密码")
     is_active = Column(Boolean, default=True, comment="是否激活")

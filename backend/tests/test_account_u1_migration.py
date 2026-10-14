@@ -20,7 +20,7 @@ class AccountMigrationTests(unittest.TestCase):
             with sqlite3.connect(path) as db:
                 db.execute("INSERT INTO users (username,email,hashed_password) VALUES (?,?,?)",
                            ("PersonX", "PERSONX@EXAMPLE.COM", "legacy-password-hash"))
-            command.upgrade(config, "head")
+            command.upgrade(config, "20261014_49")
             with sqlite3.connect(path) as db:
                 user = db.execute("SELECT username_key,email,is_admin FROM users WHERE username='PersonX'").fetchone()
                 self.assertEqual(user, ("personx", "personx@example.com", 0))
@@ -38,7 +38,7 @@ class AccountMigrationTests(unittest.TestCase):
                 db.execute("INSERT INTO users (username,email,hashed_password) VALUES (?,?,?)",
                            ("echo", "two@example.com", "legacy"))
             with self.assertRaisesRegex(RuntimeError, "conflicting user IDs"):
-                command.upgrade(config, "head")
+                command.upgrade(config, "20261014_49")
             with sqlite3.connect(path) as db:
                 cols = [row[1] for row in db.execute("PRAGMA table_info(users)")]
                 self.assertNotIn("username_key", cols)

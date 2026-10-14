@@ -10,6 +10,8 @@ export interface UserInfo {
   locale?: Locale
   is_admin?: boolean
   last_login_at?: string | null
+  email_verified?: boolean
+  pending_email?: string | null
 }
 
 /**
@@ -148,4 +150,37 @@ export async function changeEmail(currentPassword: string, newEmail: string): Pr
   return apiFetch('/api/auth/email/change', {
     method: 'POST', body: JSON.stringify({ current_password: currentPassword, new_email: newEmail }),
   })
+}
+
+export async function requestPasswordResetEmail(login: string): Promise<void> {
+  const res = await fetch('/api/auth/password-reset/request', {
+    method: 'POST', credentials: 'omit', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ login }),
+  })
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    throw new Error(extractErrorMessage(body, '无法发送重置邮件'))
+  }
+}
+
+export async function sendVerificationEmail(): Promise<void> {
+  await apiFetch('/api/auth/email/verify/send', { method: 'POST' })
+}
+
+export async function cancelPendingEmail(): Promise<void> {
+  await apiFetch('/api/auth/email/pending', { method: 'DELETE' })
+}
+
+export async function confirmVerificationEmail(token: string): Promise<{ status: 'verified' | 'changed' }> {
+  const res = await fetch('/api/auth/email/verify/confirm', {
+    method: 'POST', credentials: 'omit', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  })
+  if (!res.ok) {
+    const body = await res.json().catch(() => null)
+    throw new Error(extractErrorMessage(body, '链接无效或已过期'))
+  }
+  return await res.json()
 }

@@ -3,9 +3,9 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { Eye, EyeOff, Lock, Mail, UserRound } from 'lucide-react'
 import { Button, Checkbox, Field, Input, Notice, Segmented, Wordmark, toast } from '../../ui'
 import { useAuthStore } from '../../stores/authStore'
-import { register } from '../../services/authApi'
+import { register, requestPasswordResetEmail } from '../../services/authApi'
 import { clearSavedLogin, getSavedLogin, isDesktopAuthAvailable } from '../../services/desktopAuth'
-import { tr, useLocaleStore } from '../../i18n'
+import { tr, trf, useLocaleStore } from '../../i18n'
 import { usePublicConfig, useSourceCodeUrl } from '../../app/useSourceCodeUrl'
 import s from './login.module.css'
 
@@ -73,6 +73,10 @@ export function LoginPage() {
   const [loading, setLoading] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
+  const [recoverLogin, setRecoverLogin] = useState('')
+  const [recoverSent, setRecoverSent] = useState(false)
+  const [recoverBusy, setRecoverBusy] = useState(false)
+  const [recoverError, setRecoverError] = useState('')
   const locale = useLocaleStore(st => st.locale)
   const toggleLocale = useLocaleStore(st => st.toggleLocale)
 
@@ -167,6 +171,19 @@ export function LoginPage() {
     }
   }
 
+  const sendResetEmail = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!recoverLogin.trim()) { setRecoverError(tr('请输入用户名或邮箱')); return }
+    setRecoverError('')
+    setRecoverBusy(true)
+    try {
+      await requestPasswordResetEmail(recoverLogin.trim())
+      setRecoverSent(true)
+    } catch (error) {
+      setRecoverError(error instanceof Error ? error.message : tr('无法发送重置邮件'))
+    } finally { setRecoverBusy(false) }
+  }
+
   const clearSaved = async () => {
     try {
       await clearSavedLogin()
@@ -183,6 +200,8 @@ export function LoginPage() {
     setMode(m === 'register' && !canRegister ? 'login' : m)
     setErrors({})
     setFormError(null)
+    setRecoverSent(false)
+    setRecoverError('')
   }
 
   return (
@@ -252,7 +271,7 @@ export function LoginPage() {
             <p>不替你学，教你会学</p>
           </div>
           <h1 className={s.cardTitle}>{mode === 'recover' ? '找回密码' : mode === 'login' ? '欢迎回来' : '开始一段学习'}</h1>
-          <p className={s.cardLead}>{mode === 'recover' ? '联系站点管理员获取一次性重置密码链接。' : mode === 'login' ? '登录后继续你的学习闭环。' : '创建账号，数据只属于你。'}</p>
+          <p className={s.cardLead}>{mode === 'recover' ? tr(publicConfig.data?.email_enabled ? '填写用户名或邮箱，我们会发送一次性重置链接。' : '联系站点管理员获取一次性重置密码链接。') : mode === 'login' ? '登录后继续你的学习闭环。' : '创建账号，数据只属于你。'}</p>
 
           {mode !== 'recover' && <div className={s.switcher}>
             <Segmented
@@ -271,13 +290,31 @@ export function LoginPage() {
 
           {mode === 'recover' ? (
             <section className={s.form}>
-              <Notice tone="ink">{tr('请联系这个站点的管理员，为你生成一个重置密码的链接。')}</Notice>
-              <p>{tr('如果你就是管理员，在服务器上运行：')}</p>
-              <code style={{ display: 'block', padding: 12, border: '1px solid var(--mx-border)', overflowWrap: 'anywhere' }}>
-                python -m app.cli.accounts reset-link &lt;你的用户名&gt;
-              </code>
-              <Button variant="secondary" onClick={() => void navigator.clipboard?.writeText('python -m app.cli.accounts reset-link <你的用户名>')}>{tr('复制命令')}</Button>
-              <Button variant="primary" block onClick={() => switchMode('login')}>{tr('返回登录')}</Button>
+              {publicConfig.data?.email_enabled ? (
+                <form className={s.form} onSubmit={sendResetEmail}>
+                  <Field label={tr('用户名或邮箱')} htmlFor="recover-login">
+                    <Input id="recover-login" name="recover-login" autoComplete="username" size="lg"
+                      value={recoverLogin} onChange={e => setRecoverLogin(e.target.value)} required />
+                  </Field>
+                  {recoverSent && <Notice tone="success">{trf(
+                    '如果这个账号存在并且填写过邮箱，重置链接已经发出，{0} 分钟内有效。没收到的话，看看垃圾邮件。',
+                    [publicConfig.data.email_reset_minutes || 30],
+                  )}</Notice>}
+                  {recoverError && <Notice tone="danger" role="alert">{recoverError}</Notice>}
+                  <Button variant="primary" block type="submit" loading={recoverBusy}>{tr('发送重置邮件')}</Button>
+                  <p>{tr('收不到邮件？也可以请管理员为你生成重置链接。')}</p>
+                </form>
+              ) : (
+                <>
+                  <Notice tone="ink">{tr('请联系这个站点的管理员，为你生成一个重置密码的链接。')}</Notice>
+                  <p>{tr('如果你就是管理员，在服务器上运行：')}</p>
+                  <code style={{ display: 'block', padding: 12, border: '1px solid var(--mx-border)', overflowWrap: 'anywhere' }}>
+                    python -m app.cli.accounts reset-link &lt;你的用户名&gt;
+                  </code>
+                  <Button variant="secondary" onClick={() => void navigator.clipboard?.writeText('python -m app.cli.accounts reset-link <你的用户名>')}>{tr('复制命令')}</Button>
+                </>
+              )}
+              <Button variant="secondary" block onClick={() => switchMode('login')}>{tr('返回登录')}</Button>
             </section>
           ) : <form className={s.form} onSubmit={submit} noValidate>
             <Field label={tr(mode === 'login' ? '用户名或邮箱' : '用户名')} htmlFor={`${mode}-username`} error={errors.username}>
