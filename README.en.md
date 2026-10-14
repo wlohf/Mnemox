@@ -64,6 +64,10 @@ See the [deployment guide](docs/deployment.md) for public hosting, security and 
 
 **Do I need an API key?** Materials, planning, focus, review and demo data work without one. Native AI conversations require your own model key; the ChatGPT MCP workflow can reuse an existing ChatGPT experience.
 
+**Forgot your password?** If your site has not configured email delivery, ask an administrator to create a one-time reset link in **Settings → User administration**. Administrators can run `python -m app.cli.accounts reset-link <username>` from the backend directory (or `docker compose exec backend python -m app.cli.accounts reset-link <username>` in Docker). Use `set-password <username>` to reset a password interactively on the server. Previous sessions are revoked after a password reset.
+
+**Who is an administrator, and how is registration controlled?** On a fresh installation the first registered user becomes an administrator. On an existing installation **no user is automatically promoted**; use `python -m app.cli.accounts promote <username>` to explicitly designate one. Administrators can then manage users, invite codes, reset links, and open/invite-only/closed sign-ups in **Settings → User administration**. SMTP is not required for these functions.
+
 **Where is my data?** In your instance's database and volumes. You manage backups and access control; see [deployment](docs/deployment.md).
 
 **Why is no update available?** A private or unpublished repository might not expose the release manifest. Maieutor handles missing manifests quietly.

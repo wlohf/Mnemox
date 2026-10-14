@@ -1,7 +1,8 @@
 import { Suspense, lazy, type ReactNode } from 'react'
 import * as RDialog from '@radix-ui/react-dialog'
-import { Bell, Bot, Cpu, Link2, Palette, Quote, ScrollText, ServerCog, X } from 'lucide-react'
+import { Bell, Bot, Cpu, Link2, Palette, Quote, ScrollText, ServerCog, UserRound, ShieldCheck, X } from 'lucide-react'
 import { IconButton, Skeleton } from '../../ui'
+import { useAuthStore } from '../../stores/authStore'
 import { useShell, type SettingsSection } from '../../app/shell/shellStore'
 import overlay from '../../ui/overlays.module.css'
 import s from './settings.module.css'
@@ -12,15 +13,19 @@ const CoachSection = lazy(() => import('./sections/CoachSection').then(m => ({ d
 const PromptsSection = lazy(() => import('./sections/PromptsSection').then(m => ({ default: m.PromptsSection })))
 const MotivationSection = lazy(() => import('./sections/MotivationSection').then(m => ({ default: m.MotivationSection })))
 const SystemSection = lazy(() => import('./sections/SystemSection').then(m => ({ default: m.SystemSection })))
+const AccountSection = lazy(() => import('./sections/AccountSection').then(m => ({ default: m.AccountSection })))
+const AdminSection = lazy(() => import('./sections/AdminSection').then(m => ({ default: m.AdminSection })))
 const ConnectionsSection = lazy(() => import('./sections/ConnectionsSection').then(m => ({ default: m.ConnectionsSection })))
 
 const SECTIONS: Array<{ key: SettingsSection; label: string; icon: ReactNode; title: string; desc: string }> = [
+  { key: 'account', label: '账号', icon: <UserRound />, title: '账号', desc: '登录信息、密码，以及你的数据。' },
   { key: 'appearance', label: '外观', icon: <Palette />, title: '外观', desc: '主题与背景。浅色适合白天，深色适合夜里长时间学习。' },
   { key: 'ai', label: 'AI 模型', icon: <Cpu />, title: 'AI 模型与联网', desc: '配置模型供应商、各场景使用的模型，以及联网搜索。API Key 加密保存。' },
   { key: 'coach', label: '教练与提醒', icon: <Bell />, title: '教练与提醒', desc: '教练什么时候主动找你、通过什么方式、多频繁。' },
   { key: 'prompts', label: '提示词', icon: <ScrollText />, title: '提示词', desc: '每种学习场景都有独立的提示词。自定义之后会优先使用你的版本。' },
   { key: 'motivation', label: '激励语录', icon: <Quote />, title: '激励语录', desc: '「今天」页面和专注页面展示的那一句话。' },
   { key: 'connections', label: '已连接应用', icon: <Link2 />, title: '已连接的应用', desc: 'ChatGPT 等应用经你授权后，可以读取学习数据、同步聊天。断开后对方立即失去访问。' },
+  { key: 'admin', label: '用户管理', icon: <ShieldCheck />, title: '用户管理', desc: '这个站点的注册方式和用户。只有管理员能看到。' },
   { key: 'system', label: '系统与更新', icon: <ServerCog />, title: '系统与更新', desc: '版本、更新检查和通知。' },
 ]
 
@@ -29,8 +34,10 @@ export function SettingsDialog() {
   const section = useShell(st => st.settingsSection)
   const close = useShell(st => st.closeSettings)
   const arg = useShell(st => st.settingsArg)
+  const isAdmin = useAuthStore(st => Boolean(st.user?.is_admin))
+  const sections = SECTIONS.filter(x => x.key !== 'admin' || isAdmin)
   const go = (k: SettingsSection) => useShell.setState({ settingsSection: k })
-  const current = SECTIONS.find(x => x.key === section) ?? SECTIONS[0]
+  const current = sections.find(x => x.key === section) ?? sections[0]
 
   return (
     <RDialog.Root open={open} onOpenChange={v => !v && close()}>
@@ -39,7 +46,7 @@ export function SettingsDialog() {
         <RDialog.Content className={s.dialog} aria-describedby={undefined}>
           <nav className={s.nav} role="tablist" aria-label="设置分区" aria-orientation="vertical">
             <RDialog.Title className={s.navTitle}>设置</RDialog.Title>
-            {SECTIONS.map(x => (
+            {sections.map(x => (
               <button
                 key={x.key}
                 type="button"
@@ -79,6 +86,8 @@ export function SettingsDialog() {
                   </div>
                 }
               >
+                {current.key === 'account' && <AccountSection />}
+                {current.key === 'admin' && isAdmin && <AdminSection />}
                 {current.key === 'appearance' && <AppearanceSection />}
                 {current.key === 'ai' && <AISection />}
                 {current.key === 'coach' && <CoachSection />}

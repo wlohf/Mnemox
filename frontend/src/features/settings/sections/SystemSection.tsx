@@ -21,7 +21,6 @@ import {
 } from '../../../services/updateDisplay'
 import { getApiErrorMessage } from '../../../services/apiClient'
 import { formatStamp } from '../../../lib/dates'
-import { useAuthStore } from '../../../stores/authStore'
 import { useSourceCodeUrl } from '../../../app/useSourceCodeUrl'
 import { tr } from '../../../i18n'
 import { Group, Row, Rows, settingsStyles as s } from '../SettingsDialog'
@@ -149,13 +148,7 @@ export function SystemSection() {
               <a href={sourceCodeUrl} target="_blank" rel="noopener noreferrer">查看源代码（MIT）</a>
             </Row>
           )}
-          <Row label="退出所有设备" hint="让所有已登录设备重新登录；当前设备也会退出。">
-            <Button size="sm" variant="danger" onClick={() => {
-              if (window.confirm('确定退出所有设备？所有设备的登录状态都会失效。')) {
-                useAuthStore.getState().logout({ allDevices: true })
-              }
-            }}>退出所有设备</Button>
-          </Row>
+
         </Rows>
       </Group>
       <Group title="自动检查与通知">

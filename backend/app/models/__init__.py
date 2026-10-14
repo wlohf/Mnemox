@@ -1,5 +1,6 @@
 """数据模型"""
 from app.models.user import User  # noqa: F401
+from app.models.account import SystemSetting, InviteCode, AccountToken, AccountEvent  # noqa: F401
 from app.models.revoked_session_token import RevokedSessionToken  # noqa: F401
 from app.models.chat import ChatProject, ChatProjectMaterial, ChatConversation, ChatMessage, ChatToolCall, ChatActionDraft  # noqa: F401
 from app.models.external_chat import (  # noqa: F401

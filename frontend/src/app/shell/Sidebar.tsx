@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Command, LogOut, PanelLeft, RefreshCw, Rocket, Search, Settings, TriangleAlert } from 'lucide-react'
+import { Command, LogOut, PanelLeft, RefreshCw, Rocket, Search, Settings, TriangleAlert, UserRound } from 'lucide-react'
 import { IconButton, Kbd, Menu, ProgressRing, Tooltip, Wordmark } from '../../ui'
 import { useAuthStore } from '../../stores/authStore'
 import { usePomodoroStore } from '../../stores/pomodoroStore'
@@ -166,6 +166,7 @@ export function Sidebar({ ready, inert }: { ready: boolean; inert?: boolean }) {
             </button>
           }
           items={[
+            { key: 'account', label: '账号', icon: <UserRound />, onSelect: () => openSettings('account') },
             { key: 'settings', label: '设置', icon: <Settings />, hint: 'Ctrl ,', onSelect: () => openSettings('appearance') },
             { key: 'sync', label: '立即同步', icon: <RefreshCw />, onSelect: () => void syncEngine.syncAll({ retryFailed: true }) },
             { key: 'conflicts', label: '处理同步冲突', icon: <TriangleAlert />, onSelect: () => setConflictsOpen(true) },

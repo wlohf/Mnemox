@@ -8,6 +8,8 @@ export interface UserInfo {
   is_active: boolean
   created_at: string
   locale?: Locale
+  is_admin?: boolean
+  last_login_at?: string | null
 }
 
 /**
@@ -56,11 +58,12 @@ export async function register(
   username: string,
   email: string,
   password: string,
+  inviteCode?: string,
 ): Promise<UserInfo> {
   const res = await fetch('/api/auth/register', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, email, password }),
+    body: JSON.stringify({ username, email, password, invite_code: inviteCode || undefined }),
     credentials: 'same-origin',
   })
 
@@ -106,4 +109,43 @@ export async function logoutSession(expectedUserId?: number, allDevices = false)
     // The browser may already have an expired cookie; local logout should
     // still complete in that case.
   }
+}
+
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await apiFetch('/api/auth/password', {
+    method: 'POST',
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  })
+}
+
+export async function checkPasswordReset(token: string): Promise<{ valid: boolean; username?: string }> {
+  const res = await fetch('/api/auth/password-reset/check', {
+    method: 'POST',
+    credentials: 'omit',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  })
+  if (!res.ok) throw new Error('链接检查失败')
+  return res.json()
+}
+
+export async function confirmPasswordReset(token: string, password: string): Promise<void> {
+  const res = await fetch('/api/auth/password-reset/confirm', {
+    method: 'POST',
+    credentials: 'omit',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, new_password: password }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => null)
+    throw new Error(extractErrorMessage(err, '设置新密码失败'))
+  }
+}
+
+export async function changeEmail(currentPassword: string, newEmail: string): Promise<{ status: 'changed' | 'pending'; user: UserInfo }> {
+  return apiFetch('/api/auth/email/change', {
+    method: 'POST', body: JSON.stringify({ current_password: currentPassword, new_email: newEmail }),
+  })
 }

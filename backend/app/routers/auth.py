@@ -11,7 +11,7 @@ from jwt import InvalidTokenError
 from fastapi import APIRouter, Depends, HTTPException, Response, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr
-from sqlalchemy import select, or_, delete
+from sqlalchemy import select, or_, delete, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import (
@@ -28,6 +28,13 @@ from app.config import settings
 from app.database import get_db
 from app.models.user import User
 from app.models.revoked_session_token import RevokedSessionToken
+from app.models.account import AccountToken, InviteCode
+from app.services.account_service import (
+    validate_username, validate_new_password, username_key, invite_digest,
+    lock_account_writes, registration_mode, account_event, token_digest,
+    reset_password_by_token,
+)
+from sqlalchemy.exc import IntegrityError
 
 router = APIRouter()
 
@@ -116,6 +123,7 @@ class RegisterRequest(BaseModel):
     username: str
     email: EmailStr
     password: str
+    invite_code: str | None = None
 
 
 class TokenResponse(BaseModel):
@@ -130,71 +138,92 @@ class UserOut(BaseModel):
     is_active: bool
     created_at: str
     locale: Literal['zh-CN', 'en-US'] = 'zh-CN'
+    is_admin: bool = False
+    last_login_at: str | None = None
 
 
 class LocaleUpdateRequest(BaseModel):
     locale: Literal['zh-CN', 'en-US']
 
 
+def _user_out(user: User) -> UserOut:
+    return UserOut(
+        id=int(user.id), username=user.username, email=user.email,
+        is_active=bool(user.is_active),
+        created_at=to_utc_iso(user.created_at) if user.created_at else "",
+        locale=user.locale or "zh-CN", is_admin=bool(user.is_admin),
+        last_login_at=to_utc_iso(user.last_login_at) if user.last_login_at else None,
+    )
+
+
 @router.post("/register", response_model=UserOut)
 async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)):
-    username = body.username.strip()
-    if len(username) < 2 or len(username) > 50:
-        raise HTTPException(status_code=400, detail="用户名长度需在 2-50 之间")
-    if not _USERNAME_RE.match(username):
-        raise HTTPException(status_code=400, detail="用户名仅允许字母、数字、下划线和中文")
-    if len(body.password) < settings.AUTH_PASSWORD_MIN_LENGTH:
-        raise HTTPException(status_code=400, detail="密码不能小于系统要求的最小长度")
-    if not password_fits_bcrypt(body.password):
-        raise HTTPException(
-            status_code=400,
-            detail="密码 UTF-8 编码后不能超过 72 字节",
-        )
-    if username.casefold() in body.password.casefold():
-        raise HTTPException(status_code=400, detail="密码不能包含用户名")
-
-    result = await db.execute(
-        select(User).where(or_(User.username == username, User.email == body.email.lower()))
-    )
-    if result.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail="注册信息无法使用，请检查后重试")
-
-    user = User(
-        username=username,
-        email=body.email.lower(),
-        hashed_password=await run_in_threadpool(hash_password, body.password),
-    )
-    db.add(user)
-    await db.flush()
-    await db.refresh(user)
-
-    # Seed default AI providers for the new user
+    username = validate_username(body.username)
+    validate_new_password(body.password, username)
+    # Avoid a long, held write transaction while bcrypt hashes the password.
+    hashed = await run_in_threadpool(hash_password, body.password)
     try:
-        from app.routers.ai_settings import seed_user_providers
-        await seed_user_providers(db, user.id)
-    except Exception:
-        pass
-
-    return UserOut(
-        id=user.id,
-        username=user.username,
-        email=user.email,
-        is_active=user.is_active,
-        created_at=to_utc_iso(user.created_at) if user.created_at else "",
-        locale=user.locale or 'zh-CN',
-    )
+        await lock_account_writes(db)
+        first_user = not bool(await db.scalar(select(User.id).limit(1)))
+        mode, _ = await registration_mode(db)
+        if not first_user and mode == "closed":
+            raise HTTPException(403, "这个站点暂未开放注册，请联系管理员")
+        invite_id = None
+        if not first_user and mode == "invite":
+            normalized_code = re.sub(r"[\s-]", "", body.invite_code or "")
+            if len(normalized_code) != 12:
+                raise HTTPException(400, "邀请码无效或已用完")
+            invite = await db.scalar(select(InviteCode).where(
+                InviteCode.code_hash == invite_digest(normalized_code)
+            ).with_for_update())
+            now = utc_now_db()
+            if (not invite or invite.revoked_at or invite.expires_at <= now
+                    or invite.used_count >= invite.max_uses):
+                raise HTTPException(400, "邀请码无效或已用完")
+            invite.used_count += 1
+            invite_id = invite.id
+        existing = await db.scalar(select(User.id).where(or_(
+            User.username_key == username_key(username),
+            func.lower(User.email) == str(body.email).lower(),
+        )))
+        if existing:
+            raise HTTPException(400, "注册信息无法使用，请检查后重试")
+        user = User(
+            username=username, username_key=username_key(username),
+            email=str(body.email).lower(), hashed_password=hashed,
+            is_admin=first_user, invite_code_id=invite_id,
+        )
+        db.add(user)
+        await db.flush()
+        await db.refresh(user)
+        await account_event(db, "user_registered", target_id=int(user.id))
+        # Provider defaults are optional and must not invalidate registration.
+        try:
+            from app.routers.ai_settings import seed_user_providers
+            await seed_user_providers(db, user.id)
+        except Exception:
+            pass
+        return _user_out(user)
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(400, "注册信息无法使用，请检查后重试") from exc
 
 
 @router.post("/login", response_model=TokenResponse)
 async def login(response: Response, form: OAuth2PasswordRequestForm = Depends(), db: AsyncSession = Depends(get_db)):
     result = await db.execute(
-        select(User).where(User.username == form.username).with_for_update()
+        select(User).where(
+            func.lower(User.email) == form.username.strip().lower()
+            if "@" in form.username else User.username_key == username_key(form.username)
+        ).with_for_update()
     )
     user = result.scalar_one_or_none()
     _ensure_login_not_throttled(form.username, user)
     password_matches = user and await run_in_threadpool(verify_password, form.password, user.hashed_password)
-    if not password_matches:
-        if user:
+    if not password_matches or not user.is_active:
+        # Do not issue even a short-lived token to a disabled user, and never
+        # reveal whether a matched credential belongs to a disabled account.
+        if user and user.is_active:
             await _record_account_login_failure(db, user)
         else:
             _record_failed_login(form.username)
@@ -205,6 +234,7 @@ async def login(response: Response, form: OAuth2PasswordRequestForm = Depends(),
         )
     _clear_failed_logins(form.username)
     _clear_account_login_failures(user)
+    user.last_login_at = utc_now_db()
     token = create_access_token(data={"sub": str(user.id), "token_version": int(user.token_version or 0)})
     _set_auth_cookie(response, token)
     return TokenResponse(access_token=token)
@@ -254,16 +284,112 @@ async def logout_all(
     return {"ok": True}
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class ConfirmResetRequest(BaseModel):
+    token: str
+    new_password: str
+
+
+class ChangeEmailRequest(BaseModel):
+    current_password: str
+    new_email: EmailStr
+
+
+@router.post("/email/change")
+async def change_email(
+    body: ChangeEmailRequest, db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    # U1's no-SMTP flow. U2 adds the email-verification pending path.
+    user = await db.scalar(select(User).where(User.id == current_user.id).with_for_update())
+    _ensure_login_not_throttled(user.username, user)
+    if not await run_in_threadpool(verify_password, body.current_password, user.hashed_password):
+        await _record_account_login_failure(db, user)
+        raise HTTPException(400, "当前密码不正确")
+    new_email = str(body.new_email).strip().lower()
+    if user.email.lower() == new_email:
+        raise HTTPException(400, "新邮箱和当前邮箱相同")
+    if await db.scalar(select(User.id).where(func.lower(User.email) == new_email, User.id != user.id)):
+        raise HTTPException(400, "这个邮箱无法使用")
+    user.email = new_email
+    await account_event(db, "email_changed", actor_id=int(user.id), target_id=int(user.id))
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(400, "这个邮箱无法使用") from exc
+    return {"status": "changed", "user": _user_out(user)}
+
+
+@router.post("/password")
+async def change_password(
+    body: ChangePasswordRequest, response: Response,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    user = await db.scalar(select(User).where(User.id == current_user.id).with_for_update())
+    _ensure_login_not_throttled(user.username, user)
+    if not await run_in_threadpool(verify_password, body.current_password, user.hashed_password):
+        await _record_account_login_failure(db, user)
+        raise HTTPException(400, "当前密码不正确")
+    validate_new_password(body.new_password, user.username)
+    if await run_in_threadpool(verify_password, body.new_password, user.hashed_password):
+        raise HTTPException(400, "新密码不能和当前密码相同")
+    user.hashed_password = await run_in_threadpool(hash_password, body.new_password)
+    user.password_changed_at = utc_now_db()
+    user.token_version = int(user.token_version or 0) + 1
+    _clear_account_login_failures(user)
+    await db.execute(update(AccountToken).where(
+        AccountToken.user_id == user.id,
+        AccountToken.purpose == "password_reset",
+        AccountToken.used_at.is_(None),
+    ).values(used_at=utc_now_db()))
+    await account_event(db, "password_changed", actor_id=int(user.id), target_id=int(user.id))
+    _set_auth_cookie(response, create_access_token({
+        "sub": str(user.id), "token_version": int(user.token_version)
+    }))
+    return {"ok": True}
+
+
+class CheckResetRequest(BaseModel):
+    token: str
+
+
+@router.post("/password-reset/check")
+async def check_reset_token_post(body: CheckResetRequest, db: AsyncSession = Depends(get_db)):
+    # Body mode is preferred: reverse proxies may log GET query strings.
+    return await check_reset_token(body.token, db)
+
+
+@router.get("/password-reset/check")
+async def check_reset_token(token: str, db: AsyncSession = Depends(get_db)):
+    if not 20 <= len(token) <= 512:
+        return {"valid": False}
+    row = await db.scalar(select(AccountToken).where(
+        AccountToken.token_hash == token_digest(token),
+        AccountToken.purpose == "password_reset",
+        AccountToken.used_at.is_(None),
+        AccountToken.expires_at > utc_now_db(),
+    ))
+    if not row:
+        return {"valid": False}
+    user = await db.get(User, row.user_id)
+    return {"valid": True, "username": user.username} if user and user.is_active else {"valid": False}
+
+
+@router.post("/password-reset/confirm")
+async def confirm_password_reset(body: ConfirmResetRequest, db: AsyncSession = Depends(get_db)):
+    await reset_password_by_token(db, body.token, body.new_password)
+    return {"ok": True}
+
+
 @router.get("/me", response_model=UserOut)
 async def get_me(current_user: User = Depends(get_current_user)):
-    return UserOut(
-        id=current_user.id,
-        username=current_user.username,
-        email=current_user.email,
-        is_active=current_user.is_active,
-        created_at=to_utc_iso(current_user.created_at) if current_user.created_at else "",
-        locale=current_user.locale or 'zh-CN',
-    )
+    return _user_out(current_user)
 
 
 @router.put('/locale', response_model=UserOut)

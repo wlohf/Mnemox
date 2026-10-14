@@ -281,6 +281,9 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "change-me-in-production"
     AI_KEY_ENCRYPTION_SECRET: str = ""
     ACCESS_TOKEN_EXPIRE_HOURS: int = Field(default=168, ge=1, le=168)
+    REGISTRATION_MODE: Literal["open", "invite", "closed"] = "open"
+    ADMIN_RESET_LINK_HOURS: int = Field(default=24, ge=1, le=168)
+    ADMIN_SETUP_LINK_DAYS: int = Field(default=7, ge=1, le=30)
     AUTH_COOKIE_NAME: str = "mnemox_access_token"
     AUTH_PASSWORD_MIN_LENGTH: int = Field(default=12, ge=8, le=128)
     AUTH_ACCOUNT_MAX_FAILURES: int = Field(default=5, ge=3, le=20)

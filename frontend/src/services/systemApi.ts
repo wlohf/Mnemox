@@ -9,6 +9,8 @@ export interface PublicSystemConfig {
   ai_setup_guide_base_url?: string
   community_group_text?: string
   mcp_public_url?: string
+  registration_mode?: 'open' | 'invite' | 'closed'
+  first_user?: boolean
 }
 
 export async function getPublicSystemConfig(): Promise<PublicSystemConfig> {

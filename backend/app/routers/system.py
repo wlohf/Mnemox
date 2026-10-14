@@ -47,12 +47,18 @@ class PublicConfigOut(BaseModel):
     ai_setup_guide_base_url: str = ""
     community_group_text: str = ""
     mcp_public_url: str = ""
+    registration_mode: str = "open"
+    first_user: bool = False
 
 
 @router.get("/public-config", response_model=PublicConfigOut)
-async def public_config() -> PublicConfigOut:
-    """The public source code URL is available without an account."""
+async def public_config(db: AsyncSession = Depends(get_db)) -> PublicConfigOut:
+    """Public login controls are read-only and reveal no account identities."""
+    from app.services.account_service import registration_mode
+    mode, _ = await registration_mode(db)
+    first_user = not bool(await db.scalar(select(User.id).limit(1)))
     return PublicConfigOut(
+        registration_mode=mode, first_user=first_user,
         app_name="启问",
         source_code_url=settings.SOURCE_CODE_URL,
         license="MIT",

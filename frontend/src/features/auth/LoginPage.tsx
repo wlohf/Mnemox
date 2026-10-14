@@ -6,10 +6,10 @@ import { useAuthStore } from '../../stores/authStore'
 import { register } from '../../services/authApi'
 import { clearSavedLogin, getSavedLogin, isDesktopAuthAvailable } from '../../services/desktopAuth'
 import { tr, useLocaleStore } from '../../i18n'
-import { useSourceCodeUrl } from '../../app/useSourceCodeUrl'
+import { usePublicConfig, useSourceCodeUrl } from '../../app/useSourceCodeUrl'
 import s from './login.module.css'
 
-type Mode = 'login' | 'register'
+type Mode = 'login' | 'register' | 'recover'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -58,7 +58,14 @@ export function LoginPage() {
   const desktop = isDesktopAuthAvailable()
   const sourceCodeUrl = useSourceCodeUrl()
   const [mode, setMode] = useState<Mode>('login')
-  const [username, setUsername] = useState('')
+  const publicConfig = usePublicConfig()
+  const firstUser = publicConfig.data?.first_user === true
+  const registrationMode = publicConfig.data?.registration_mode || 'closed'
+  // A closed instance must not briefly expose an enabled registration form
+  // before public-config resolves (or when the request fails).
+  const canRegister = publicConfig.isSuccess && (firstUser || registrationMode !== 'closed')
+  const [username, setUsername] = useState(() => new URLSearchParams(window.location.search).get('username') || '')
+  const [invite, setInvite] = useState(() => new URLSearchParams(window.location.search).get('invite') || '')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [remember, setRemember] = useState(false)
@@ -75,6 +82,14 @@ export function LoginPage() {
   useEffect(() => {
     if (isAuthenticated) navigate(destination, { replace: true })
   }, [isAuthenticated, navigate, destination])
+
+  useEffect(() => {
+    const supplied = new URLSearchParams(location.search).get('invite')
+    if (supplied && canRegister) {
+      setInvite(supplied)
+      setMode('register')
+    }
+  }, [location.search, canRegister])
 
   // Desktop: prefill the saved login; auto-login if the learner asked for it.
   useEffect(() => {
@@ -109,6 +124,7 @@ export function LoginPage() {
     if (!name) next.username = '请输入用户名'
     else if (mode === 'register' && (name.length < 2 || name.length > 50)) next.username = '用户名长度需要在 2 到 50 个字符之间'
     if (mode === 'register') {
+      if (registrationMode === 'invite' && !firstUser && !invite.trim()) next.invite = '请输入邀请码'
       if (!email.trim()) next.email = '请输入邮箱'
       else if (!EMAIL_RE.test(email.trim())) next.email = '邮箱格式不正确'
     }
@@ -126,7 +142,7 @@ export function LoginPage() {
     try {
       if (mode === 'register') {
         try {
-          await register(username.trim(), email.trim(), password)
+          await register(username.trim(), email.trim(), password, invite.trim())
         } catch (err) {
           setFormError(err instanceof Error ? err.message : '注册失败')
           return
@@ -164,7 +180,7 @@ export function LoginPage() {
   }
 
   const switchMode = (m: Mode) => {
-    setMode(m)
+    setMode(m === 'register' && !canRegister ? 'login' : m)
     setErrors({})
     setFormError(null)
   }
@@ -235,24 +251,36 @@ export function LoginPage() {
             <Wordmark tile={26} />
             <p>不替你学，教你会学</p>
           </div>
-          <h1 className={s.cardTitle}>{mode === 'login' ? '欢迎回来' : '开始一段学习'}</h1>
-          <p className={s.cardLead}>{mode === 'login' ? '登录后继续你的学习闭环。' : '创建账号，数据只属于你。'}</p>
+          <h1 className={s.cardTitle}>{mode === 'recover' ? '找回密码' : mode === 'login' ? '欢迎回来' : '开始一段学习'}</h1>
+          <p className={s.cardLead}>{mode === 'recover' ? '联系站点管理员获取一次性重置密码链接。' : mode === 'login' ? '登录后继续你的学习闭环。' : '创建账号，数据只属于你。'}</p>
 
-          <div className={s.switcher}>
+          {mode !== 'recover' && <div className={s.switcher}>
             <Segmented
               block
               ariaLabel="登录或注册"
               value={mode}
               onChange={switchMode}
               options={[
-                { value: 'login', label: '登录' },
-                { value: 'register', label: '注册' },
+                { value: 'login', label: tr('登录') },
+                ...(canRegister ? [{ value: 'register' as const, label: tr('注册') }] : []),
               ]}
             />
-          </div>
+          </div>}
+          {firstUser && mode === 'register' && <Notice tone="ink">{tr('这是这个站点的第一个账号，它会成为管理员。')}</Notice>}
+          {registrationMode === 'closed' && !firstUser && <Notice tone="ink">{tr('这个站点暂未开放注册。')}</Notice>}
 
-          <form className={s.form} onSubmit={submit} noValidate>
-            <Field label="用户名" htmlFor={`${mode}-username`} error={errors.username}>
+          {mode === 'recover' ? (
+            <section className={s.form}>
+              <Notice tone="ink">{tr('请联系这个站点的管理员，为你生成一个重置密码的链接。')}</Notice>
+              <p>{tr('如果你就是管理员，在服务器上运行：')}</p>
+              <code style={{ display: 'block', padding: 12, border: '1px solid var(--mx-border)', overflowWrap: 'anywhere' }}>
+                python -m app.cli.accounts reset-link &lt;你的用户名&gt;
+              </code>
+              <Button variant="secondary" onClick={() => void navigator.clipboard?.writeText('python -m app.cli.accounts reset-link <你的用户名>')}>{tr('复制命令')}</Button>
+              <Button variant="primary" block onClick={() => switchMode('login')}>{tr('返回登录')}</Button>
+            </section>
+          ) : <form className={s.form} onSubmit={submit} noValidate>
+            <Field label={tr(mode === 'login' ? '用户名或邮箱' : '用户名')} htmlFor={`${mode}-username`} error={errors.username}>
               <Input
                 id={`${mode}-username`}
                 name="username"
@@ -280,6 +308,12 @@ export function LoginPage() {
                 />
               </Field>
             )}
+            {mode === 'register' && registrationMode === 'invite' && !firstUser && (
+              <Field label={tr('邀请码')} htmlFor="register-invite" error={errors.invite} hint={tr('向站点管理员索取。')}>
+                <Input id="register-invite" name="invite" autoComplete="off" value={invite}
+                  invalid={!!errors.invite} onChange={e => setInvite(e.target.value)} size="lg" />
+              </Field>
+            )}
             <Field
               label="密码"
               htmlFor={`${mode}-password`}
@@ -295,6 +329,9 @@ export function LoginPage() {
               />
             </Field>
 
+            {mode === 'login' && (
+              <button type="button" className={s.clearLink} style={{ alignSelf: 'flex-end' }} onClick={() => switchMode('recover')}>{tr('忘记密码？')}</button>
+            )}
             {mode === 'login' && desktop && (
               <div className={s.remember}>
                 <Checkbox
@@ -321,19 +358,19 @@ export function LoginPage() {
             <Button type="submit" variant="primary" size="lg" block loading={loading} className={s.submit}>
               {mode === 'login' ? '登录' : '创建账号'}
             </Button>
-          </form>
+          </form>}
 
-          <p className={s.foot}>
+          {mode !== 'recover' && <p className={s.foot}>
             {mode === 'login' ? (
               <>
-                还没有账号？ <button type="button" onClick={() => switchMode('register')}>注册一个</button>
+                {canRegister ? <>还没有账号？ <button type="button" onClick={() => switchMode('register')}>注册一个</button></> : '这个站点暂未开放注册。'}
               </>
             ) : (
               <>
                 已经有账号了？ <button type="button" onClick={() => switchMode('login')}>直接登录</button>
               </>
             )}
-          </p>
+          </p>}
           <p className={s.foot}>
             <a href="/privacy">隐私说明</a>
             {sourceCodeUrl && <> · <a href={sourceCodeUrl} target="_blank" rel="noopener noreferrer">源代码</a></>}

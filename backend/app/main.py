@@ -7,6 +7,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from contextlib import asynccontextmanager
 
+class RedactPasswordResetQuery(logging.Filter):
+    """Uvicorn access logs must not expose reset tokens in GET query strings."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        import re
+        args = record.args
+        # Uvicorn access uses (client, method, full_path, http_version, status).
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
+            if "/password-reset/check?" in args[2]:
+                redacted = re.sub(r"([?&]token=)[^&\s]*", r"\1[REDACTED]", args[2])
+                record.args = (*args[:2], redacted, *args[3:])
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(RedactPasswordResetQuery())
 logger = logging.getLogger(__name__)
 
 from app.config import settings
@@ -135,6 +150,13 @@ async def lifespan(app: FastAPI):
     logger.info("数据库初始化完成")
 
     from app.database import async_session_maker
+    from sqlalchemy import func, select
+    from app.models.user import User
+    async with async_session_maker() as _account_db:
+        _total = int(await _account_db.scalar(select(func.count()).select_from(User)) or 0)
+        if _total and not await _account_db.scalar(select(User.id).where(
+            User.is_admin.is_(True), User.is_active.is_(True)).limit(1)):
+            logger.warning("还没有管理员账号。运行 python -m app.cli.accounts promote <用户名> 指定一个。")
 
     outbox_worker = None
     agent_runtime_worker = None
@@ -506,6 +528,8 @@ from app.routers import sync as sync_router
 
 app.include_router(sync_router.router, prefix="/api/sync", tags=["离线同步"])
 app.include_router(auth.router, prefix="/api/auth", tags=["认证"])
+from app.routers import admin as account_admin
+app.include_router(account_admin.router, prefix="/api/admin", tags=["用户管理"])
 
 app.include_router(materials.router, prefix="/api/materials", tags=["资料管理"])
 app.include_router(pomodoro.router, prefix="/api/pomodoro", tags=["番茄钟"])

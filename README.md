@@ -64,6 +64,10 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 
 **必须配置 API Key 吗？** 资料、计划、专注、复习及示例数据不需要模型 Key。在启问里使用 AI 教练，需要自行配置模型服务；通过 ChatGPT MCP 可以复用已有的 ChatGPT 入口。
 
+**忘记密码怎么办？** 如果站点还没有配置邮件服务，请联系管理员在「设置 → 用户管理」生成一次性重置链接。管理员自己忘记密码时，在服务器的 backend 目录执行 `python -m app.cli.accounts reset-link <用户名>`；Docker 部署执行 `docker compose exec backend python -m app.cli.accounts reset-link <用户名>`，只把生成的链接发给本人。也可在服务器使用 `set-password <用户名>` 安全交互式设置。重置成功后所有旧登录会话失效。
+
+**怎样设置第一个管理员、管理注册？** 全新安装时首位注册用户自动成为管理员；**已有用户的实例不会自动提升任何人**，管理员需在服务器执行 `python -m app.cli.accounts promote <用户名>`。之后可在「设置 → 用户管理」选择开放注册、仅邀请码或关闭注册，并管理用户、邀请码及重置链接。无 SMTP 也能使用这些管理功能。
+
 **学习数据保存在哪里？** 自部署实例的数据保存在你配置的数据库和数据卷里。备份、安全和升级由部署者负责，详见 [部署文档](docs/deployment.md)。
 
 **新仓库还没有发布更新怎么办？** 应用会安静处理不可访问的更新清单，不影响其他功能。
