@@ -387,9 +387,20 @@ async def _collect_task_state(db: AsyncSession, user_id: int, today: date) -> di
         for g in goals_result.scalars().all()
     ]
 
+    # Do not interpret an empty pending list as "nothing planned" when the
+    # learner has already completed every task for today.
+    total_today, completed_today = (await db.execute(
+        select(func.count(Task.id),
+               func.count(Task.id).filter(Task.status == "completed"))
+        .join(Goal, Goal.id == Task.goal_id)
+        .where(Goal.user_id == user_id, Task.planned_date == today)
+    )).one()
+
     return {
         "active_goals": goals,
         "today_tasks": today_tasks,
+        "today_task_total_count": int(total_today or 0),
+        "today_completed_count": int(completed_today or 0),
         "overdue_tasks": overdue_tasks,
         "unscheduled_tasks": unscheduled_tasks,
         "upcoming_tasks": upcoming_tasks,
@@ -1120,6 +1131,20 @@ def _build_actions(context: dict[str, Any]) -> list[dict[str, Any]]:
                 "target": first,
             }
         )
+    elif (tasks.get("today_task_total_count", 0) > 0
+          and tasks.get("today_completed_count", 0) == tasks["today_task_total_count"]):
+        actions.append(
+            {
+                "id": "today_all_done",
+                "title": "今天的任务都完成了，做一次简短复盘",
+                "reason": "今天安排的任务已经全部完成，不再生成重复待办。",
+                "action_type": "reflect",
+                "priority": "medium",
+                "estimated_minutes": 5,
+                "route": "/plans",
+                "target": None,
+            }
+        )
     elif tasks["active_goals"]:
         actions.append(
             {
@@ -1391,6 +1416,8 @@ def _english_agent_action(action: dict[str, Any], context: dict[str, Any]) -> di
             "You have a task for today. A short focused session is more useful than replanning."),
         "make_today_minimum_plan": ("Plan one achievable step for today",
             "You have an active goal but no clear task today. Start with a small plan."),
+        "today_all_done": ("All today's tasks are done — make a quick reflection",
+            "You've completed today's scheduled tasks. No need to create duplicate work."),
         "weakness_drill": (f"Practice a weak area: {topic}",
             f"This topic appears {weak_count} times in your mistake records."),
         "reduce_distraction": ("Reduce distractions: try a 15-minute session",
@@ -1795,11 +1822,16 @@ def _sanitize_write_intent(raw: dict[str, Any] | None, message: str, today: date
             task_type = str(item.get("task_type") or "learn").strip()
             if task_type not in {"learn", "review", "practice", "summarize"}:
                 task_type = "learn"
+            try:
+                goal_id = int(item.get("goal_id") or (plan or {}).get("goal_id") or 0)
+            except (TypeError, ValueError):
+                goal_id = 0
             items.append({
                 "title": title,
                 "description": _compact_text(item.get("description") or "由对话 Agent 根据你的自然语言计划加入每日计划。", 800),
                 "task_type": task_type,
                 "planned_date": planned.isoformat(),
+                **({"goal_id": goal_id} if goal_id > 0 else {}),
             })
         if not items:
             items = _extract_plan_items(message, today)
@@ -1856,7 +1888,7 @@ async def _detect_agent_write_intent(db: AsyncSession, user_id: int, message: st
     prompt = (
         "判断用户是否在请求你写入学习系统数据。只在用户明确要求记录、保存、创建、添加、安排时返回写入意图；"
         "普通提问、讨论、解释、聊天必须返回 none。\n"
-        "支持三类写入：create_note（笔记/灵感/想法）、add_daily_plan_items（只加入当天/指定日期计划）、create_goal_tasks（创建目标与任务）。\n"
+        "支持三类写入：create_note（笔记/灵感/想法）、add_daily_plan_items（用户确认后创建正式任务并同步计划文档）、create_goal_tasks（创建目标与任务）。\n"
         "如果用户说“今天的任务/计划/待办是...”，优先返回 add_daily_plan_items，而不是 create_goal_tasks。\n"
         "note_type 只能使用 general|idea|method|summary|question|resource。\n"
         "输出严格 JSON，不要 Markdown：\n"
@@ -2025,44 +2057,171 @@ async def execute_agent_write_draft(db: AsyncSession, user_id: int, intent: str,
         }
 
     if intent == "add_daily_plan_items":
-        plan_date = str(draft.get("date") or (await user_today(db, user_id)).isoformat())[:10]
+        # Confirmed coach plans create actual Tasks; Markdown is only a view.
+        # This whole operation is in the caller's transaction so a failed
+        # plan update cannot leave behind orphaned tasks.
         from app.utils.mutation_lock import lock_user_mutation
         from app.services.plan_integrity_service import save_plan, render_plan
+        from app.services.learning_event_service import record_learning_event
         from types import SimpleNamespace
+
         await lock_user_mutation(db, user_id)
-        result = await db.execute(select(DailyPlan).where(DailyPlan.user_id == user_id, DailyPlan.date == plan_date))
-        row = result.scalar_one_or_none()
-        existing_content = await render_plan(db, row) if row else ""
-        existing_lines = [re.sub(r"^[-*]\s*\[[ xX]\]\s*", "", line).strip() for line in existing_content.splitlines()]
-        existing_lines = [re.sub(r"^[📖📝⚠️❌✅💡\s]+", "", line).strip() for line in existing_lines if line.strip()]
-        created_items: list[dict[str, Any]] = []
-        skipped_items: list[dict[str, Any]] = []
-        for item in (draft.get("items") if isinstance(draft.get("items"), list) else [])[:12]:
-            if not isinstance(item, dict):
+        today = await user_today(db, user_id)
+        locale = await user_locale(db, user_id)
+        raw_items = (draft.get("items") if isinstance(draft.get("items"), list) else [])[:12]
+        request_items = []
+        for raw in raw_items:
+            if not isinstance(raw, dict):
                 continue
-            title = _compact_text(item.get("title"), 120)
+            title = _compact_text(raw.get("title"), 120)
+            # Markdown checklist markers have a defined meaning. The user's
+            # draft title cannot supply an alternate forged task ID.
+            title = re.sub(r"<!--.*?-->", "", title, flags=re.S).replace("\n", " ").strip()
             if not title:
                 continue
-            if bool(item.get("duplicate")) or any(_similar_text(title, line) for line in existing_lines):
-                skipped_items.append({"title": title, "reason": "duplicate"})
+            planned = _parse_agent_date(raw.get("planned_date") or draft.get("date"), today)
+            task_type = str(raw.get("task_type") or "learn")
+            if task_type not in {"learn", "review", "practice", "summarize"}:
+                task_type = "learn"
+            goal_id = raw.get("goal_id") or draft.get("goal_id")
+            try:
+                goal_id = int(goal_id) if goal_id is not None else None
+            except (TypeError, ValueError) as exc:
+                raise ValueError("目标 ID 无效") from exc
+            request_items.append({
+                "title": title,
+                "description": _compact_text(raw.get("description") or "", 800),
+                "task_type": task_type, "planned_date": planned,
+                "goal_id": goal_id, "duplicate": bool(raw.get("duplicate")),
+            })
+
+        days = {item["planned_date"] for item in request_items}
+        existing_tasks = (await db.scalars(
+            select(Task).join(Goal, Goal.id == Task.goal_id).where(
+                Goal.user_id == user_id, Task.planned_date.in_(days)
+            )
+        )).all() if days else []
+        seen = {
+            (t.planned_date, _normalize_match_text(t.title))
+            for t in existing_tasks
+        }
+        plan_rows = {}
+        for day in sorted(days):
+            row = await db.scalar(select(DailyPlan).where(
+                DailyPlan.user_id == user_id, DailyPlan.date == day.isoformat()
+            ))
+            plan_rows[day] = row
+
+        goals = (await db.scalars(select(Goal).where(
+            Goal.user_id == user_id, Goal.status == "active"
+        ).order_by(Goal.updated_at.desc(), Goal.id.desc()))).all()
+        owned_goals = {int(g.id): g for g in goals}
+        chosen_goal = goals[0] if goals else None
+        day_to_lines: dict[date, list[str]] = {}
+        created_items: list[dict[str, Any]] = []
+        skipped_items: list[dict[str, Any]] = []
+        for item in request_items:
+            key = (item["planned_date"], _normalize_match_text(item["title"]))
+            if item["duplicate"] or key in seen:
+                skipped_items.append({"title": item["title"], "reason": "duplicate"})
                 continue
-            task_type = str(item.get("task_type") or "learn")
-            emoji = "📖" if task_type == "review" else "✍️" if task_type == "practice" else "🧠" if task_type == "summarize" else "📝"
-            line = f"- [ ] {emoji} {title}"
-            existing_lines.append(title)
-            created_items.append({"title": title, "line": line, "task_type": task_type})
-        if row is None:
-            content = f"# {plan_date} 学习计划\n" + "\n".join(item["line"] for item in created_items)
-        else:
-            suffix = "\n" if existing_content and not existing_content.endswith("\n") else ""
-            content = existing_content + suffix + "\n".join(item["line"] for item in created_items)
-        row = await save_plan(db, SimpleNamespace(id=user_id), plan_date, content, row.version if row else 0)
+            if item["goal_id"] is not None:
+                owner_goal = owned_goals.get(item["goal_id"])
+                if owner_goal is None:
+                    raise ValueError("目标不存在或不属于当前用户")
+            else:
+                owner_goal = chosen_goal
+            if owner_goal is None:
+                owner_goal = Goal(
+                    user_id=user_id,
+                    title="Daily plan" if locale == "en-US" else "日常安排",
+                    description="Tasks confirmed from the daily Coach plan." if locale == "en-US"
+                      else "教练确认后加入的日常任务。",
+                    status="active",
+                )
+                db.add(owner_goal)
+                await db.flush()
+                chosen_goal = owner_goal
+                owned_goals[int(owner_goal.id)] = owner_goal
+
+            task = Task(
+                goal_id=owner_goal.id, title=item["title"],
+                description=item["description"],
+                planned_date=item["planned_date"],
+                task_type=item["task_type"], status="pending",
+            )
+            db.add(task)
+            await db.flush()
+            await db.refresh(task)
+            seen.add(key)
+            marker = f"<!-- task:{task.id}:v{task.sync_version} -->"
+            safe_title = item["title"].replace("\r", " ").replace("\n", " ")
+            checkline = f"- [ ] {safe_title} {marker}"
+            day_to_lines.setdefault(item["planned_date"], []).append(checkline)
+            created_items.append({
+                "id": task.id, "title": task.title,
+                "goal_id": owner_goal.id, "task_type": task.task_type,
+                "planned_date": item["planned_date"].isoformat(), "line": checkline,
+            })
+            await record_learning_event(
+                db, user_id, "task.created", source="agent_service",
+                payload={"title": task.title, "planned_date": item["planned_date"].isoformat()},
+                goal_id=int(task.goal_id), task_id=int(task.id),
+                dedupe_key=f"task.created:{task.id}",
+            )
+
+        # Bring the plan documents up to date, without clobbering the user's
+        # notes or checkmarks. Existing same-text checkboxes are linked instead
+        # of copied, preserving the previous written text.
+        updated_plans = []
+        for day, new_lines in day_to_lines.items():
+            row = plan_rows[day]
+            content = await render_plan(db, row) if row else ""
+            all_lines = content.splitlines()
+            for fresh in new_lines:
+                # A human-written checklist may already have the same label
+                # but no linked Task; turn it into a marked task in place.
+                marker_id = re.search(r"<!-- task:(\d+):v\d+ -->", fresh)
+                task_title = next(
+                    (it["title"] for it in created_items if str(it["id"]) == marker_id.group(1)), ""
+                ) if marker_id else ""
+                replaced = False
+                for line_index, old in enumerate(all_lines):
+                    if re.match(r"^\s*[-*]\s+\[[ xX]\]", old) and "<!-- task:" not in old:
+                        text = re.sub(r"^\s*[-*]\s+\[[ xX]\]\s*", "", old)
+                        if _normalize_match_text(text) == _normalize_match_text(task_title):
+                            all_lines[line_index] = old.rstrip() + " " + "<!--" + fresh.split("<!--", 1)[1]
+                            replaced = True
+                            break
+                if not replaced:
+                    all_lines.append(fresh)
+            content = "\n".join(all_lines).strip()
+            if not content.startswith("#"):
+                header = "Study plan" if locale == "en-US" else "学习计划"
+                content = f"# {day.isoformat()} {header}\n" + content
+            row = await save_plan(
+                db, SimpleNamespace(id=user_id), day.isoformat(), content,
+                row.version if row else 0,
+            )
+            updated_plans.append({"id": row.id, "date": day.isoformat(), "route": "/plans"})
+
+        primary_date = str(draft.get("date") or (request_items[0]["planned_date"].isoformat()
+                                              if request_items else today.isoformat()))[:10]
+        first_plan = next((p for p in updated_plans if p["date"] == primary_date),
+                          updated_plans[0] if updated_plans else
+                          {"id": None, "date": primary_date, "route": "/plans"})
         return {
             "status": "created" if created_items else "skipped_duplicate",
             "intent": intent,
-            "created": {"plan": {"id": row.id, "date": row.date, "route": "/plans"}, "items": created_items, "skipped_items": skipped_items},
+            "created": {"plan": first_plan, "plans": updated_plans,
+                        "items": created_items, "skipped_items": skipped_items},
             "route": "/plans",
-            "message": f"已加入 {len(created_items)} 条到 {plan_date} 计划，跳过 {len(skipped_items)} 条重复项。",
+            "message": (
+                f"Added {len(created_items)} tasks to the {primary_date} plan; "
+                f"skipped {len(skipped_items)} duplicates."
+                if locale == "en-US"
+                else f"已加入 {len(created_items)} 条到 {primary_date} 计划，跳过 {len(skipped_items)} 条重复项。"
+            ),
         }
 
     if intent != "create_goal_tasks":

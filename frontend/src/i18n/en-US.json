@@ -2865,5 +2865,8 @@
   "管理员请到账号设置注销自己的账号": "Administrators must delete their own account from Account settings.",
   "账号不存在": "Account not found.",
   "账号已停用": "Account disabled.",
-  "返回启问": "Back to Maieutor"
+  "返回启问": "Back to Maieutor",
+  "备忘（不计入任务完成数）": "Notes (not counted as completed tasks)",
+  "写一条备忘（不计入任务），回车确认": "Write a note (not a task), press Enter",
+  "新备忘": "New note"
 }
