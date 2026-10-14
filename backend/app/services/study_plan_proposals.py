@@ -81,7 +81,7 @@ async def _matching_goal(db: AsyncSession, user_id: int, material_id: int):
 def _proposal_payload(material, chapters, options, goal=None) -> dict:
     return {
         "material_title":material.title,
-        "goal_title":("学习：" + material.title),
+        "goal_title":(goal.title if goal else "学习：" + material.title),
         "recommended_key":next((o.key for o in options if o.recommended),
                                options[0].key),
         "options":[o.to_dict() for o in options],
@@ -150,7 +150,7 @@ async def create_material_proposal(
     outline_revision=chapter_snapshot(chapters)
     content_hash=_content_revision(material)
     payload=_proposal_payload(material,unplanned,options,goal)
-    if locale=="en-US":
+    if locale=="en-US" and goal is None:
         payload["goal_title"]="Study: "+material.title
     existing = await db.scalar(select(StudyPlanProposal).where(
         StudyPlanProposal.user_id==int(user_id),
@@ -354,6 +354,14 @@ async def confirm_plan(
         goal=await db.get(Goal,row.goal_id)
         if not goal:
             raise PlanConflict("PROPOSAL_STALE","目标已不存在")
+        if goal.title != decision["goal_title"]:
+            goal.title = decision["goal_title"]
+            await record_learning_event(
+                db, user_id, "goal.updated", source="plan_proposals",
+                payload={"title": goal.title, "reason": "confirmed_study_plan"},
+                material_id=material.id, goal_id=int(goal.id),
+                dedupe_key=f"goal.updated:plan_proposal:{row.id}",
+            )
     else:
         goal=Goal(
             user_id=user_id,material_id=material.id,
@@ -436,3 +444,83 @@ async def dismiss_plan(db: AsyncSession, user_id: int, proposal_id: int) -> dict
     row.decided_at = utc_now_db()
     await db.flush()
     return proposal_dict(row)
+
+
+async def create_goal_plan_proposal(
+    db: AsyncSession, user_id: int, goal_id: int,
+) -> tuple[str, StudyPlanProposal | None, dict | None]:
+    """D1 draft for an EXISTING active material-bound goal.
+
+    Unlike the legacy /goals/{id}/plan, this never updates the goal, plan
+    cadence or tasks. A confirmed preview is the only write boundary.
+    """
+    await lock_user_mutation(db, user_id)
+    goal = await db.scalar(select(Goal).where(
+        Goal.id == int(goal_id), Goal.user_id == int(user_id),
+        Goal.status == 'active',
+    ))
+    if goal is None:
+        raise HTTPException(404, '目标不存在或不可用')
+    if goal.material_id is None:
+        raise HTTPException(422, '没有绑定资料的目标请手动添加任务')
+    material, chapters = await _load_source(db, user_id, int(goal.material_id))
+    if not chapters:
+        return 'no_chapters', None, None
+    previous = (await db.scalars(select(Task).where(
+        Task.goal_id == goal.id,
+    ).order_by(Task.planned_date, Task.id))).all()
+    planned = {int(task.chapter_id) for task in previous if task.chapter_id}
+    unplanned = [ch for ch in chapters if int(ch.id) not in planned]
+    next_task = next(({'id': int(task.id), 'title': task.title,
+                       'planned_date': task.planned_date.isoformat()
+                       if task.planned_date else None}
+                      for task in previous if task.status != 'completed'), None)
+    if not unplanned:
+        return 'already_planned', None, {'goal_id':goal.id,'next_task': next_task}
+    today = await user_today(db, int(user_id))
+    locale = await db.scalar(select(User.locale).where(User.id == int(user_id))) or 'zh-CN'
+    try:
+        options = default_options(unplanned, today, locale=locale)
+    except PlanBuildError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    payload = _proposal_payload(material, unplanned, options, goal)
+    payload['goal_title'] = goal.title
+    revision = chapter_snapshot(chapters)
+    source_hash = _content_revision(material)
+    pending = await db.scalar(select(StudyPlanProposal).where(
+        StudyPlanProposal.user_id == int(user_id),
+        StudyPlanProposal.goal_id == int(goal_id),
+        StudyPlanProposal.source == 'goal_replan',
+        StudyPlanProposal.status == 'pending',
+    ).order_by(StudyPlanProposal.id.desc()))
+    if pending is not None and pending.expires_at < utc_now_db():
+        pending.status = 'expired'
+        pending = None
+        await db.flush()
+    if pending is not None:
+        if (pending.goal_sync_version != goal.sync_version
+                or pending.outline_revision != revision
+                or pending.material_content_hash != source_hash
+                or [item['id'] for item in pending.payload.get('chapters', [])]
+                    != [int(ch.id) for ch in unplanned]):
+            pending.payload = payload
+            pending.revision += 1
+            pending.decision = None
+            pending.preview_hash = None
+            pending.outline_revision = revision
+            pending.material_content_hash = source_hash
+            pending.goal_sync_version = goal.sync_version
+            await db.flush()
+        return 'pending', pending, None
+    row = StudyPlanProposal(
+        user_id=int(user_id), source='goal_replan',
+        material_id=int(material.id), goal_id=int(goal.id),
+        revision=1, status='pending', payload=payload,
+        material_content_hash=source_hash, outline_revision=revision,
+        goal_sync_version=goal.sync_version,
+        created_at=utc_now_db(), expires_at=utc_now_db() + timedelta(days=7),
+    )
+    db.add(row)
+    await db.flush()
+    await db.refresh(row)
+    return 'pending', row, None

@@ -211,5 +211,6 @@
   "今天已完成 {n} 个任务": "Tasks completed today: {n}",
   "找到 {n} 条相关笔记": "Related notes found: {n}",
   "找到 {n} 条相关错题": "Related mistakes found: {n}",
-  "根据活跃目标、任务状态和最近学习快照综合选择": "Chosen using the active goal, task status and recent learning records."
+  "根据活跃目标、任务状态和最近学习快照综合选择": "Chosen using the active goal, task status and recent learning records.",
+  "计划参数无效": "Invalid plan settings."
 }

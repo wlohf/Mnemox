@@ -91,6 +91,9 @@ export async function listDailyTasks(day: string): Promise<GoalTaskItem[]> {
 export interface GoalPlanGenerationResult {
   goal_id: number
   generated_tasks: number
+  status?: string
+  proposal?: { id: number; status: string } | null
+  next_task?: { id: number; title: string; planned_date?: string | null } | null
   plan_set?: boolean
   week_start?: string
   tasks?: unknown[]

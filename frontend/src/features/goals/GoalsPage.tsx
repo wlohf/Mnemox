@@ -40,6 +40,7 @@ import { useSyncStatus } from '../../sync/useSyncStatus'
 import { usePageChrome } from '../../app/shell/shellStore'
 import { qk } from '../../app/queryClient'
 import { EvalDialog, GoalDialog, PlanDialog, TaskDialog } from './GoalDialogs'
+import { PlanProposalSheet } from '../learning/PlanProposalSheet'
 import {
   buildTaskTree,
   deadlineLabel,
@@ -72,6 +73,7 @@ export function GoalsPage() {
   const [goalDialog, setGoalDialog] = useState<{ goal: OfflineGoalItem | null } | null>(null)
   const [taskDialog, setTaskDialog] = useState<{ mode: 'task' | 'milestone'; task?: OfflineGoalTaskItem; parentId?: number | null } | null>(null)
   const [planOpen, setPlanOpen] = useState(false)
+  const [planProposalId, setPlanProposalId] = useState<number | null>(null)
   const [evalTask, setEvalTask] = useState<OfflineGoalTaskItem | null>(null)
   const [removingGoal, setRemovingGoal] = useState<OfflineGoalItem | null>(null)
   const [removingTask, setRemovingTask] = useState<OfflineGoalTaskItem | null>(null)
@@ -352,7 +354,17 @@ export function GoalsPage() {
         open={planOpen}
         onOpenChange={setPlanOpen}
         goal={selected}
+        onProposal={setPlanProposalId}
         onDone={() => {
+          void syncEngine.syncAll()
+          invalidateToday(qc)
+        }}
+      />
+      <PlanProposalSheet
+        key={planProposalId ?? 'none'}
+        proposalId={planProposalId}
+        onClose={() => setPlanProposalId(null)}
+        onConfirmed={() => {
           void syncEngine.syncAll()
           invalidateToday(qc)
         }}

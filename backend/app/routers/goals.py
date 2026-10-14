@@ -672,36 +672,20 @@ async def create_goal_plan(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """设定学习计划并生成本周任务"""
-    # Verify goal ownership
-    goal_result = await db.execute(select(Goal).where(Goal.id == goal_id, Goal.user_id == current_user.id))
-    goal = goal_result.scalar_one_or_none()
-    if not goal:
-        raise HTTPException(status_code=404, detail="目标不存在")
-
-    # Validate chapter if provided
-    if body.current_chapter_id:
-        await _ensure_user_chapter(db, body.current_chapter_id, int(current_user.id))
-
-    # Update goal with plan settings
-    from datetime import date
-    today = await user_today(db, int(current_user.id))
-    goal.plan_total_days = body.total_days
-    goal.plan_current_chapter_id = body.current_chapter_id
-    goal.plan_study_days_per_week = body.study_days_per_week
-    goal.plan_start_date = today
-    goal.plan_last_generated_week = today
-
-    await db.flush()
-
-    # Generate this week's tasks
-    tasks = await _generate_weekly_tasks(goal, db, today)
-
+    """D1: no bulk task or Goal writes before a reviewed proposal."""
+    if not 1 <= body.total_days <= 365 or not 1 <= body.study_days_per_week <= 7:
+        raise HTTPException(status_code=422, detail='计划参数无效')
+    from app.services.study_plan_proposals import create_goal_plan_proposal
+    status, proposal, result = await create_goal_plan_proposal(
+        db, int(current_user.id), goal_id,
+    )
     return {
-        "goal_id": goal.id,
-        "plan_set": True,
-        "generated_tasks": len(tasks),
-        "tasks": tasks,
+        'goal_id': goal_id,
+        'status': status,
+        'generated_tasks': 0,
+        'proposal': {'id': int(proposal.id), 'status': proposal.status}
+                    if proposal else None,
+        'next_task': result.get('next_task') if result else None,
     }
 
 

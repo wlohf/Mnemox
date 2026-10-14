@@ -170,6 +170,120 @@ class PlanProposalHttpTests(unittest.IsolatedAsyncioTestCase):
         preview=await self.preview(pid)
         self.assertEqual(preview.status_code,409,preview.text)
 
+    async def test_existing_goal_plan_only_prepares_proposal_until_confirmation(self):
+        async with self.factory.begin() as db:
+            goal=Goal(user_id=self.user,material_id=self.material_id,
+                      title='My existing goal',status='active')
+            db.add(goal)
+            await db.flush()
+            goal_id=goal.id
+        post=await self.client.post(f'/api/goals/{goal_id}/plan',
+                                   json={'total_days':14,'study_days_per_week':5},
+                                   headers=self.headers)
+        self.assertEqual(post.status_code,200,post.text)
+        self.assertEqual(post.json()['status'],'pending')
+        self.assertEqual(post.json()['generated_tasks'],0)
+        pid=post.json()['proposal']['id']
+        self.assertEqual(await self.counts(),(1,0))
+        read=await self.client.get(f'/api/plan-proposals/{pid}',headers=self.headers)
+        self.assertEqual(read.status_code,200,read.text)
+        self.assertEqual(read.json()['source'],'goal_replan')
+        self.assertEqual(read.json()['goal_id'],goal_id)
+        preview=await self.preview(pid,weekdays=[0,2,4])
+        self.assertEqual(preview.status_code,200,preview.text)
+        self.assertEqual(await self.counts(),(1,0))
+        create=await self.client.post(f'/api/plan-proposals/{pid}/confirm',
+            json={'revision':preview.json()['revision'],
+                  'preview_hash':preview.json()['preview_hash']},
+            headers={**self.headers,'Idempotency-Key':str(uuid.uuid4())})
+        self.assertEqual(create.status_code,200,create.text)
+        self.assertEqual(create.json()['goal_id'],goal_id)
+        self.assertEqual(await self.counts(),(1,3))
+        redundant=await self.client.post(f'/api/goals/{goal_id}/plan',
+            json={'total_days':14,'study_days_per_week':5},headers=self.headers)
+        self.assertEqual(redundant.status_code,200,redundant.text)
+        self.assertEqual(redundant.json()['status'],'already_planned')
+        self.assertEqual(await self.counts(),(1,3))
+
+    async def test_goal_plan_cannot_rename_existing_goal_before_user_confirms(self):
+        async with self.factory.begin() as db:
+            goal=Goal(user_id=self.user,material_id=self.material_id,
+                      title='Original title',status='active')
+            db.add(goal);await db.flush();gid=goal.id
+        start=await self.client.post(f'/api/goals/{gid}/plan',
+            json={'total_days':14,'study_days_per_week':5},headers=self.headers)
+        self.assertEqual(start.status_code,200,start.text)
+        pid=start.json()['proposal']['id']
+        preview=await self.preview(pid,goal_title='Renamed with confirmation')
+        self.assertEqual(preview.status_code,200,preview.text)
+        async with self.factory() as db:
+            pending=await db.get(Goal,gid)
+            self.assertEqual(pending.title,'Original title')
+            self.assertIsNone(pending.plan_weekdays)
+        done=await self.client.post(f'/api/plan-proposals/{pid}/confirm',
+            json={'revision':preview.json()['revision'],
+                  'preview_hash':preview.json()['preview_hash']},
+            headers={**self.headers,'Idempotency-Key':str(uuid.uuid4())})
+        self.assertEqual(done.status_code,200,done.text)
+        self.assertEqual(done.json()['goal']['title'],'Renamed with confirmation')
+        async with self.factory() as db:
+            goal=await db.get(Goal,gid)
+            self.assertEqual(goal.title,'Renamed with confirmation')
+            self.assertEqual(goal.plan_weekdays,'0,1,2,3,4')
+
+    async def test_goal_replan_only_proposes_chapters_without_tasks(self):
+        async with self.factory.begin() as db:
+            goal=Goal(user_id=self.user,material_id=self.material_id,
+                      title='Partial book',status='active')
+            db.add(goal);await db.flush();gid=goal.id
+            first=await db.scalar(select(Chapter).where(
+                Chapter.material_id==self.material_id).order_by(Chapter.order_index))
+            db.add(Task(goal_id=gid,chapter_id=first.id,
+                        title='Already planned',status='pending'))
+        post=await self.client.post(f'/api/goals/{gid}/plan',
+            json={'total_days':14,'study_days_per_week':5},headers=self.headers)
+        self.assertEqual(post.status_code,200,post.text)
+        pid=post.json()['proposal']['id']
+        read=await self.client.get(f'/api/plan-proposals/{pid}',headers=self.headers)
+        self.assertEqual(read.status_code,200,read.text)
+        titles=[chapter['title'] for chapter in read.json()['payload']['chapters']]
+        self.assertEqual(titles,['B','C'])
+        self.assertEqual(await self.counts(),(1,1))
+        preview=await self.preview(pid)
+        self.assertEqual(preview.status_code,200,preview.text)
+        self.assertEqual(len(preview.json()['tasks']),2)
+
+    async def test_goal_plan_fails_for_foreign_goal_before_it_can_make_a_draft(self):
+        async with self.factory.begin() as db:
+            other_goal=Goal(user_id=self.other,material_id=self.material_id,
+                            title='Not mine',status='active')
+            db.add(other_goal);await db.flush(); gid=other_goal.id
+        response=await self.client.post(f'/api/goals/{gid}/plan',
+            json={'total_days':14,'study_days_per_week':5},headers=self.headers)
+        self.assertEqual(response.status_code,404,response.text)
+        async with self.factory() as db:
+            self.assertEqual(int(await db.scalar(select(func.count(StudyPlanProposal.id)))) ,0)
+
+    async def test_change_existing_goal_after_preview_blocks_late_confirm(self):
+        async with self.factory.begin() as db:
+            goal=Goal(user_id=self.user,material_id=self.material_id,
+                      title='My goal',status='active')
+            db.add(goal);await db.flush();gid=goal.id
+        ready=await self.client.post(f'/api/goals/{gid}/plan',
+            json={'total_days':14,'study_days_per_week':5},headers=self.headers)
+        pid=ready.json()['proposal']['id']
+        checked=await self.preview(pid)
+        self.assertEqual(checked.status_code,200,checked.text)
+        async with self.factory.begin() as db:
+            changed=await db.get(Goal,gid)
+            changed.title='Goal updated in another tab'
+        try_it=await self.client.post(f'/api/plan-proposals/{pid}/confirm',
+            json={'revision':checked.json()['revision'],
+                  'preview_hash':checked.json()['preview_hash']},
+            headers={**self.headers,'Idempotency-Key':str(uuid.uuid4())})
+        self.assertEqual(try_it.status_code,409,try_it.text)
+        self.assertEqual(await self.counts(),(1,0))
+
     async def test_dismiss_disables_preview_and_confirm(self):
         _,pid=await self.create()
         removed=await self.client.post(f'/api/plan-proposals/{pid}/dismiss',headers=self.headers)
