@@ -27,6 +27,7 @@ from app.services.coach_time_service import local_day_utc_bounds
 from app.services.user_today import user_today
 from app.services.task_completion import complete_task
 from app.services.review_due_count import count_due_reviews, due_reviews_where
+from app.services.material_learning_analysis import analyze_material
 from app.utils.sync import flush_sync_mutation
 from app.utils.utc import utc_now_db, to_db_utc
 
@@ -175,72 +176,6 @@ async def _sync_chapters_from_structure(material_id: int, chapters: List[dict], 
             created += 1
     await db.flush()
     return created
-
-
-async def _auto_create_goal_and_tasks(material_id: int, db: AsyncSession, *, user_id: int) -> tuple:
-    """Auto-create one Goal per material + one Task per chapter (type='learn'), skipping duplicates.
-    Returns (goal_id, created_task_count).
-    """
-    mat_result = await db.execute(
-        select(Material).where(Material.id == material_id, Material.user_id == user_id)
-    )
-    material = mat_result.scalar_one_or_none()
-    if not material:
-        return (None, 0)
-
-    # Check for existing active goal for this material
-    goal_query = select(Goal).where(
-        Goal.material_id == material_id,
-        Goal.status == "active",
-        Goal.user_id == user_id,
-    )
-    goal_result = await db.execute(goal_query)
-    goal = goal_result.scalar_one_or_none()
-    if not goal:
-        goal = Goal(
-            user_id=user_id,
-            material_id=material_id,
-            title=f"学习目标：{material.title}",
-            description="由学习流程自动生成",
-            target_level="80%",
-            status="active",
-        )
-        db.add(goal)
-        await db.flush()
-        await db.refresh(goal)
-
-    # Get chapters for this material
-    chapter_result = await db.execute(
-        select(Chapter).where(Chapter.material_id == material_id).order_by(Chapter.order_index)
-    )
-    chapters = chapter_result.scalars().all()
-
-    # Get existing task titles for this goal to skip duplicates
-    task_result = await db.execute(select(Task).where(Task.goal_id == goal.id))
-    existing_tasks = task_result.scalars().all()
-    existing_chapter_ids = {t.chapter_id for t in existing_tasks if t.chapter_id is not None}
-
-    created = 0
-    today = await user_today(db, user_id)
-    for idx, ch in enumerate(chapters):
-        if ch.id in existing_chapter_ids:
-            continue
-        task = Task(
-            goal_id=goal.id,
-            chapter_id=ch.id,
-            title=f"学习：{ch.title}",
-            description=f"学习《{material.title}》中的「{ch.title}」章节",
-            task_type="learn",
-            status="pending",
-            planned_date=today.fromordinal(today.toordinal() + idx),
-        )
-        db.add(task)
-        created += 1
-
-    if created:
-        await db.flush()
-
-    return (goal.id, created)
 
 
 def _safe_parse_json(raw: str) -> Optional[dict]:
@@ -426,77 +361,36 @@ async def batch_start_learning_pipeline(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Batch learning pipeline: analyze multiple materials and auto-create goals/tasks for each."""
+    """Recognize chapters and offer drafts; never create a Goal or Task."""
     if not body.material_ids:
         raise HTTPException(status_code=400, detail="material_ids 不能为空")
     if len(body.material_ids) > 20:
         raise HTTPException(status_code=400, detail="单次批量学习最多 20 份资料")
-
+    uid = int(current_user.id)
     results = []
-    total_tasks = 0
-
-    for mid in body.material_ids:
-        # Verify ownership
-        mat_result = await db.execute(
-            select(Material).where(Material.id == mid, Material.user_id == current_user.id)
-        )
-        material = mat_result.scalar_one_or_none()
-        if not material:
-            results.append({
-                "material_id": mid,
-                "material_title": None,
-                "error": "资料不存在或无权访问",
-                "goal_id": None,
-                "auto_created_tasks": 0,
-                "tasks": [],
-            })
+    for material_id in dict.fromkeys(body.material_ids):
+        material = await db.scalar(select(Material).where(
+            Material.id == material_id, Material.user_id == uid,
+        ))
+        if material is None:
+            results.append({"material_id": material_id,
+                            "error": "资料不存在或无权访问", "proposal": None})
             continue
-
+        title = material.title
         try:
-            analysis = await analyze_material_for_progress(mid, db, current_user)
-
-            tasks_out = []
-            if analysis.get("goal_id"):
-                task_result = await db.execute(
-                    select(Task).where(Task.goal_id == analysis["goal_id"]).order_by(Task.planned_date)
-                )
-                tasks = task_result.scalars().all()
-                tasks_out = [
-                    {
-                        "id": t.id,
-                        "title": t.title,
-                        "task_type": t.task_type,
-                        "status": t.status,
-                        "planned_date": t.planned_date.isoformat() if t.planned_date else None,
-                    }
-                    for t in tasks
-                ]
-
-            auto_created = int(analysis.get("auto_created_tasks", 0))
-            total_tasks += auto_created
-            results.append({
-                "material_id": mid,
-                "material_title": material.title,
-                "goal_id": analysis.get("goal_id"),
-                "auto_created_tasks": auto_created,
-                "tasks": tasks_out,
-            })
-        except Exception as e:
-            results.append({
-                "material_id": mid,
-                "material_title": material.title,
-                "error": redact_sensitive_text(e),
-                "goal_id": None,
-                "auto_created_tasks": 0,
-                "tasks": [],
-            })
-
-    await db.commit()
-
-    return {
-        "results": results,
-        "total_tasks": total_tasks,
-    }
+            item = await analyze_material(db, uid, material_id)
+            results.append({**item, "material_title": title})
+            # One material per transaction; next item releases its read
+            # snapshot before performing potentially slow AI operations.
+            await db.commit()
+        except HTTPException:
+            await db.rollback()
+            raise
+        except Exception as exc:
+            await db.rollback()
+            results.append({"material_id": material_id, "material_title": title,
+                            "error": redact_sensitive_text(exc), "proposal": None})
+    return {"results": results, "total_tasks": 0}
 
 
 @router.post("/materials/{material_id}/analyze")
@@ -505,97 +399,8 @@ async def analyze_material_for_progress(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    mat_result = await db.execute(
-        select(Material).where(Material.id == material_id, Material.user_id == current_user.id)
-    )
-    material = mat_result.scalar_one_or_none()
-    if not material:
-        raise HTTPException(status_code=404, detail="资料不存在")
-
-    fallback = _heuristic_profile(material)
-    is_textbook = bool(fallback["is_textbook"])
-    confidence = float(fallback["confidence"])
-    chapters: List[dict] = []
-
-    prompt = (
-        "你是学习资料结构化助手。请判断资料是否教材型，并提取章节学习地图。"
-        "只输出 JSON："
-        "{\"is_textbook\":true/false,\"confidence\":0~1,\"chapters\":[{\"title\":\"...\",\"key_points\":[...],\"question_types\":[...]}]}\n"
-        "要求：chapters 最多 20 条，key_points 和 question_types 各最多 8 条。\n"
-        + wrap_untrusted_context(
-            "资料内容",
-            f"标题：{material.title}\n内容片段：{(material.content or '')[:6000]}",
-            source=f"material:{material.id}",
-        )
-    )
-
-    try:
-        provider = await AIProviderFactory.create_provider(
-            db=db,
-            scenario="material_analyze",
-            user_id=current_user.id,
-        )
-        raw = await provider.chat(
-            messages=[{"role": "user", "content": prompt}],
-            system_prompt="你是结构化分析器，只输出 JSON。\n" + language_instruction(await user_locale(db,int(current_user.id))),
-            temperature=0.1,
-        )
-        obj = _safe_parse_json(raw) or {}
-        is_textbook = bool(obj.get("is_textbook", is_textbook))
-        confidence = float(obj.get("confidence", confidence) or confidence)
-        chapters = _safe_parse_json_list(raw)
-    except Exception:
-        chapters = []
-
-    structure_obj = {
-        "material_id": material_id,
-        "is_textbook": is_textbook,
-        "confidence": round(max(0.0, min(1.0, confidence)), 2),
-        "chapters": chapters,
-    }
-
-    profile = await _upsert_material_profile(
-        material_id=material_id,
-        is_textbook=is_textbook,
-        confidence=confidence,
-        structure_obj=structure_obj,
-        source="ai",
-        db=db,
-    )
-
-    created_chapters = 0
-    if is_textbook and chapters:
-        created_chapters = await _sync_chapters_from_structure(material_id, chapters, db)
-
-    # 概念图谱：把分析产出的 key_points 直接入图（零额外 LLM 成本，失败不阻塞分析）
-    ingested_concepts = 0
-    if chapters:
-        try:
-            from app.services.concept_service import ingest_structure_concepts
-
-            ingested_concepts = await ingest_structure_concepts(
-                db, int(current_user.id), material_id, chapters
-            )
-        except Exception as exc:
-            logger.warning(
-                "概念入图失败 material_id=%s err=%s",
-                material_id,
-                safe_exception_summary(exc),
-            )
-
-    # Auto-create goal and tasks for the material
-    goal_id, auto_tasks = await _auto_create_goal_and_tasks(material_id, db, user_id=current_user.id)
-
-    return {
-        "material_id": material_id,
-        "is_textbook": bool(profile.is_textbook),
-        "confidence": float(profile.confidence or 0.0),
-        "created_chapters": created_chapters,
-        "chapter_count": len(chapters),
-        "ingested_concepts": ingested_concepts,
-        "goal_id": goal_id,
-        "auto_created_tasks": auto_tasks,
-    }
+    """LP4 deterministic source analysis; Goal/Task writes require D1 confirm."""
+    return await analyze_material(db, int(current_user.id), material_id)
 
 
 @router.post("/materials/{material_id}/start-learning")
@@ -604,34 +409,8 @@ async def start_learning_pipeline(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Composite pipeline: analyze material + auto-create goals/tasks.
-    Returns summary with goal_id and task list.
-    """
-    # Run analysis (which also auto-creates goals/tasks)
-    analysis = await analyze_material_for_progress(material_id, db, current_user)
-
-    # Fetch created tasks for this material's goal
-    tasks_out = []
-    if analysis.get("goal_id"):
-        task_result = await db.execute(
-            select(Task).where(Task.goal_id == analysis["goal_id"]).order_by(Task.planned_date)
-        )
-        tasks = task_result.scalars().all()
-        tasks_out = [
-            {
-                "id": t.id,
-                "title": t.title,
-                "task_type": t.task_type,
-                "status": t.status,
-                "planned_date": t.planned_date.isoformat() if t.planned_date else None,
-            }
-            for t in tasks
-        ]
-
-    return {
-        **analysis,
-        "tasks": tasks_out,
-    }
+    """Return selectable, user-confirmable study plan; never create tasks."""
+    return await analyze_material(db, int(current_user.id), material_id)
 
 
 @router.put("/materials/{material_id}/classification")
