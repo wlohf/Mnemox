@@ -286,6 +286,10 @@ async def preview_plan(
         raise PlanConflict("PROPOSAL_NOT_PENDING", f"方案状态为 {proposal_dict(row)['status']}")
     if revision!=row.revision:
         raise PlanConflict("PROPOSAL_REVISION_CHANGED","方案预览已更新")
+    from app.services.progress_plan_proposals import SOURCES, preview_progress_plan
+    if row.source in SOURCES:
+        return await preview_progress_plan(db, user_id, row,
+                                           option_key, adjustments, revision)
     _,chapters=await _verified_source(db,user_id,row)
     today=await user_today(db,user_id)
     locale=await db.scalar(select(User.locale).where(
@@ -323,6 +327,9 @@ async def confirm_plan(
             or row.preview_hash!=preview_hash or not row.decision):
         raise PlanConflict("PROPOSAL_PREVIEW_MISMATCH","请先查看并确认最新方案")
     material,chapters=await _verified_source(db,user_id,row)
+    from app.services.progress_plan_proposals import SOURCES, confirm_progress_plan
+    if row.source in SOURCES:
+        return await confirm_progress_plan(db, user_id, row, material)
     today=await user_today(db,user_id)
     locale=await db.scalar(select(User.locale).where(
         User.id==user_id,

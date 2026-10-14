@@ -55,7 +55,8 @@ class MaterialClassificationRequest(BaseModel):
 
 
 class GenerateTasksRequest(BaseModel):
-    material_id: int
+    # The path is authoritative; a redundant body material_id is optional.
+    material_id: Optional[int] = None
     question_types: Optional[List[str]] = None
     days: int = 7
 
@@ -858,38 +859,6 @@ async def get_material_learning_plan(
     }
 
 
-async def _ensure_goal_for_material(material_id: int, db: AsyncSession, *, user_id: int) -> Goal:
-    goal_query = select(Goal).where(
-        Goal.material_id == material_id,
-        Goal.status == "active",
-        Goal.user_id == user_id,
-    )
-    goal_result = await db.execute(goal_query)
-    goal = goal_result.scalar_one_or_none()
-    if goal:
-        return goal
-
-    # 资料归属校验：避免为他人资料创建目标或读取他人章节
-    mat_query = select(Material).where(Material.id == material_id, Material.user_id == user_id)
-    mat_result = await db.execute(mat_query)
-    material = mat_result.scalar_one_or_none()
-    if not material:
-        raise HTTPException(status_code=404, detail="资料不存在")
-
-    goal = Goal(
-        user_id=user_id,
-        material_id=material_id,
-        title=f"学习目标：{material.title}",
-        description="由进度引擎自动生成",
-        target_level="80%",
-        status="active",
-    )
-    db.add(goal)
-    await db.flush()
-    await db.refresh(goal)
-    return goal
-
-
 @router.post("/progress-engine/materials/{material_id}/generate-training-tasks")
 async def generate_training_tasks(
     material_id: int,
@@ -897,33 +866,32 @@ async def generate_training_tasks(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    """Suggest a training task batch, creating neither Goals nor Tasks."""
+    from app.services.progress_plan_proposals import prepare_bulk_tasks
+    user_id = int(current_user.id)
     plan = await get_material_learning_plan(material_id, db, current_user)
-    goal = await _ensure_goal_for_material(material_id, db, user_id=current_user.id)
-
-    selected_types = set((body.question_types if body and body.question_types else []))
-    created = 0
-    for pack in plan["training_pack"]:
-        q_type = str(pack.get("question_type", "unknown"))
-        if selected_types and q_type not in selected_types:
+    types = set(body.question_types if body and body.question_types else [])
+    today = await user_today(db, user_id)
+    en = await user_locale(db, user_id) == "en-US"
+    desired = []
+    for item in plan['training_pack']:
+        kind = str(item.get('question_type', 'unknown'))
+        if types and kind not in types:
             continue
-        title = f"题型训练：{q_type}（{pack.get('suggest_count', 5)}题）"
-        task = Task(
-            goal_id=goal.id,
-            title=title,
-            description=f"建议训练数量：{pack.get('suggest_count', 5)}；当前错题：{pack.get('wrong', 0)}",
-            task_type="practice",
-            status="pending",
-            planned_date=await user_today(db, current_user.id),
-        )
-        db.add(task)
-        created += 1
-
-    await db.flush()
-    return {
-        "material_id": material_id,
-        "goal_id": goal.id,
-        "created_task_count": created,
-    }
+        amount = item.get('suggest_count', 5)
+        wrong = item.get('wrong', 0)
+        desired.append({
+            'title': (f"Practice {kind}: {amount} questions" if en
+                      else f"题型训练：{kind}（{amount}题）"),
+            'description': (f"Suggested: {amount} questions; mistakes: {wrong}"
+                            if en else f"建议训练数量：{amount}；当前错题：{wrong}"),
+            'task_type': 'practice', 'planned_date': today.isoformat(),
+        })
+    # Drop the read snapshot before the serialized write. On SQLite two
+    # concurrent read-then-UPDATES would otherwise contend upgrading locks.
+    await db.rollback()
+    return await prepare_bulk_tasks(db, user_id, material_id,
+                                    'training_tasks', desired)
 
 
 @router.post("/progress-engine/materials/{material_id}/generate-7day-plan")
@@ -933,44 +901,31 @@ async def generate_7day_plan(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    """Show the exact 7-day batch for approval; no automatic Goals/Tasks."""
+    from app.services.progress_plan_proposals import prepare_bulk_tasks
+    user_id = int(current_user.id)
     plan = await get_material_learning_plan(material_id, db, current_user)
-    goal = await _ensure_goal_for_material(material_id, db, user_id=current_user.id)
-
-    chapter_path = plan["chapter_path"]
-    if not chapter_path:
-        return {
-            "material_id": material_id,
-            "goal_id": goal.id,
-            "created_task_count": 0,
-            "detail": "无章节数据可排期",
-        }
-
-    created = 0
-    today = await user_today(db, current_user.id)
-    for i in range(days):
-        target = chapter_path[i % len(chapter_path)]
-        title = f"第{i+1}天：学习 {target['chapter_title']}"
-        desc = f"掌握度 {int(target['mastery_level'])}%；建议先处理该章节高频错题"
-        db.add(
-            Task(
-                goal_id=goal.id,
-                chapter_id=target["chapter_id"],
-                title=title,
-                description=desc,
-                task_type="learn",
-                planned_date=today.fromordinal(today.toordinal() + i),
-                status="pending",
-            )
-        )
-        created += 1
-
-    await db.flush()
-    return {
-        "material_id": material_id,
-        "goal_id": goal.id,
-        "created_task_count": created,
-        "days": days,
-    }
+    path = plan['chapter_path']
+    today = await user_today(db, user_id)
+    en = await user_locale(db, user_id) == "en-US"
+    desired = []
+    for i in range(days if path else 0):
+        chapter = path[i % len(path)]
+        level = int(chapter['mastery_level'])
+        desired.append({
+            'title': (f"Day {i+1}: Study {chapter['chapter_title']}" if en
+                      else f"第{i+1}天：学习 {chapter['chapter_title']}"),
+            'description': (
+                f"Current mastery estimate {level}%; start with frequently missed questions"
+                if en else f"掌握度 {level}%；建议先处理该章节高频错题"
+            ),
+            'chapter_id': chapter['chapter_id'], 'task_type': 'learn',
+            'planned_date': date.fromordinal(today.toordinal() + i).isoformat(),
+        })
+    await db.rollback()
+    result = await prepare_bulk_tasks(db, user_id, material_id,
+                                      'seven_day', desired)
+    return {**result, 'days': days}
 
 
 @router.post("/progress-engine/materials/{material_id}/adaptive-replan")
@@ -980,104 +935,14 @@ async def adaptive_replan(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """根据近期学习表现动态重排任务优先级与日期。"""
+    """Preview each old/new Task date. Confirm is a separate versioned write."""
+    from app.services.progress_plan_proposals import prepare_reschedule
     days = max(3, min(14, int(body.days or 7)))
-    focus_mode = body.focus_mode if body.focus_mode in ("balanced", "weak_first", "output_first") else "balanced"
-
-    goal = await _ensure_goal_for_material(material_id, db, user_id=current_user.id)
-
-    # 当前资料的章节与薄弱度
-    chapter_result = await db.execute(select(Chapter).where(Chapter.material_id == material_id))
-    chapters = chapter_result.scalars().all()
-    chapter_ids = {c.id for c in chapters}
-    chapter_level = {c.id: float(c.mastery_level or 0.0) for c in chapters}
-
-    # 统计错题压力（按章节）
-    q_result = await db.execute(
-        select(Question).where(Question.user_id == current_user.id)
-    )
-    questions = q_result.scalars().all()
-    q_map = {q.id: q for q in questions}
-    wrong_result = await db.execute(
-        select(WrongQuestion).where(WrongQuestion.user_id == current_user.id)
-    )
-    wrongs = wrong_result.scalars().all()
-    wrong_pressure: Dict[int, int] = {cid: 0 for cid in chapter_ids}
-    for w in wrongs:
-        q = q_map.get(w.question_id)
-        if not q or q.chapter_id not in chapter_ids:
-            continue
-        wrong_pressure[q.chapter_id] = wrong_pressure.get(q.chapter_id, 0) + int(w.wrong_count or 1)
-
-    # 拉取目标下待执行任务
-    task_result = await db.execute(select(Task).where(Task.goal_id == goal.id))
-    tasks = task_result.scalars().all()
-    candidates = [t for t in tasks if t.status in ("pending", "in_progress")]
-
-    if not candidates:
-        return {
-            "material_id": material_id,
-            "goal_id": goal.id,
-            "rescheduled": 0,
-            "detail": "无可重排任务",
-        }
-
-    def task_priority(t: Task) -> float:
-        base = 50.0
-        if t.task_type == "review":
-            base += 8
-        if t.task_type == "practice":
-            base += 10
-        if t.task_type == "summarize":
-            base += 6
-
-        cid = int(t.chapter_id) if t.chapter_id is not None else None
-        if cid and cid in chapter_level:
-            weak_score = 100.0 - chapter_level[cid]
-            base += weak_score * 0.35
-            base += float(wrong_pressure.get(cid, 0)) * 1.2
-
-        if focus_mode == "weak_first":
-            base += 12 if cid and chapter_level.get(cid, 100.0) < 60 else 0
-        elif focus_mode == "output_first":
-            base += 12 if t.task_type == "summarize" else 0
-
-        if t.status == "in_progress":
-            base += 5
-        return base
-
-    candidates.sort(key=task_priority, reverse=True)
-
-    # 只重排前 N 天可承载任务（每天最多2个）
-    capacity = days * 2
-    chosen = candidates[:capacity]
-    today = await user_today(db, current_user.id)
-
-    for idx, t in enumerate(chosen):
-        day_offset = idx // 2
-        t.planned_date = today.fromordinal(today.toordinal() + day_offset)
-
-    await db.flush()
-
-    preview = [
-        {
-            "task_id": t.id,
-            "title": t.title,
-            "task_type": t.task_type,
-            "planned_date": t.planned_date.isoformat() if t.planned_date else None,
-            "priority": round(task_priority(t), 1),
-        }
-        for t in chosen[:10]
-    ]
-
-    return {
-        "material_id": material_id,
-        "goal_id": goal.id,
-        "focus_mode": focus_mode,
-        "rescheduled": len(chosen),
-        "days": days,
-        "preview": preview,
-    }
+    mode = body.focus_mode if body.focus_mode in (
+        'balanced', 'weak_first', 'output_first'
+    ) else 'balanced'
+    return await prepare_reschedule(db, int(current_user.id), material_id,
+                                    days, mode)
 
 
 @router.post("/evaluate-output")

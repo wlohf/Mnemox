@@ -675,6 +675,10 @@ async def create_goal_plan(
     """D1: no bulk task or Goal writes before a reviewed proposal."""
     if not 1 <= body.total_days <= 365 or not 1 <= body.study_days_per_week <= 7:
         raise HTTPException(status_code=422, detail='计划参数无效')
+    # Legacy callers can still send a selected starting chapter: never
+    # accept a foreign chapter merely because planning is now draft-only.
+    if body.current_chapter_id is not None:
+        await _ensure_user_chapter(db, body.current_chapter_id, int(current_user.id))
     from app.services.study_plan_proposals import create_goal_plan_proposal
     status, proposal, result = await create_goal_plan_proposal(
         db, int(current_user.id), goal_id,
@@ -696,6 +700,10 @@ async def generate_next_week_tasks(
     current_user: User = Depends(get_current_user),
 ):
     """生成下周任务"""
+    # Lock *before* the first SELECT to avoid a read-snapshot upgrade race
+    # on concurrent SQLite requests to the same account.
+    from app.utils.mutation_lock import lock_user_mutation
+    await lock_user_mutation(db, int(current_user.id))
     goal_result = await db.execute(select(Goal).where(Goal.id == goal_id, Goal.user_id == current_user.id))
     goal = goal_result.scalar_one_or_none()
     if not goal:
@@ -703,11 +711,6 @@ async def generate_next_week_tasks(
 
     if not goal.plan_start_date:
         raise HTTPException(status_code=400, detail="请先设定学习计划")
-
-    # Serialize concurrent clicks; the following whole-goal dedupe executes
-    # inside the same write transaction as insertion.
-    from app.utils.mutation_lock import lock_user_mutation
-    await lock_user_mutation(db, int(current_user.id))
 
     # Calculate next week start
     from datetime import timedelta

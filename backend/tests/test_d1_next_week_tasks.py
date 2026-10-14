@@ -1,4 +1,5 @@
 """D1 next-week scheduling respects learner weekdays and avoids chapter duplicates."""
+import asyncio
 import tempfile
 import unittest
 from datetime import timedelta
@@ -84,6 +85,18 @@ class NextWeekTasksTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(repeated.status_code,200,repeated.text)
         self.assertEqual(repeated.json()['generated_tasks'],0)
         self.assertEqual(len(await self.rows()),6)
+
+    async def test_concurrent_next_week_clicks_create_exactly_one_batch(self):
+        endpoint=f'/api/goals/{self.goal_id}/plan/next-week'
+        a,b=await asyncio.gather(
+            self.client.post(endpoint,headers=self.headers),
+            self.client.post(endpoint,headers=self.headers),
+        )
+        self.assertEqual((a.status_code,b.status_code),(200,200),(a.text,b.text))
+        self.assertEqual(sum(r.json()['generated_tasks'] for r in (a,b)),4)
+        rows=await self.rows()
+        self.assertEqual(len(rows),6)
+        self.assertEqual(len({row.chapter_id for row in rows}),6)
 
     async def test_no_new_tasks_after_every_chapter_is_scheduled(self):
         async with self.factory.begin() as db:

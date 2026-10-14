@@ -156,11 +156,18 @@ export async function getMaterialLearningPlan(materialId: number): Promise<{
   return await apiFetch(`/api/learning/progress-engine/materials/${materialId}/plan`)
 }
 
-export async function generateTrainingTasks(materialId: number, questionTypes?: string[]): Promise<{
+export interface ProgressTaskProposalResult {
   material_id: number
-  goal_id: number
-  created_task_count: number
-}> {
+  status: 'pending' | 'nothing_to_add' | 'no_tasks' | 'nothing_to_change'
+  proposal: { id: number; status: string } | null
+  goal_id: number | null
+  created_task_count?: number
+  rescheduled?: number
+  days?: number
+  focus_mode?: string
+}
+
+export async function generateTrainingTasks(materialId: number, questionTypes?: string[]): Promise<ProgressTaskProposalResult> {
   return await apiFetch(`/api/learning/progress-engine/materials/${materialId}/generate-training-tasks`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -168,12 +175,7 @@ export async function generateTrainingTasks(materialId: number, questionTypes?: 
   })
 }
 
-export async function generate7DayPlan(materialId: number, days = 7): Promise<{
-  material_id: number
-  goal_id: number
-  created_task_count: number
-  days: number
-}> {
+export async function generate7DayPlan(materialId: number, days = 7): Promise<ProgressTaskProposalResult> {
   return await apiFetch(`/api/learning/progress-engine/materials/${materialId}/generate-7day-plan?days=${days}`, {
     method: 'POST',
   })
@@ -182,14 +184,7 @@ export async function generate7DayPlan(materialId: number, days = 7): Promise<{
 export async function adaptiveReplan(materialId: number, params?: {
   days?: number
   focus_mode?: 'balanced' | 'weak_first' | 'output_first'
-}): Promise<{
-  material_id: number
-  goal_id: number
-  focus_mode: string
-  rescheduled: number
-  days: number
-  preview: Array<{ task_id: number; title: string; task_type?: string; planned_date?: string | null; priority: number }>
-}> {
+}): Promise<ProgressTaskProposalResult> {
   return await apiFetch(`/api/learning/progress-engine/materials/${materialId}/adaptive-replan`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

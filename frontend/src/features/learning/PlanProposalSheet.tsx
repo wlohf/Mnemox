@@ -67,6 +67,8 @@ export function PlanProposalSheet(props: Props) {
   const doc = query.data
   const options = doc?.payload.options ?? []
   const chapters = doc?.payload.chapters ?? []
+  const fixedTasks = options[0]?.kind === 'custom_tasks' || options[0]?.kind === 'reschedule'
+  const reschedule = options[0]?.kind === 'reschedule'
 
   useEffect(() => {
     if (!doc || initialId === doc.id) return
@@ -77,11 +79,11 @@ export function PlanProposalSheet(props: Props) {
     const params = doc.decision?.params ?? chosen.params
     setInitialId(doc.id)
     setOptionKey(doc.decision?.option_key ?? chosen.key)
-    setWeekdays(params.weekdays)
-    setPerSession(params.per_session)
-    setStartDate(minStart(params.start_date))
-    setDeadline(params.deadline ?? '')
-    setChapterIds(params.chapter_ids)
+    setWeekdays(params?.weekdays ?? [])
+    setPerSession(params?.per_session ?? 1)
+    setStartDate(minStart(params?.start_date ?? localDay()))
+    setDeadline(params?.deadline ?? '')
+    setChapterIds(params?.chapter_ids ?? [])
     setGoalTitle(doc.decision?.goal_title ?? doc.payload.goal_title)
     setAutoDeadline(doc.decision?.option_key === 'deadline')
     setResult(doc.result)
@@ -89,7 +91,7 @@ export function PlanProposalSheet(props: Props) {
   }, [doc, initialId, options])
 
   const optionsWithDeadline = useMemo(() => {
-    if (!deadline || options.some(option => option.key === 'deadline')) return options
+    if (fixedTasks || !deadline || options.some(option => option.key === 'deadline')) return options
     const fallback = options[0]
     if (!fallback) return options
     return [...options, {
@@ -98,15 +100,17 @@ export function PlanProposalSheet(props: Props) {
       summary: t('尝试在指定日期前完成。', 'Try to finish by your deadline.'),
       recommended: false,
     } satisfies StudyPlanOption]
-  }, [options, deadline, en])
+  }, [options, deadline, en, fixedTasks])
 
-  const adjustments: StudyPlanAdjustments = {
-    ...(!autoDeadline ? { weekdays, per_session: perSession } : {}),
-    start_date: startDate,
-    deadline: deadline || null,
-    chapter_ids: chapterIds,
-    goal_title: goalTitle,
-  }
+  const adjustments: StudyPlanAdjustments = fixedTasks
+    ? (reschedule ? {} : { goal_title: goalTitle })
+    : {
+        ...(!autoDeadline ? { weekdays, per_session: perSession } : {}),
+        start_date: startDate,
+        deadline: deadline || null,
+        chapter_ids: chapterIds,
+        goal_title: goalTitle,
+      }
   const signature = JSON.stringify([proposalId, optionKey, adjustments])
   const isCurrent = preview?.signature === signature
   const status = doc?.status ?? 'pending'
@@ -117,7 +121,7 @@ export function PlanProposalSheet(props: Props) {
   // currently selected task list.
   useEffect(() => {
     if (!proposalId || !doc || initialId !== proposalId
-        || status !== 'pending' || !optionKey || chapterIds.length === 0) return
+        || status !== 'pending' || !optionKey || (!fixedTasks && chapterIds.length === 0)) return
     const requestGeneration = ++generation.current
     setPreviewPending(true)
     const timer = window.setTimeout(() => {
@@ -151,7 +155,7 @@ export function PlanProposalSheet(props: Props) {
     setOptionKey(option.key)
     if (option.key === 'deadline') {
       setAutoDeadline(true)
-    } else {
+    } else if (option.params) {
       setAutoDeadline(false)
       setWeekdays(option.params.weekdays)
       setPerSession(option.params.per_session)
@@ -175,7 +179,9 @@ export function PlanProposalSheet(props: Props) {
       void qc.invalidateQueries({ queryKey: ['plan-proposals', proposalId] })
       void syncEngine.syncAll()
       onConfirmed?.(accepted)
-      toast.success(t('学习方案已经建立', 'Your study plan is ready'))
+      toast.success(reschedule
+        ? t('任务重排已确认', 'Task rescheduling confirmed')
+        : t('学习方案已经建立', 'Your study plan is ready'))
     } catch (reason) {
       setError(getApiErrorMessage(reason, '建立失败，请检查方案状态'))
       if ((reason as { status?: number }).status === 409) {
@@ -203,8 +209,15 @@ export function PlanProposalSheet(props: Props) {
     <Dialog
       open={proposalId !== null}
       onOpenChange={open => { if (!open) onClose() }}
-      title={savedResult ? t('学习方案已建立', 'Study plan created') : t('选一个学习方案', 'Choose a study plan')}
-      description={t('先看全部任务和日期，确认后才会建立。', 'Review every task and date before creating anything.')}
+      title={savedResult
+        ? (reschedule ? t('任务重排已确认', 'Rescheduling confirmed')
+            : t('学习方案已建立', 'Study plan created'))
+        : (reschedule ? t('确认任务日期调整', 'Review task date changes')
+            : t('选一个学习方案', 'Choose a study plan'))}
+      description={reschedule
+        ? t('逐条检查旧日期和新日期，确认后才会更改任务。',
+            'Compare original and proposed dates. Nothing changes until you confirm.')
+        : t('先看全部任务和日期，确认后才会建立。', 'Review every task and date before creating anything.')}
       width={47.5}
       className={s.sheet}
       footer={
@@ -217,12 +230,14 @@ export function PlanProposalSheet(props: Props) {
           <>
             <Button variant="ghost" onClick={onClose}>{t('先不建', 'Not now')}</Button>
             <Button variant="primary" loading={confirming}
-              disabled={!isPending || previewPending || !isCurrent || chapterIds.length === 0}
+              disabled={!isPending || previewPending || !isCurrent || (!fixedTasks && chapterIds.length === 0)}
               onClick={() => void confirm()}>
-              {doc?.goal_id
-                ? t('加入 ' + currentTasks.length + ' 个任务', 'Add ' + currentTasks.length + ' tasks')
-                : t('建立目标和 ' + currentTasks.length + ' 个任务',
-                    'Create goal and ' + currentTasks.length + ' tasks')}
+              {reschedule
+                ? t('确认重排 ' + currentTasks.length + ' 项', 'Confirm ' + currentTasks.length + ' date changes')
+                : doc?.goal_id
+                  ? t('加入 ' + currentTasks.length + ' 个任务', 'Add ' + currentTasks.length + ' tasks')
+                  : t('建立目标和 ' + currentTasks.length + ' 个任务',
+                      'Create goal and ' + currentTasks.length + ' tasks')}
             </Button>
           </>
         )
@@ -238,10 +253,26 @@ export function PlanProposalSheet(props: Props) {
       ) : savedResult ? (
         <section className={s.created} aria-live="polite">
           <CheckCircle2 size={44} aria-hidden />
-          <h3>{t('已建立目标「' + savedResult.goal.title + '」和 ' + savedResult.tasks.length + ' 个学习任务',
-                 'Created ' + savedResult.goal.title + ' with ' + savedResult.tasks.length + ' study tasks')}</h3>
-          <p>{t('第一件：', 'First: ')}{savedResult.first_task?.title ?? t('查看目标页', 'See your goals')}</p>
-          <p>{savedResult.first_task?.planned_date}</p>
+          {reschedule ? (
+            <>
+              <h3>{t('已重排 ' + (savedResult.rescheduled ?? 0) + ' 个任务',
+                'Rescheduled ' + (savedResult.rescheduled ?? 0) + ' tasks')}</h3>
+              {(savedResult.skipped?.length ?? 0) > 0 && (
+                <Notice tone="warning" title={t('部分任务已有新变化', 'Some tasks changed elsewhere')}>
+                  {t('跳过 ' + savedResult.skipped!.length + ' 个任务，保留其他设备上的修改。',
+                    'Skipped ' + savedResult.skipped!.length + ' tasks, preserving edits from other devices.')}
+                  <ul>{savedResult.skipped!.map(item => <li key={item.task_id}>{item.title}</li>)}</ul>
+                </Notice>
+              )}
+            </>
+          ) : (
+            <>
+              <h3>{t('已建立目标「' + savedResult.goal.title + '」和 ' + savedResult.tasks.length + ' 个学习任务',
+                     'Created ' + savedResult.goal.title + ' with ' + savedResult.tasks.length + ' study tasks')}</h3>
+              <p>{t('第一件：', 'First: ')}{savedResult.first_task?.title ?? t('查看目标页', 'See your goals')}</p>
+              <p>{savedResult.first_task?.planned_date}</p>
+            </>
+          )}
         </section>
       ) : status !== 'pending' ? (
         <Notice tone="warning" title={t('这个方案不能再确认', 'This proposal is no longer available')}>
@@ -253,11 +284,11 @@ export function PlanProposalSheet(props: Props) {
         <div className={s.body}>
           <p className={s.subtitle}>
             <GraduationCap size={15} aria-hidden /> {doc.payload.material_title}
-            {' · '}{chapters.length} {t('章', 'chapters')}
-            {doc.goal_id && ' · ' + t('加入「' + doc.payload.existing_goal_title + '」',
+            {!fixedTasks && <> {' · '}{chapters.length} {t('章', 'chapters')}</>}
+            {doc.goal_id && !reschedule && ' · ' + t('加入「' + doc.payload.existing_goal_title + '」',
                'Adding to ' + doc.payload.existing_goal_title)}
           </p>
-          <p className={s.info}>{t('每章学完后会自动安排复习。', 'Reviews are scheduled automatically after each chapter.')}</p>
+          {!fixedTasks && <p className={s.info}>{t('每章学完后会自动安排复习。', 'Reviews are scheduled automatically after each chapter.')}</p>}
           {analysis?.status === 'partial' && (
             <Notice tone="ink" title={analysis.ai === 'not_configured'
               ? t('章节已识别，尚未连接 AI', 'Chapter headings found; no AI connected')
@@ -269,11 +300,11 @@ export function PlanProposalSheet(props: Props) {
                     analysis.withoutPoints + ' chapters have no key points yet. You can still plan your study.')}
             </Notice>
           )}
-          <label className={s.deadline}>
+          {!fixedTasks && <label className={s.deadline}>
             <span><CalendarClock size={15} aria-hidden /> {t('我有截止日期', 'I have a deadline')}</span>
             <input type="date" min={localDay()} value={deadline}
               onChange={event => setDeadline(event.target.value)} />
-          </label>
+          </label>}
 
           <div className={s.options} role="radiogroup" aria-label={t('学习方案', 'Study plan')}>
             {optionsWithDeadline.map(option => (
@@ -295,20 +326,27 @@ export function PlanProposalSheet(props: Props) {
                   {option.label}
                   {option.recommended && <small>{t('推荐', 'Recommended')}</small>}
                 </span>
-                <strong>{t('约 ', 'About ')}
-                  {option.key === optionKey && isCurrent ? sessions : option.preview.sessions}
-                  {t(' 次学习', ' sessions')}</strong>
+                <strong>
+                  {reschedule
+                    ? (option.key === optionKey && isCurrent ? currentTasks.length : option.preview.tasks.length)
+                    : t('约 ', 'About ') + (
+                      option.key === optionKey && isCurrent ? sessions : option.preview.sessions
+                    )}
+                  {reschedule ? t(' 项调整', ' date changes') : t(' 次学习', ' sessions')}</strong>
                 <span>{option.summary}</span>
-                <span>{t('完成于 ', 'Finish by ')}
-                  {readDay(option.key === optionKey && isCurrent
-                    ? preview!.data.finish_date : option.preview.finish_date)}
-                </span>
+                {(option.key === optionKey && isCurrent
+                  ? preview!.data.finish_date : option.preview.finish_date) && (
+                  <span>{t('完成于 ', 'Finish by ')}
+                    {readDay((option.key === optionKey && isCurrent
+                      ? preview!.data.finish_date : option.preview.finish_date)!)}
+                  </span>
+                )}
               </button>
             ))}
           </div>
           <div className={s.preview} aria-live="polite">
             <div className={s.sectionHead}>
-              <h3>{t('学习任务预览', 'Task preview')}</h3>
+              <h3>{reschedule ? t('日期变更预览', 'Date changes') : t('学习任务预览', 'Task preview')}</h3>
               <span>{currentTasks.length} {t('个任务', 'tasks')}</span>
             </div>
             {showing?.deadline && (
@@ -322,8 +360,10 @@ export function PlanProposalSheet(props: Props) {
             {previewPending && <p className={s.info}>{t('正在计算最新预览…', 'Updating preview…')}</p>}
             <ol className={s.taskList}>
               {firstTasks.map((task, index) => (
-                <li key={task.chapter_id + '-' + index}>
-                  <time>{readDay(task.planned_date)}</time>
+                <li key={(task.task_id ?? task.chapter_id ?? 'task') + '-' + index}>
+                  <time>{reschedule
+                    ? (task.from_date ? readDay(task.from_date) : t('未定', 'Unscheduled')) + ' → ' + readDay(task.planned_date)
+                    : readDay(task.planned_date)}</time>
                   <span>{task.title}</span>
                   {task.minutes != null && <small>{task.minutes} min</small>}
                 </li>
@@ -339,16 +379,17 @@ export function PlanProposalSheet(props: Props) {
             )}
           </div>
 
-          <button type="button" className={s.expand}
+          {!reschedule && <button type="button" className={s.expand}
             aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
             {t('调整', 'Adjust')} <ChevronDown size={16} aria-hidden />
-          </button>
-          {expanded && (
+          </button>}
+          {expanded && !reschedule && (
             <div className={s.adjust}>
               <label>{t('目标名称', 'Goal title')}
                 <input value={goalTitle} maxLength={120}
                   onChange={event => setGoalTitle(event.target.value)} />
               </label>
+              {!fixedTasks && <>
               <fieldset>
                 <legend>{t('学习日', 'Study days')}</legend>
                 <div className={s.days}>
@@ -398,6 +439,7 @@ export function PlanProposalSheet(props: Props) {
                   ))}
                 </div>
               </fieldset>
+              </>}
             </div>
           )}
 
@@ -407,8 +449,11 @@ export function PlanProposalSheet(props: Props) {
           </Notice>}
           {onDiscuss && <Button variant="ghost" icon={<MessageSquareText />}
             onClick={onDiscuss}>{t('和教练商量', 'Discuss with the coach')}</Button>}
-          <p className={s.info}>{t('确认后才会建立。之后可以在目标页修改或删除。',
-            'Nothing is created until you confirm. You can change or delete it later on the Goals page.')}</p>
+          <p className={s.info}>{reschedule
+            ? t('确认后只更新仍未被其他设备修改的任务日期。',
+                'Only unchanged tasks will be rescheduled. Concurrent edits are preserved.')
+            : t('确认后才会建立。之后可以在目标页修改或删除。',
+                'Nothing is created until you confirm. You can change or delete it later on the Goals page.')}</p>
         </div>
       )}
     </Dialog>

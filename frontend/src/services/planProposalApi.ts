@@ -1,16 +1,21 @@
 import { apiFetch } from './apiClient'
 
 export interface StudyPlanTaskPreview {
-  chapter_id: number
+  chapter_id?: number | null
+  task_id?: number
   title: string
   planned_date: string
-  task_type: 'learn'
-  minutes: number | null
+  from_date?: string | null
+  task_type: 'learn' | 'practice' | 'review' | 'summarize'
+  minutes?: number | null
+  description?: string
+  priority?: number
+  sync_version?: number
 }
 export interface StudyPlanSchedule {
   tasks: StudyPlanTaskPreview[]
   sessions: number
-  finish_date: string
+  finish_date: string | null
   minutes_per_session: number | null
   deadline: { date: string; on_time: boolean; late_days: number } | null
   warnings: string[]
@@ -27,7 +32,8 @@ export interface StudyPlanOption {
   label: string
   summary: string
   recommended: boolean
-  params: StudyPlanParams
+  kind?: 'chapter_schedule' | 'custom_tasks' | 'reschedule'
+  params: StudyPlanParams | null
   preview: StudyPlanSchedule
 }
 export interface StudyPlanChapter {
@@ -48,7 +54,7 @@ export interface StudyPlanPayload {
 export interface StudyPlanDecision {
   option_key: string
   goal_title: string
-  params: StudyPlanParams
+  params?: StudyPlanParams
   preview?: StudyPlanSchedule
 }
 export interface StudyPlanResult {
@@ -59,6 +65,9 @@ export interface StudyPlanResult {
   tasks: Array<StudyPlanTaskPreview & { id: number; goal_id: number; status: string }>
   task_ids: number[]
   first_task: (StudyPlanTaskPreview & { id: number; goal_id: number }) | null
+  rescheduled?: number
+  changed?: Array<{ task_id: number; title: string; from_date: string | null; planned_date: string }>
+  skipped?: Array<{ task_id: number; title: string; reason: string }>
 }
 export interface StudyPlanProposal {
   id: number

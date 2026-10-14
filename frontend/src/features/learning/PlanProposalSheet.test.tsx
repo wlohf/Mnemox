@@ -149,3 +149,82 @@ it('never lets an invalid preview create tasks', async () => {
   expect(button('Create goal').disabled).toBe(true)
   expect(mocks.confirm).not.toHaveBeenCalled()
 })
+
+it('previews a fixed practice-task batch without irrelevant chapter or weekday controls', async () => {
+  const tasks = [
+    { title: 'Practice algebra', task_type: 'practice', planned_date: day,
+      description: 'Five questions', chapter_id: null, minutes: null },
+    { title: 'Practice vectors', task_type: 'practice', planned_date: day,
+      description: 'Five questions', chapter_id: null, minutes: null },
+  ]
+  const fixed = {
+    ...proposal, source: 'training_tasks',
+    payload: { ...proposal.payload, chapters: [], recommended_key: 'proposed',
+      options: [{ key: 'proposed', label: 'Practice suggestions',
+        summary: 'Focus on mistakes', recommended: true, kind: 'custom_tasks',
+        params: null, preview: { ...baseSchedule, tasks, sessions: 1 } }] },
+  }
+  mocks.get.mockResolvedValue(fixed)
+  mocks.preview.mockImplementation(async (_id, key, revision, adjustments) => ({
+    ...baseSchedule, tasks, sessions: 1,
+    id: 14, status: 'pending', revision: revision + 1,
+    preview_hash: 'b'.repeat(64),
+    decision: { option_key: key, goal_title: adjustments.goal_title },
+  }))
+  await render()
+  await pause()
+  expect(dialog().textContent).toContain('Practice algebra')
+  expect(dialog().textContent).toContain('Practice vectors')
+  expect(dialog().textContent).not.toContain('I have a deadline')
+  expect(dialog().textContent).not.toContain('chapters to study')
+  expect(button('Create goal and 2 tasks').disabled).toBe(false)
+  await act(async () => button('Adjust').click())
+  expect(dialog().textContent).toContain('Goal title')
+  expect(dialog().textContent).not.toContain('Study days')
+  await act(async () => button('Not now').click())
+  expect(mocks.confirm).not.toHaveBeenCalled()
+})
+
+it('previews original and new task dates; confirms unchanged tasks and reports skipped conflicts', async () => {
+  const changed = [
+    { task_id: 9, title: 'Study geometry', task_type: 'learn',
+      planned_date: '2026-11-02', from_date: '2026-11-24', sync_version: 1,
+      priority: 95, chapter_id: null },
+    { task_id: 10, title: 'Recall vectors', task_type: 'review',
+      planned_date: '2026-11-02', from_date: '2026-11-25', sync_version: 2,
+      priority: 93, chapter_id: null },
+  ]
+  const row = {
+    ...proposal, source: 'adaptive_replan',goal_id: 101,
+    payload: { ...proposal.payload, chapters: [], recommended_key: 'proposed',
+      options: [{ key: 'proposed', label: 'Adaptive dates', summary: 'Weak topics first',
+        recommended: true, kind: 'reschedule', params: null,
+        preview: { ...baseSchedule, tasks: changed, sessions: 1 } }] },
+  }
+  mocks.get.mockResolvedValue(row)
+  mocks.preview.mockImplementation(async (_id, key, revision, adjustments) => {
+    expect(adjustments).toEqual({})
+    return { ...baseSchedule, tasks: changed, sessions: 1,
+      id: 14, status: 'pending', revision: revision+1,
+      preview_hash: 'c'.repeat(64),
+      decision: { option_key: key, goal_title: 'Existing goal' },
+    }
+  })
+  mocks.confirm.mockResolvedValue({ ...accepted, tasks: [], first_task: null,
+    rescheduled: 1, changed: [{ task_id: 9, title: changed[0].title,
+      from_date: changed[0].from_date, planned_date: changed[0].planned_date }],
+    skipped: [{ task_id: 10, title: changed[1].title, reason: 'changed' }],
+  })
+  await render()
+  await pause()
+  expect(dialog().textContent).toContain('→')
+  expect(dialog().textContent).toContain('Study geometry')
+  expect(dialog().textContent).not.toContain('I have a deadline')
+  expect(dialog().querySelector('button[aria-expanded]')).toBeNull()
+  expect(button('Confirm 2 date changes').disabled).toBe(false)
+  await act(async () => button('Confirm 2 date changes').click())
+  expect(mocks.confirm).toHaveBeenCalledTimes(1)
+  expect(dialog().textContent).toContain('Rescheduled 1 tasks')
+  expect(dialog().textContent).toContain('Skipped 1 tasks')
+  expect(dialog().textContent).toContain('Recall vectors')
+})

@@ -2886,5 +2886,12 @@
   "先选方案，再建任务": "Choose a plan before creating tasks",
   "学习日和每次章节数在下一步方案里调整。": "Adjust weekdays and chapters per session in the next step.",
   "预览学习方案": "Preview study plans",
-  "计划参数无效": "Invalid plan settings."
+  "计划参数无效": "Invalid plan settings.",
+  "没有新的章节任务需要安排": "No new chapter tasks need scheduling.",
+  "没有需要调整的任务日期": "No task dates need rescheduling.",
+  "生成重排方案失败": "Could not prepare a rescheduling plan.",
+  "先预览「{0}」所有将变更的任务日期。点击最终确认前，不会改动任何任务。": "Review all proposed date changes for “{0}”. No task changes until final confirmation.",
+  "预览未来 7 天重排方案": "Preview a 7-day rescheduling plan",
+  "预览重排方案": "Preview changes",
+  "暂时没有新的训练任务可以安排": "No new practice tasks are ready to schedule."
 }
