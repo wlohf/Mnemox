@@ -203,6 +203,27 @@ class DailyPlanItemsArguments(ToolArguments):
     items: list[DraftTask] = Field(min_length=1, max_length=12)
 
 
+class PlanOptionArgs(ToolArguments):
+    key: Literal['a', 'b', 'c']
+    label: str = Field(min_length=1, max_length=20)
+    summary: str = Field(min_length=1, max_length=200)
+    kind: Literal['chapter_schedule', 'custom_tasks']
+    weekdays: list[int] | None = Field(default=None, max_length=7)
+    per_session: int | None = Field(default=None, ge=1, le=3)
+    start_date: str | None = Field(default=None, max_length=10)
+    chapter_ids: list[int] | None = Field(default=None, max_length=60)
+    tasks: list[DraftTask] | None = Field(default=None, max_length=30)
+
+
+class ProposeStudyPlanArguments(ToolArguments):
+    goal_title: str = Field(min_length=1, max_length=120)
+    goal_description: str = Field(default='', max_length=1000)
+    material_id: int | None = Field(default=None, gt=0)
+    existing_goal_id: int | None = Field(default=None, gt=0)
+    options: list[PlanOptionArgs] = Field(min_length=1, max_length=3)
+    recommended_key: Literal['a', 'b', 'c']
+
+
 class DraftReviewCard(ToolArguments):
     front: str = Field(min_length=1, max_length=4000)
     back: str = Field(min_length=1, max_length=4000)
@@ -226,9 +247,12 @@ COACH_DRAFT_TOOLS: dict[str, ToolSpec] = {
         ToolSpec('create_note', '创建一条待用户确认的学习笔记草案',
                  CreateNoteArguments, kind='write_draft', risk_level='pending_write',
                  requires_confirmation=True, parallel_safe=False, label='准备笔记草案'),
-        ToolSpec('create_goal_tasks', '准备学习目标和任务的创建草案',
+        ToolSpec('create_goal_tasks', '仅为用户已明确指定的少量任务生成确认草案，不用于长期学习计划',
                  CreateGoalTasksArguments, kind='write_draft', risk_level='pending_write',
                  requires_confirmation=True, parallel_safe=False, label='准备任务草案'),
+        ToolSpec('propose_study_plan', '比较 2–3 种学习节奏或项目方案，先展示完整日期和任务；用户确认前绝不建立 Goal/Task',
+                 ProposeStudyPlanArguments, kind='write_draft', risk_level='pending_write',
+                 requires_confirmation=True, parallel_safe=False, label='准备学习方案'),
         ToolSpec('add_daily_plan_items', '准备向今天的计划中增加任务',
                  DailyPlanItemsArguments, kind='write_draft', risk_level='pending_write',
                  requires_confirmation=True, parallel_safe=False, label='准备今日计划草案'),

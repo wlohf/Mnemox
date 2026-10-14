@@ -70,7 +70,8 @@ const pause = async () => {
   // Flush React's async Query render *before* advancing real debounce time.
   // Holding act open during the timeout delays the effect until after it.
   await act(async () => { await Promise.resolve() })
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 480)) })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 70)) })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 500)) })
 }
 
 beforeEach(() => {
@@ -227,4 +228,48 @@ it('previews original and new task dates; confirms unchanged tasks and reports s
   expect(dialog().textContent).toContain('Rescheduled 1 tasks')
   expect(dialog().textContent).toContain('Skipped 1 tasks')
   expect(dialog().textContent).toContain('Recall vectors')
+})
+
+it('switches mixed coach chapter and custom options without submitting hidden schedule fields', async () => {
+  const projectTasks = [{
+    title:'Build one learning demo',task_type:'practice',chapter_id:null,
+    planned_date:'2026-11-06',minutes:null,
+  }]
+  const mixed = {
+    ...proposal,source:'coach',
+    payload:{...proposal.payload,recommended_key:'steady',options:[
+      {...proposal.payload.options[0],kind:'chapter_schedule'},
+      {key:'custom',label:'Project first',summary:'Build a demo before studying',
+       recommended:false,kind:'custom_tasks',params:null,
+       preview:{...baseSchedule,tasks:projectTasks,sessions:1}},
+    ]},
+  }
+  mocks.get.mockResolvedValue(mixed)
+  mocks.preview.mockImplementation(async (_id,key,revision,changes) => {
+    const custom=key==='custom'
+    if (custom) expect(changes).toEqual({goal_title:'Study: Linear algebra'})
+    else expect(changes.chapter_ids).toEqual([15,16,17])
+    return {
+      ...baseSchedule, id:14,status:'pending',revision:revision+1,
+      preview_hash:'f'.repeat(64),
+      tasks:custom?projectTasks:baseSchedule.tasks,
+      sessions:custom?1:3,
+      decision:{option_key:key,goal_title:'Study: Linear algebra'},
+    }
+  })
+  await render()
+  await pause()
+  await act(async () => dialog().querySelectorAll<HTMLButtonElement>('[role="radio"]')[1].click())
+  expect(button('Create goal').disabled).toBe(true)
+  await pause()
+  expect(dialog().textContent).toContain('Build one learning demo')
+  expect(button('Create goal and 1 tasks').disabled).toBe(false)
+  await act(async () => button('Adjust').click())
+  expect(dialog().textContent).toContain('Goal title')
+  expect(dialog().textContent).not.toContain('Study days')
+  await act(async () => dialog().querySelectorAll<HTMLButtonElement>('[role="radio"]')[0].click())
+  await pause()
+  expect(button('Create goal and 3 tasks').disabled).toBe(false)
+  expect(dialog().textContent).toContain('Study days')
+  expect(mocks.confirm).not.toHaveBeenCalled()
 })

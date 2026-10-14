@@ -3,12 +3,14 @@ import { apiFetch } from '../../services/apiClient'
 import type { ChatActionDraft } from '../../services/chatApi'
 import type { AgentWriteDraftResponse, AgentWriteIntent } from '../../services/agentApi'
 import { WriteDraftDialog } from './WriteDraftDialog'
+import { PlanProposalCard } from '../learning/PlanProposalCard'
 import { toast } from '../../ui'
 import { useLocaleStore } from '../../i18n'
 
 const titleZh: Record<ChatActionDraft['intent'], string> = {
   create_note: '准备创建笔记',
   create_goal_tasks: '准备创建学习任务',
+  propose_study_plan: '准备学习方案',
   add_daily_plan_items: '准备添加今日计划',
   create_review_cards: '准备创建复习卡',
   add_wrong_question: '准备加入错题本',
@@ -17,6 +19,7 @@ const titleZh: Record<ChatActionDraft['intent'], string> = {
 const titleEn: Record<ChatActionDraft['intent'], string> = {
   create_note: 'Create a note',
   create_goal_tasks: 'Create learning tasks',
+  propose_study_plan: 'Study plan alternatives',
   add_daily_plan_items: 'Add items to the daily plan',
   create_review_cards: 'Create review cards',
   add_wrong_question: 'Add a mistake to the notebook',
@@ -66,7 +69,10 @@ export function ActionDraftCards({ drafts }: { drafts: ChatActionDraft[] }) {
     setEditorPayload(draft.payload)
     setRaw(JSON.stringify(draft.payload, null, 2))
   }
-  const pending = resolved.filter(d => d.status === 'pending')
+  // Plans require a dated full-preview confirmation. They must NEVER
+  // be included in the generic multi-draft one-click approval.
+  const pending = resolved.filter(d => d.status === 'pending'
+    && d.intent !== 'propose_study_plan')
 
   return (
     <div style={{ display: 'grid', gap: 9, margin: '12px 0' }} aria-label={en ? 'Write drafts' : '写入草案'}>
@@ -82,7 +88,9 @@ export function ActionDraftCards({ drafts }: { drafts: ChatActionDraft[] }) {
           })()
         }}>{en ? `Confirm all (${pending.length})` : `全部确认（${pending.length} 项）`}</button></div>
       )}
-      {resolved.map(draft => (
+      {resolved.map(draft => draft.intent === 'propose_study_plan' ? (
+        <PlanProposalCard key={draft.id} draft={draft} />
+      ) : (
         <div key={draft.id} style={{ padding: 12, borderRadius: 10, border: '1px solid var(--mx-border, #ccc)' }}>
           <strong style={{ fontSize: 13 }}>{title[draft.intent] || draft.intent}</strong>
           {draft.tool_call_id.startsWith('auto_wrong:') && (

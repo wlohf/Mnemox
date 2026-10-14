@@ -286,6 +286,10 @@ async def preview_plan(
         raise PlanConflict("PROPOSAL_NOT_PENDING", f"方案状态为 {proposal_dict(row)['status']}")
     if revision!=row.revision:
         raise PlanConflict("PROPOSAL_REVISION_CHANGED","方案预览已更新")
+    if row.source == "coach":
+        from app.services.coach_plan_proposals import preview_coach_plan
+        return await preview_coach_plan(db, user_id, row,
+                                        option_key, adjustments, revision)
     from app.services.progress_plan_proposals import SOURCES, preview_progress_plan
     if row.source in SOURCES:
         return await preview_progress_plan(db, user_id, row,
@@ -326,6 +330,9 @@ async def confirm_plan(
     if (row.revision!=revision or not row.preview_hash
             or row.preview_hash!=preview_hash or not row.decision):
         raise PlanConflict("PROPOSAL_PREVIEW_MISMATCH","请先查看并确认最新方案")
+    if row.source == "coach":
+        from app.services.coach_plan_proposals import confirm_coach_plan
+        return await confirm_coach_plan(db, user_id, row)
     material,chapters=await _verified_source(db,user_id,row)
     from app.services.progress_plan_proposals import SOURCES, confirm_progress_plan
     if row.source in SOURCES:

@@ -25,7 +25,8 @@ const toolNamesEn: Record<string, string> = {
   get_review_queue: 'Reviews', get_goals_and_plans: 'Goals and plans',
   get_study_stats: 'Study statistics', fetch_url: 'Web page',
   web_search: 'Web search', create_note: 'Note draft',
-  create_goal_tasks: 'Goal draft', add_daily_plan_items: 'Plan draft',
+  create_goal_tasks: 'Goal draft', propose_study_plan: 'Study plan options',
+  add_daily_plan_items: 'Plan draft',
   create_review_cards: 'Review cards', add_wrong_question: 'Mistake draft',
 }
 

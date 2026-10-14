@@ -67,8 +67,9 @@ export function PlanProposalSheet(props: Props) {
   const doc = query.data
   const options = doc?.payload.options ?? []
   const chapters = doc?.payload.chapters ?? []
-  const fixedTasks = options[0]?.kind === 'custom_tasks' || options[0]?.kind === 'reschedule'
-  const reschedule = options[0]?.kind === 'reschedule'
+  const activeOption = options.find(option => option.key === optionKey) ?? options[0]
+  const fixedTasks = activeOption?.kind === 'custom_tasks' || activeOption?.kind === 'reschedule'
+  const reschedule = activeOption?.kind === 'reschedule'
 
   useEffect(() => {
     if (!doc || initialId === doc.id) return
@@ -91,7 +92,8 @@ export function PlanProposalSheet(props: Props) {
   }, [doc, initialId, options])
 
   const optionsWithDeadline = useMemo(() => {
-    if (fixedTasks || !deadline || options.some(option => option.key === 'deadline')) return options
+    if (fixedTasks || doc?.source === 'coach' || !deadline
+        || options.some(option => option.key === 'deadline')) return options
     const fallback = options[0]
     if (!fallback) return options
     return [...options, {
@@ -100,7 +102,7 @@ export function PlanProposalSheet(props: Props) {
       summary: t('尝试在指定日期前完成。', 'Try to finish by your deadline.'),
       recommended: false,
     } satisfies StudyPlanOption]
-  }, [options, deadline, en, fixedTasks])
+  }, [options, deadline, en, fixedTasks, doc?.source])
 
   const adjustments: StudyPlanAdjustments = fixedTasks
     ? (reschedule ? {} : { goal_title: goalTitle })
@@ -159,6 +161,13 @@ export function PlanProposalSheet(props: Props) {
       setAutoDeadline(false)
       setWeekdays(option.params.weekdays)
       setPerSession(option.params.per_session)
+      setStartDate(minStart(option.params.start_date))
+      setDeadline(option.params.deadline ?? '')
+      setChapterIds(option.params.chapter_ids)
+    } else {
+      setAutoDeadline(false)
+      setDeadline('')
+      setChapterIds([])
     }
   }
 

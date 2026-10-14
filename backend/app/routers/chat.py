@@ -1438,6 +1438,13 @@ async def chat_send(
     system_prompt += ('\n需要个人学习数据时优先用只读工具查询，不得编造。'
                       '使用未确认记忆时必须表明未经用户确认；没有查询结果时说不知道。'
                       '新增笔记、目标、计划、错题等只能生成待确认草案。'
+                      '用户想定学习计划或讨论学习方向时，信息不足最多问两个关键问题（学习目标、每周可用天数、截止日期）；'
+                      '然后优先调用 propose_study_plan 给出 2–3 个各有取舍的方案。用户要求改方案就再调用一次，'
+                      '旧方案须作废。create_goal_tasks 仅用于用户明确说好的少量单独任务，不用于长期计划。'
+                      '方案只有用户打开完整预览并最终确认才建立，不可说已经建立任务。'
+                      'When planning studies, ask no more than two essential questions if details are missing;'
+                      ' then call propose_study_plan with 2–3 trade-off options. Revised requests need new proposals.'
+                      ' Never use create_goal_tasks for long-term plans; nothing is created until user confirms.'
                       '用户明确以“记住…”提出要求时，可调用 remember 即时记录原话；'
                       '敏感或冲突信息仍需用户确认，绝不替用户编造记忆。')
 

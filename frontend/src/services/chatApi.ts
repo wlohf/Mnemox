@@ -26,7 +26,7 @@ export interface MemoryEvent {
 
 export interface ChatActionDraft {
   id: number
-  intent: 'create_note' | 'create_goal_tasks' | 'add_daily_plan_items' | 'create_review_cards' | 'add_wrong_question'
+  intent: 'create_note' | 'create_goal_tasks' | 'propose_study_plan' | 'add_daily_plan_items' | 'create_review_cards' | 'add_wrong_question'
   conversation_id: number
   message_id?: number
   tool_call_id: string

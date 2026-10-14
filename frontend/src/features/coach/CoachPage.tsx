@@ -78,13 +78,18 @@ export function CoachPage() {
     const ask = searchParams.get('ask')
     if (!ask) return
     const ctx = searchParams.get('context')
+    const sourceId = Number(searchParams.get('material_id'))
+    const materialIds = Number.isSafeInteger(sourceId) && sourceId > 0
+      ? [sourceId] : undefined
     setContext(ctx)
     const next = new URLSearchParams(searchParams)
     next.delete('ask')
     next.delete('context')
+    next.delete('material_id')
     setSearchParams(next, { replace: true })
     const text = ctx ? `关于「${ctx}」：${ask}` : ask
-    void chat.send(text, { projectId })
+    // A material handoff must bind its owner-checked ID, not just a title.
+    void chat.send(text, { projectId, materialIds })
   }, [])
 
   usePageChrome({
