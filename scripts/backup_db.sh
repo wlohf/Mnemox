@@ -10,11 +10,6 @@ if [[ "$backup_dir" != /* || ! "$keep" =~ ^[0-9]+$ ]] || (( keep < 2 || keep > 3
   exit 64
 fi
 "$script_dir/backup_postgres.sh" "$backup_dir"
-# Retain complete, checksum-verified backup bundles; never delete unrelated files.
-mapfile -t dumps < <(find "$backup_dir" -maxdepth 1 -type f -name 'mnemox-postgres-*.dump' -printf '%f\n' | sort -r)
-for ((i=keep; i<${#dumps[@]}; i++)); do
-  name="${dumps[i]}"
-  if [[ -f "$backup_dir/$name.metadata.json" && -f "$backup_dir/$name.sha256" ]]; then
-    rm -f -- "$backup_dir/$name" "$backup_dir/$name.metadata.json" "$backup_dir/$name.sha256"
-  fi
-done
+# Count AND age limits apply to complete bundles. An independent prune-only
+# timer must also run when database dumping is unavailable.
+"$script_dir/prune_backups.sh" "$backup_dir" "$keep" 14

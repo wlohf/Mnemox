@@ -158,6 +158,12 @@ async def lifespan(app: FastAPI):
             User.is_admin.is_(True), User.is_active.is_(True)).limit(1)):
             logger.warning("还没有管理员账号。运行 python -m app.cli.accounts promote <用户名> 指定一个。")
 
+    # D4 disaster-recovery gate: a restored old SQL snapshot must NEVER
+    # serve users already deleted according to the independent fsynced journal.
+    from app.services.account_deletion_journal import assert_no_restored_accounts
+    async with async_session_maker() as _restore_guard_db:
+        await assert_no_restored_accounts(_restore_guard_db)
+
     # Restart-safe export jobs: only truly stale jobs are marked failed.
     # The main data export lifecycle is never started inside a GET request.
     from app.services.account_export import cleanup_exports
