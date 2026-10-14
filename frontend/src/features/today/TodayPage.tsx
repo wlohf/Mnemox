@@ -1,3 +1,4 @@
+import { MotivationQuoteContent } from '../../ui/MotivationQuoteContent'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -29,7 +30,6 @@ import {
 } from '../../ui'
 import { useAuthStore } from '../../stores/authStore'
 import { dayDiff, formatFullDay, localDay } from '../../lib/dates'
-import { useLocaleStore } from '../../i18n'
 import { usePomodoroStore } from '../../stores/pomodoroStore'
 import { executeAgentAction, recordAgentActionFeedback } from '../../services/agentApi'
 import { updateGoalTask } from '../../services/goalApi'
@@ -604,26 +604,12 @@ function Drafts({ data, onCite }: { data: Data; onCite: (n: number) => void }) {
 /* ============================================================================
    Quote — a single line, in the serif voice
    ========================================================================== */
-const ZH_PRESET_QUOTES: Record<string, string> = {
-  'Small steps every day lead to big results.': '每天迈出一小步，长期会有大变化。',
-  'Discipline is the bridge between goals and accomplishment.': '自律是连接目标与成果的桥梁。',
-  'You are one study session away from better understanding.': '再学一次，你就可能理解得更透彻。',
-  'Focus on progress, not perfection.': '关注进步，而不是追求完美。',
-  'The best time to learn was yesterday. The next best is now.': '开始学习最好的时间是昨天，其次是现在。',
-  'Keep showing up; the results will follow.': '持续行动，成果会逐渐显现。',
-}
-
 function DailyQuote({ data }: { data: Data }) {
   const q = data.quote.data
-  const locale = useLocaleStore(state => state.locale)
   if (!q?.content) return null
-  const translate = locale === 'zh-CN' && q.source_type === 'preset'
-  const content = translate ? (ZH_PRESET_QUOTES[q.content] || q.content) : q.content
-  const author = translate && q.author === 'Anonymous' ? '佚名' : q.author
   return (
     <blockquote className={s.quote}>
-      {content}
-      {author && <cite>— {author}</cite>}
+      <MotivationQuoteContent quote={q} author />
     </blockquote>
   )
 }

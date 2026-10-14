@@ -1,3 +1,4 @@
+import { MotivationQuoteContent } from '../../ui/MotivationQuoteContent'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -293,7 +294,7 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
           )}
         </div>
 
-        {quote.data?.content && <p className={s.quote}>{quote.data.content}</p>}
+        {quote.data?.content && <p className={s.quote}><MotivationQuoteContent quote={quote.data} /></p>}
 
         <div className={s.ringWrap}>
           <svg viewBox="0 0 200 200" className={s.ring} aria-hidden>

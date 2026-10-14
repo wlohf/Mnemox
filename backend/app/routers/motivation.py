@@ -5,7 +5,7 @@ import logging
 import hashlib
 from typing import Optional, List, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models.motivation import MotivationQuote, MotivationSettings
 from app.ai.factory import AIProviderFactory
-from app.i18n import language_instruction, user_locale
+from app.i18n import language_instruction, normalize_locale, user_locale
 from app.utils.utc import to_utc_iso
 from app.auth import get_current_user
 from app.models.user import User
@@ -375,6 +375,7 @@ async def update_quote_settings(
 
 @router.get("/current", response_model=Optional[QuoteOut])
 async def get_current_quote(
+    request: Request,
     refresh: Optional[int] = Query(None),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -388,8 +389,15 @@ async def get_current_quote(
         .where(MotivationQuote.user_id == user_id)
     )
     quotes = list(result.scalars().all())
-    if not quotes:
-        return None
+    # The browser language takes precedence over a stale persisted locale.
+    # Existing legacy presets can contain both languages. The owned custom and
+    # AI quotations intentionally stay verbatim regardless of locale.
+    locale = (normalize_locale(request.headers.get("X-Mnemox-Locale"))
+              if "X-Mnemox-Locale" in request.headers
+              else await user_locale(db, user_id))
+    wants_chinese = locale == "zh-CN"
+    quotes = [q for q in quotes if q.source_type != "preset"
+              or any("一" <= char <= "龥" for char in q.content) == wants_chinese]
 
     display_mode = str(getattr(settings, "display_mode", "auto") or "auto")
     selected_quote_id = getattr(settings, "selected_quote_id", None)
@@ -402,7 +410,14 @@ async def get_current_quote(
     ordered = _apply_sort(quotes, sort_mode)
     ordered = _dedupe_quotes(ordered)
     if not ordered:
-        return None
+        # A user may switch language after an older version seeded only the
+        # other language. Return a deterministic ephemeral preset rather
+        # than inserting account-wide records or displaying the wrong locale.
+        fallbacks = PRESET_QUOTES_ZH if wants_chinese else PRESET_QUOTES_EN
+        seed = f"{user_id}-{locale}-{int(time.time()) // DEFAULT_ROTATION_SECONDS}"
+        item = fallbacks[int(hashlib.md5(seed.encode()).hexdigest(), 16) % len(fallbacks)]
+        return QuoteOut(id=0, content=item["content"], author=item.get("author"),
+                        source_type="preset", created_at=None)
 
     rotation_seconds = int(getattr(settings, "rotation_seconds", DEFAULT_ROTATION_SECONDS) or DEFAULT_ROTATION_SECONDS)
     rotation_seconds = max(MIN_ROTATION_SECONDS, min(MAX_ROTATION_SECONDS, rotation_seconds))
