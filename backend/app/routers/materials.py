@@ -463,8 +463,10 @@ async def list_materials(
     - **limit**: 限制数量（最大100）
     """
     from sqlalchemy import select as sa_select
+    from sqlalchemy.orm import defer
     result = await db.execute(
         sa_select(Material)
+        .options(defer(Material.content))
         .where(Material.user_id == current_user.id)
         .offset(skip)
         .limit(min(limit, 100))

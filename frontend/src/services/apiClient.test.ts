@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { apiFetch, getApiErrorMessage, loginUrlFor } from './apiClient'
+import { getMe } from './authApi'
+import { setApiSessionUser } from './sessionScope'
+import { setNotifySink } from './notify'
 import { useLocaleStore } from '../i18n'
 import { getDashboard } from './learningApi'
 import { getAllProviders, retryRetrievalProjection } from './aiSettingsApi'
@@ -25,9 +28,38 @@ function mockFetchResponse(status: number, body: unknown) {
 
 describe('apiFetch error handling', () => {
   beforeEach(() => {
+    setApiSessionUser(null)
+    setNotifySink(null)
+    window.history.replaceState(null, '', '/')
     localStorage.clear()
     useLocaleStore.getState().setLocale('zh-CN')
     vi.restoreAllMocks()
+  })
+
+  it('does not show expired session or reload for a first-time guest', async () => {
+    const notifications = vi.fn()
+    setNotifySink(notifications)
+    mockFetchResponse(401, { detail: '未提供访问令牌' })
+    const result = await getMe()
+    expect(result).toBeNull()
+    expect(window.location.pathname).toBe('/')
+    expect(notifications).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/auth/me',
+      expect.objectContaining({ credentials: 'same-origin' }),
+    )
+  })
+
+  it('public pages never show session expired even for a stale known session', async () => {
+    const notifications = vi.fn()
+    setNotifySink(notifications)
+    setApiSessionUser(13)
+    window.history.replaceState(null, '', '/privacy')
+    mockFetchResponse(401, { detail: '登录状态已失效' })
+    await expect(apiFetch('/api/private')).rejects.toMatchObject({ status: 401 })
+    expect(notifications).not.toHaveBeenCalled()
+    expect(window.location.pathname).toBe('/privacy')
+    setApiSessionUser(null)
   })
 
   it('throws a readable API error parsed from detail.message', async () => {

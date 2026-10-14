@@ -123,23 +123,29 @@ export function isNetworkOnline(): boolean {
 let _redirecting = false
 let _lastNetworkToastAt = 0
 
+export interface ApiFetchOptions extends RequestInit {
+  /** Do not show a session-expired toast or change navigation for public probes. */
+  authRedirect?: boolean
+}
+
 export async function apiFetch<T = any>(
   url: string,
-  options: RequestInit = {},
+  options: ApiFetchOptions = {},
   session: ApiSessionScope = captureApiSession(),
 ): Promise<T> {
   session.assertActive()
-  const headers = new Headers(options.headers || {})
+  const { authRedirect = true, ...fetchOptions } = options
+  const headers = new Headers(fetchOptions.headers || {})
   headers.set('Accept-Language', localeTag())
   headers.set('X-Mnemox-Locale', localeTag())
   headers.set('X-Mnemox-Time-Zone', Intl.DateTimeFormat().resolvedOptions().timeZone)
   if (session.userId !== null) headers.set('X-Mnemox-User-Id', String(session.userId))
-  const signal = options.signal
-    ? AbortSignal.any([session.signal, options.signal])
+  const signal = fetchOptions.signal
+    ? AbortSignal.any([session.signal, fetchOptions.signal])
     : session.signal
 
   // Set Content-Type for non-FormData requests
-  if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
+  if (fetchOptions.body && !(fetchOptions.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
 
@@ -147,7 +153,7 @@ export async function apiFetch<T = any>(
   try {
     // Keep the fetch redirect behavior explicit while the browser attaches
     // the same-origin HttpOnly session cookie automatically.
-    res = await fetch(url, { ...options, signal, headers, redirect: 'follow', credentials: 'same-origin' })
+    res = await fetch(url, { ...fetchOptions, signal, headers, redirect: 'follow', credentials: 'same-origin' })
     session.assertActive()
   } catch (err) {
     // TypeError from fetch usually means network failure
@@ -169,8 +175,13 @@ export async function apiFetch<T = any>(
   // Successful fetch means network is reachable
   _networkOnline = true
 
-  if (res.status === 401) {
-    // Only clear token and redirect once, not for every concurrent request
+  const publicRoute = ['/login', '/privacy', '/reset-password', '/verify-email'].some(
+    path => window.location.pathname === path
+  )
+  // A first-time guest (or a deliberate /me probe) has never had a known
+  // authenticated identity in this tab. Use AuthGate's client-side navigate;
+  // never flash 'session expired' or cause a full-page reload.
+  if (res.status === 401 && authRedirect && session.userId !== null && !publicRoute) {
     if (!_redirecting) {
       _redirecting = true
       clearToken()

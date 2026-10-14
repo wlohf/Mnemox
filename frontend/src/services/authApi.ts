@@ -87,7 +87,7 @@ export async function updateUserLocale(locale: Locale): Promise<UserInfo> {
 export async function getMe(): Promise<UserInfo | null> {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      return await apiFetch<UserInfo>('/api/auth/me')
+      return await apiFetch<UserInfo>('/api/auth/me', { authRedirect: false })
     } catch (error) {
       // Rate limiting is not an authentication failure; retry with backoff.
       if ((error as { status?: number })?.status === 429) {

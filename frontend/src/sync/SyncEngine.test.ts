@@ -24,6 +24,52 @@ afterEach(async () => {
 })
 
 describe('SyncEngine', () => {
+  it('pauses the five-minute pull timer while hidden and syncs immediately when visible', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const interval = vi.spyOn(window, 'setInterval')
+    const clearInterval = vi.spyOn(window, 'clearInterval')
+    const pullAll = vi.fn(async () => {})
+    engine.registerAdapter({
+      module: 'notes', pullAll,
+      pushCreate: vi.fn(), pushUpdate: vi.fn(), pushDelete: vi.fn(),
+    })
+    engine.start()
+    expect(pullAll).toHaveBeenCalledTimes(0)
+    expect(interval).not.toHaveBeenCalled()
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await engine.syncAll()
+    expect(pullAll.mock.calls.length).toBeGreaterThan(0)
+    expect(interval).toHaveBeenCalledWith(expect.any(Function), 300_000)
+    visibility.mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(clearInterval).toHaveBeenCalled()
+    const countWhenHidden = pullAll.mock.calls.length
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(pullAll.mock.calls.length).toBe(countWhenHidden)
+    visibility.mockRestore()
+    interval.mockRestore()
+    clearInterval.mockRestore()
+  })
+
+  it('sends local queued edits for immediate sync even in a hidden tab', async () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    let notified!: () => void
+    const received = new Promise<void>(resolve => { notified = resolve })
+    const pullAll = vi.fn(async () => { notified() })
+    engine.registerAdapter({
+      module: 'notes', pullAll,
+      pushCreate: vi.fn(), pushUpdate: vi.fn(), pushDelete: vi.fn(async () => {}),
+    })
+    engine.start()
+    await db.table('notes').put(local('hidden-write'))
+    await enqueueOperation('notes', 'delete', 'hidden-write')
+    await received
+    expect(pullAll).toHaveBeenCalled()
+    visibility.mockRestore()
+  })
+
+
   it('drains a follow-up request made during an active queue pass', async () => {
     await db.table('notes').put(local('first'))
     await enqueueOperation('notes', 'delete', 'first')

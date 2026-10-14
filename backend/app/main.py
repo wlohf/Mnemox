@@ -722,18 +722,19 @@ async def get_uploaded_file(file_path: str, request: Request):
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    uploads_root = get_uploads_dir().resolve()
-    target = (uploads_root / unquote(file_path)).resolve()
-    try:
-        relative = target.relative_to(uploads_root)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="文件不存在")
-
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail="文件不存在")
-
+    # Authenticate BEFORE probing the path, including existence or traversal.
+    # Anonymous/bad-token requests must all return 401, without disclosing
+    # whether an arbitrary uploaded filename exists.
     async with async_session_maker() as session:
         user = await get_user_from_token(token, session)
+        uploads_root = get_uploads_dir().resolve()
+        target = (uploads_root / unquote(file_path)).resolve()
+        try:
+            relative = target.relative_to(uploads_root)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="文件不存在")
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail="文件不存在")
         owned = await _is_upload_owned_by_user(session, int(user.id), relative)
 
     if not owned:
