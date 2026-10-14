@@ -125,7 +125,7 @@ export function outlineOf(content: string | null | undefined, max = 60): Outline
       out.push({ level: md[1].length, text: md[2].trim(), line: i })
       continue
     }
-    const chapter = /^\s*(第[一二三四五六七八九十百零\d]+[章节篇部分])\s*[:：、.\s]?\s*(.{0,40})$/.exec(raw)
+    const chapter = /^\s*(第[一二三四五六七八九十百零\d]+(?:[章节篇]|部分))\s*[:：、.\s]?\s*(.{0,40})$/.exec(raw)
     if (chapter) out.push({ level: 2, text: `${chapter[1]}${chapter[2] ? ` ${chapter[2].trim()}` : ''}`, line: i })
   }
   return out

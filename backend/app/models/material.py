@@ -52,6 +52,8 @@ class Chapter(Base):
     parent_id = Column(Integer, ForeignKey("chapters.id"), comment="父章节ID（支持层级结构）")
     title = Column(String(200), nullable=False, comment="章节标题")
     content = Column(Text, comment="章节内容")
+    source_start = Column(Integer, nullable=True, comment="章节起点：资料正文字符偏移")
+    source_end = Column(Integer, nullable=True, comment="章节终点：资料正文字符偏移")
     order_index = Column(Integer, comment="章节顺序")
     mastery_level = Column(Float, default=0.0, comment="掌握程度 0-100")
     created_at = Column(DateTime, server_default=func.now(), comment="创建时间")

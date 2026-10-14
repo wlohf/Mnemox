@@ -46,7 +46,7 @@ class Lp3ReviewBackfillMigrationTests(unittest.TestCase):
                 db.execute("""INSERT INTO review_schedule
                     (user_id,item_type,item_id,scheduled_date,interval_days,ease_factor,repetitions,status,is_archived)
                     VALUES (1,'question',2,'2026-10-14 00:00:00',1,250,1,'pending',FALSE)""")
-            command.upgrade(cfg, 'head')
+            command.upgrade(cfg, '20261014_53')
             with sqlite3.connect(path) as db:
                 self.assertEqual(db.execute("SELECT version_num FROM alembic_version").fetchone()[0],
                                  '20261014_53')
