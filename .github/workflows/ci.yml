@@ -200,20 +200,20 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: |
-            backend/requirements.txt
-            backend/requirements-dev.txt
+            backend/requirements.lock
+            backend/requirements-dev.lock
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements-dev.txt
+          python -m pip install --require-hashes -r requirements-dev.lock
 
       - name: Audit Python production dependencies
         run: |
           python -m pip install pip-audit
           # ChromaDB has no fixed release for these server-side findings yet.
           # Mnemox uses PersistentClient only; see docs/security.md.
-          python -m pip_audit -r requirements.txt --strict \
+          python -m pip_audit -r requirements.lock --strict \
             --ignore-vuln PYSEC-2026-311 \
             --ignore-vuln CVE-2026-45830 \
             --ignore-vuln CVE-2026-45831 \
@@ -264,13 +264,13 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: |
-            backend/requirements.txt
-            backend/requirements-dev.txt
+            backend/requirements.lock
+            backend/requirements-dev.lock
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements-dev.txt
+          python -m pip install --require-hashes -r requirements-dev.lock
 
       - name: Install PostgreSQL client tools
         run: |

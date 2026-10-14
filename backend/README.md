@@ -8,7 +8,7 @@
 
 ```bash
 cd backend
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.lock
 ```
 
 ### 2. 配置环境变量
