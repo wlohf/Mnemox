@@ -401,24 +401,12 @@ async def _collect_task_state(db: AsyncSession, user_id: int, today: date) -> di
 
 
 async def _collect_review_state(db: AsyncSession, user_id: int, now: datetime) -> dict[str, Any]:
-    count_result = await db.execute(
-        select(func.count(ReviewSchedule.id)).where(
-            ReviewSchedule.user_id == user_id,
-            ReviewSchedule.status == "pending",
-            ReviewSchedule.scheduled_date <= now,
-            ReviewSchedule.is_archived == False,
-        )
-    )
-    due_count = int(count_result.scalar() or 0)
+    from app.services.review_due_count import count_due_reviews, due_reviews_where
+    due_count = await count_due_reviews(db, user_id, now)
 
     due_result = await db.execute(
         select(ReviewSchedule)
-        .where(
-            ReviewSchedule.user_id == user_id,
-            ReviewSchedule.status == "pending",
-            ReviewSchedule.scheduled_date <= now,
-            ReviewSchedule.is_archived == False,
-        )
+        .where(*due_reviews_where(user_id, now))
         .order_by(ReviewSchedule.scheduled_date, ReviewSchedule.id)
         .limit(8)
     )

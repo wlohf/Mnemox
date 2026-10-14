@@ -21,6 +21,7 @@ from app.auth import get_current_user
 from app.models.user import User
 from app.services.review_scheduler import apply_review
 from app.services.review_schedule_identity import ensure_review_schedule
+from app.services.review_due_count import count_due_reviews
 from app.services.learning_event_service import (
     CanonicalEventType,
     record_review_completed_event,
@@ -81,86 +82,6 @@ async def _link_coach_review_attempt(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=redact_sensitive_text(exc)) from exc
 
-
-async def _sync_wrong_questions_to_review_schedule(db: AsyncSession, user_id: int) -> list[ReviewSchedule]:
-    """增量同步：只为尚无 ReviewSchedule 的错题创建任务，避免全量遍历 N+1。"""
-    # 子查询：已有 review schedule 的错题 ID
-    existing_subq = (
-        select(ReviewSchedule.item_id)
-        .where(
-            ReviewSchedule.item_type == "question",
-            ReviewSchedule.user_id == user_id,
-        )
-        .scalar_subquery()
-    )
-    # 只查没有对应 ReviewSchedule 的错题
-    result = await db.execute(
-        select(WrongQuestion).where(
-            WrongQuestion.user_id == user_id,
-            WrongQuestion.id.notin_(existing_subq),
-        )
-    )
-    new_items = result.scalars().all()
-    now = utc_now_db()
-
-    created: list[ReviewSchedule] = []
-    for wq in new_items:
-        next_time = wq.next_review_at or now
-        task, inserted = await ensure_review_schedule(db,
-            user_id=user_id,
-            item_type="question",
-            item_id=wq.id,
-            scheduled_date=next_time,
-            interval_days=1,
-            ease_factor=250,
-            repetitions=wq.review_count or 0,
-            status="pending",
-        )
-        if inserted:
-            created.append(task)
-    return created
-
-async def _sync_chapters_to_review_schedule(db: AsyncSession, user_id: int) -> list[ReviewSchedule]:
-    """增量同步：只为尚无 ReviewSchedule 的章节创建任务，避免全量遍历 N+1。"""
-    from app.models.material import Material
-    # 子查询：已有 review schedule 的章节 ID
-    existing_subq = (
-        select(ReviewSchedule.item_id)
-        .where(
-            ReviewSchedule.item_type == "chapter",
-            ReviewSchedule.user_id == user_id,
-        )
-        .scalar_subquery()
-    )
-    # 只查没有对应 ReviewSchedule 的章节
-    result = await db.execute(
-        select(Chapter)
-        .join(Material, Chapter.material_id == Material.id)
-        .where(
-            Material.user_id == user_id,
-            Chapter.id.notin_(existing_subq),
-        )
-    )
-    new_chapters = result.scalars().all()
-    now = utc_now_db()
-
-    created: list[ReviewSchedule] = []
-    for chapter in new_chapters:
-        mastery = float(chapter.mastery_level or 0)
-        default_time = now if mastery < 60 else now + timedelta(days=3)
-        task, inserted = await ensure_review_schedule(db,
-            user_id=user_id,
-            item_type="chapter",
-            item_id=chapter.id,
-            scheduled_date=default_time,
-            interval_days=3,
-            ease_factor=250,
-            repetitions=0,
-            status="pending",
-        )
-        if inserted:
-            created.append(task)
-    return created
 
 def _to_iso(value: Any) -> Optional[str]:
     if value is None:
@@ -230,17 +151,7 @@ async def get_due_review_count(
     current_user: User = Depends(get_current_user),
 ):
     """Return count of due review items for badge display."""
-    now = utc_now_db()
-    result = await db.execute(
-        select(ReviewSchedule).where(
-            ReviewSchedule.scheduled_date <= now,
-            ReviewSchedule.status == "pending",
-            ReviewSchedule.user_id == current_user.id,
-            ReviewSchedule.is_archived == False,
-        )
-    )
-    due_items = result.scalars().all()
-    return {"due_count": len(due_items)}
+    return {"due_count": await count_due_reviews(db, int(current_user.id), utc_now_db())}
 
 
 @router.get("/tasks")
@@ -252,29 +163,13 @@ async def list_review_tasks(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    created_schedules = await _sync_wrong_questions_to_review_schedule(db, user_id=current_user.id)
-    created_schedules.extend(await _sync_chapters_to_review_schedule(db, user_id=current_user.id))
-    if created_schedules:
-        await db.flush()
-        for schedule in created_schedules:
-            await record_review_scheduled_event(
-                db,
-                int(current_user.id),
-                entity_type="review_schedule",
-                entity_id=int(schedule.id),
-                due_at=schedule.scheduled_date,
-                source="review_router",
-                item_type=schedule.item_type,
-                item_id=schedule.item_id,
-                reason="initial_sync",
-            )
-
     now = utc_now_db()
     query = select(ReviewSchedule).where(ReviewSchedule.user_id == current_user.id, ReviewSchedule.is_archived == False)
     if item_type != "all":
         query = query.where(ReviewSchedule.item_type == item_type)
     if scope == "due":
-        query = query.where(ReviewSchedule.scheduled_date <= now)
+        # Match the badge's canonical meaning: only pending and overdue.
+        query = query.where(ReviewSchedule.status == "pending", ReviewSchedule.scheduled_date <= now)
     query = query.order_by(ReviewSchedule.scheduled_date.asc()).offset(skip).limit(limit)
 
     result = await db.execute(query)

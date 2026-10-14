@@ -28,6 +28,7 @@ from app.models.material import Chapter, Material
 from app.models.memory import UserMemory
 from app.models.motivation import MotivationQuote
 from app.models.note import Note
+from app.models.session import StudySession
 from app.models.pomodoro import Pomodoro
 from app.models.question import Question, ReviewSchedule, WrongQuestion
 from app.models.user import User
@@ -458,6 +459,16 @@ async def seed_demo_workspace(
     db.add_all(tasks)
     await db.flush()
     created["tasks"] += len(tasks)
+    # This demo chapter was ACTUALLY studied before its scheduled review.
+    # The LP3 data migration must not archive it as a phantom unread chapter.
+    db.add(StudySession(
+        user_id=user_id, task_id=tasks[2].id, chapter_id=chapters[2].id,
+        session_type="new_learning",
+        started_at=now - timedelta(days=1, hours=1),
+        ended_at=now - timedelta(days=1, minutes=30),
+        summary="Demo: reviewed the key ideas in this chapter.",
+    ))
+    await db.flush()
     created["daily_plans"] += await _upsert_today_demo_plan(db, user_id, [int(t.id) for t in tasks], locale=locale)
 
     for idx, minutes in enumerate([25, 25, 18, 25]):

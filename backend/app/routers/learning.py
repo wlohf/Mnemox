@@ -26,6 +26,7 @@ from app.services.behavior_evidence_service import get_behavior_evidence
 from app.services.coach_time_service import local_day_utc_bounds
 from app.services.user_today import user_today
 from app.services.task_completion import complete_task
+from app.services.review_due_count import count_due_reviews, due_reviews_where
 from app.utils.sync import flush_sync_mutation
 from app.utils.utc import utc_now_db, to_db_utc
 
@@ -366,14 +367,10 @@ async def get_learning_dashboard(
     ]
 
     review_result = await db.execute(
-        select(ReviewSchedule).where(
-            ReviewSchedule.user_id == current_user.id,
-            ReviewSchedule.is_archived == False,
-            ReviewSchedule.status == "pending",
-            ReviewSchedule.scheduled_date <= now,
-        )
+        select(ReviewSchedule).where(*due_reviews_where(int(current_user.id), now))
     )
     due_reviews = review_result.scalars().all()
+    due_review_count = await count_due_reviews(db, int(current_user.id), now)
 
     today_pomodoros = [r for r in evidence.records if r.included and r.outcome in {"completed", "early_done"}]
     today_minutes = round(evidence.metrics["actual_minutes"] or 0, 1)
@@ -398,7 +395,7 @@ async def get_learning_dashboard(
         "today_task_count": len(today_tasks),
         "today_pending_count": len(pending_today),
         "today_completed_count": len(completed_today),
-        "due_review_count": len(due_reviews),
+        "due_review_count": due_review_count,
         "today_pomodoro_count": len(today_pomodoros),
         "today_study_minutes": today_minutes,
         "time_zone": evidence.time_zone,
