@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, BookOpen, BookOpenCheck, Check, CircleX, Eye, Lightbulb, RotateCcw, Trash2 } from 'lucide-react'
@@ -35,6 +35,10 @@ import { parseServerTime, shortDate } from '../../lib/dates'
 import { Page, PageHeader } from '../../ui'
 import { AnswerReveal, RecallGrades, gradeForKey, recallStyles } from './Recall'
 import s from './review.module.css'
+import { nextReviewLabel, reviewSummary } from './reviewFeedback'
+import { trf } from '../../i18n'
+
+interface SessionResult { quality: number; title: string; next?: string | null; before?: string | null; after?: string | null }
 
 type Scope = 'due' | 'all'
 type Kind = 'all' | 'question' | 'chapter'
@@ -257,17 +261,16 @@ function ReviewSession({
   onExit: () => void
 }) {
   const [index, setIndex] = useState(0)
-  const [results, setResults] = useState<number[]>([])
+  const [results, setResults] = useState<SessionResult[]>([])
   const current = queue[index]
   const finished = index >= queue.length
 
-  const advance = (quality?: number) => {
-    if (quality !== undefined) setResults(r => [...r, quality])
+  const advance = (quality?: number, saved?: ReviewTaskItem | null) => {
+    if (quality !== undefined) setResults(r => [...r, { quality, title: current.content, next: saved?.next_review_at ?? saved?.scheduled_date, before: saved?.mastery_status_before, after: saved?.mastery_status_after }])
     setIndex(i => i + 1)
   }
 
   if (finished) {
-    const remembered = results.filter(q => q >= 4).length
     return (
       <div className={s.card}>
         <div className={s.done}>
@@ -276,12 +279,13 @@ function ReviewSession({
             已完成
           </span>
           <h2 className={s.doneTitle}>这一轮复习做完了</h2>
-          <p className={s.doneBody}>
+          <p className={s.doneBody} data-feedback="result">
             {results.length > 0
-              ? `${results.length} 项里有 ${remembered} 项想起来了。没想起来的会更早出现，这正是间隔复习起作用的方式。`
+              ? reviewSummary(results.map(r => r.quality))
               : '复习结果已经记录，下一次复习时间已按你的表现调整。'}
           </p>
-          <Button variant="primary" onClick={onExit}>
+          <ul data-feedback="change">{results.map((r, i) => <li key={i}>{r.title.slice(0, 80)} · {r.quality}/5 · {nextReviewLabel(r.next)}{r.before && r.after && r.before !== r.after ? ` · ${MASTERY[r.before]?.label ?? r.before} → ${MASTERY[r.after]?.label ?? r.after}` : null}</li>)}</ul>
+          <Button data-feedback="next" variant="primary" onClick={onExit}>
             返回复习列表
           </Button>
         </div>
@@ -324,21 +328,39 @@ function QuestionReview({
   task: ReviewTaskItem
   wrong?: WrongQuestionItem
   coachAttemptId: string | null
-  onGraded: (q: number) => void
+  onGraded: (q: number, saved?: ReviewTaskItem | null) => void
 }) {
   const [attempt, setAttempt] = useState('')
   const [revealed, setRevealed] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [feedback, setFeedback] = useState<{quality: number; saved: ReviewTaskItem | null} | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const grading = useRef(false)
+  const mounted = useRef(true)
+  const advanced = useRef(false)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; clearTimeout(timer.current) } }, [])
+  const finish = (value: {quality: number; saved: ReviewTaskItem | null}) => {
+    if (advanced.current) return
+    advanced.current = true
+    clearTimeout(timer.current)
+    onGraded(value.quality, value.saved)
+  }
   const m = MASTERY[task.mastery_status] ?? MASTERY.partial
 
   useEffect(() => beginReviewTask(task.task_id), [task.task_id])
 
   const grade = async (quality: number) => {
+    if (grading.current) return
+    grading.current = true
     setSaving(true)
     try {
-      await completeReviewTask(task.task_id, quality, coachAttemptId)
-      onGraded(quality)
+      const saved = await completeReviewTask(task.task_id, quality, coachAttemptId, attempt)
+      if (!mounted.current) return
+      const value = {quality, saved}
+      setFeedback(value)
+      timer.current = setTimeout(() => finish(value), 1200)
     } catch (e) {
+      grading.current = false
       toast.error(e instanceof Error ? e.message : '保存失败，请重试')
     } finally {
       setSaving(false)
@@ -348,6 +370,7 @@ function QuestionReview({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement
+      if (feedback && gradeForKey(e.key)) { e.preventDefault(); finish(feedback); return }
       if (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT') {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !revealed) setRevealed(true)
         return
@@ -384,6 +407,7 @@ function QuestionReview({
               autoGrow
               maxHeight={240}
               value={attempt}
+              maxLength={500}
               onChange={e => setAttempt(e.target.value)}
               placeholder="写下你的回答（可选）"
               aria-label="我的回答"
@@ -401,8 +425,9 @@ function QuestionReview({
         </>
       ) : (
         <>
+          {attempt.trim() && <div className={recallStyles.reveal}><p className={recallStyles.answerLabel}>你的回答</p><p className={recallStyles.answer}>{attempt}</p></div>}
           <AnswerReveal answer={wrong?.answer} explanation={wrong?.explanation} />
-          <RecallGrades disabled={saving} onGrade={q => void grade(q)} />
+          {feedback ? <div role="status"><p data-feedback="result">✓ 记下了</p><p data-feedback="change">{trf('记下了 · 下次：{0}', [nextReviewLabel(feedback.saved?.next_review_at ?? feedback.saved?.scheduled_date)])}</p><Button data-feedback="next" onClick={() => finish(feedback)}>继续</Button></div> : <RecallGrades disabled={saving} onGrade={q => void grade(q)} />}
         </>
       )}
     </article>
