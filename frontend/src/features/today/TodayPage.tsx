@@ -37,6 +37,7 @@ import { usePageChrome, useShell } from '../../app/shell/shellStore'
 import { qk } from '../../app/queryClient'
 import { useCompanion } from '../companion/companionStore'
 import { EvidencePanel } from './EvidencePanel'
+import { TodayDataNotices } from './TodayDataNotices'
 import { shouldOfferFocusTimer, useTodayData, type Candidate, type DraftCard, type QueueItem } from './useTodayData'
 import s from './today.module.css'
 
@@ -130,6 +131,7 @@ export function TodayPage() {
   return (
     <div className={s.page}>
       <Greeting data={data} />
+      <TodayDataNotices data={data} />
       <OneThing data={data} current={current} pick={pick} onPick={() => setPick(p => p + 1)} activeCite={activeCite} onCite={openCite} />
       <div className={s.below}>
         <Queue data={data} />
@@ -205,6 +207,9 @@ function Greeting({ data }: { data: Data }) {
    One thing to do now — picked from what applies, never a list of steps
    ========================================================================== */
 function TodayStatus({ data }: { data: Data }) {
+  if (data.criticalStates.tasks !== 'ready' || data.criticalStates.reviews !== 'ready') {
+    return <>{data.loading ? '正在读取今天的安排。' : '部分安排尚未更新。'}</>
+  }
   const total = data.queue.length
   const done = data.queue.filter(q => q.done).length
   if (data.plan.minimumDone) return <>今天的最小一步已经完成。</>
@@ -252,6 +257,10 @@ function OneThing({ data, current, pick, onPick, activeCite, onCite }: {
         </div>
       </section>
     )
+  }
+
+  if (!data.recommendationsReady) {
+    return <Notice title="今天的建议暂时不可用">请先重试上方未更新的数据。</Notice>
   }
 
   if (setup) {
@@ -440,6 +449,8 @@ function Queue({ data }: { data: Data }) {
             <Skeleton key={i} height={46} radius={10} />
           ))}
         </div>
+      ) : items.length === 0 && !data.queueKnownEmpty ? (
+        <Notice title="今日安排暂时不可用">请先重试上方未更新的数据。</Notice>
       ) : items.length === 0 ? (
         <Empty
           align="start"

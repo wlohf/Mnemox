@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { deriveTodayAvailability } from './todayAvailability'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { getDashboard } from '../../services/learningApi'
 import {
@@ -13,6 +14,7 @@ import {
 import { getDailyStats } from '../../services/pomodoroApi'
 import { getCurrentQuote } from '../../services/motivationApi'
 import { listDailyTasks, type GoalTaskItem } from '../../services/goalApi'
+import { studyTaskRoute } from '../../services/studyEntry'
 import { listReviewTasks, type ReviewTaskItem } from '../../services/reviewApi'
 import { qk } from '../../app/queryClient'
 import { formatMonthDay, parseServerTime } from '../../lib/dates'
@@ -108,9 +110,12 @@ export function useTodayData() {
     [ctx.data, brief.data, core.data],
   )
 
-  const plan = useMemo(
-    () => buildToday(dashboard.data, ctx.data, brief.data?.next_actions ?? [], reviews.data ?? [], tasks.data ?? [], sources),
-    [dashboard.data, ctx.data, brief.data, reviews.data, tasks.data, sources],
+  const availability = deriveTodayAvailability({ dashboard, goals: ctx, tasks, reviews })
+  const plan = useMemo<ReturnType<typeof buildToday>>(
+    () => availability.recommendationsReady
+      ? buildToday(dashboard.data, ctx.data, brief.data?.next_actions ?? [], reviews.data ?? [], tasks.data ?? [], sources)
+      : { candidates: [], extras: [], minimumDone: false, setup: null },
+    [availability.recommendationsReady, dashboard.data, ctx.data, brief.data, reviews.data, tasks.data, sources],
   )
 
   const queue: QueueItem[] = useMemo(() => buildQueue(tasks.data ?? [], reviews.data ?? []), [tasks.data, reviews.data])
@@ -144,8 +149,8 @@ export function useTodayData() {
     return groups.flatMap(g => g.items.slice(0, 2).map(text => ({ text: text.replace(/^画像摘要：/, ''), meta: `${label[g.category] ?? g.category} · 已确认` })))
   }, [core.data])
 
-  const loading = dashboard.isLoading || ctx.isLoading
-  const error = dashboard.isError && ctx.isError
+  const loading = dashboard.isLoading || ctx.isLoading || tasks.isLoading || reviews.isLoading
+  const error = availability.allUnavailable
 
   return {
     today,
@@ -165,6 +170,9 @@ export function useTodayData() {
     memories,
     loading,
     error,
+    criticalStates: availability.criticalStates,
+    recommendationsReady: availability.recommendationsReady,
+    queueKnownEmpty: availability.queueKnownEmpty,
     refetchAll: () => {
       void dashboard.refetch()
       void ctx.refetch()
@@ -215,7 +223,7 @@ export function buildToday(
     add({
       key: `task-${t.id}`, kind: 'task', title: t.title,
       reason: sentence(['这是你今天计划里还没完成的事', t.chapter_title ? `对应「${t.chapter_title}」` : '']),
-      cta: '去完成', route: '/goals', cites: citeFor(sources, [t.title]),
+      cta: '去完成', route: studyTaskRoute(t), cites: citeFor(sources, [t.title]),
     })
   }
   const drill = actions.find(a => a.id === 'weakness_drill')
@@ -295,7 +303,7 @@ function buildQueue(tasks: GoalTaskItem[], reviews: ReviewTaskItem[]): QueueItem
       title: t.title,
       detail: [TASK_KIND[t.task_type ?? ''] ?? '任务', t.chapter_title].filter(Boolean).join(' · '),
       done: t.status === 'completed',
-      route: '/goals',
+      route: studyTaskRoute(t),
       taskId: t.id,
     })
   }
