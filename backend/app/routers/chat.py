@@ -1859,6 +1859,7 @@ async def chat_send_sync(
     request: Request = None,
 ):
     """发送消息并一次性返回 AI 回复（非流式）"""
+    user_id = int(current_user.id)
     if not body.message.strip():
         raise HTTPException(status_code=400, detail="消息不能为空")
 
@@ -1867,7 +1868,7 @@ async def chat_send_sync(
         conv_check = await db.execute(
             select(ChatConversation).where(
                 ChatConversation.id == body.conversation_id,
-                ChatConversation.user_id == current_user.id,
+                ChatConversation.user_id == user_id,
             )
         )
         if not conv_check.scalar_one_or_none():
@@ -1884,7 +1885,7 @@ async def chat_send_sync(
         manual_ids=manual_ids,
         conversation_id=body.conversation_id,
         db=db,
-        user_id=current_user.id,
+        user_id=user_id,
         chat_mode=body.chat_mode or "normal",
         context_builder=context_builder,
     )
@@ -1893,7 +1894,7 @@ async def chat_send_sync(
     try:
         note_context_hits = await search_note_context(
             db,
-            user_id=current_user.id,
+            user_id=user_id,
             query=body.message,
             limit=3,
         )
@@ -1905,11 +1906,11 @@ async def chat_send_sync(
         logger.warning("构建同步对话笔记上下文失败")
 
     from app.services.coach_chat_store import load_coach_history, prepare_context_window
-    history_rows = await load_coach_history(db, current_user.id, body.conversation_id,
+    history_rows = await load_coach_history(db, user_id, body.conversation_id,
                                             exclude_turn_id=str(body.turn_id))
     messages = [entry.wire() for entry in history_rows]
     from app.services.coach_conversation_search import recent_conversations_block
-    recent = await recent_conversations_block(db, current_user.id, body.conversation_id)
+    recent = await recent_conversations_block(db, user_id, body.conversation_id)
     if recent:
         system_prompt += '\n[最近其他学习对话]\n' + wrap_untrusted_context(
             '近期对话线索', recent, source='recent_conversations')
@@ -1921,7 +1922,7 @@ async def chat_send_sync(
             model=body.model,
             db=db,
             scenario="chat_main",
-            user_id=current_user.id,
+            user_id=user_id,
         )
     except Exception as e:
         if _is_ai_configuration_error(e):
@@ -1932,15 +1933,20 @@ async def chat_send_sync(
         )
 
     from app.services.coach_chat_store import plan_context_budget
-    system_prompt += '\n' + await _coach_current_time_line(db, current_user.id, request)
+    system_prompt += '\n' + await _coach_current_time_line(db, user_id, request)
     system_prompt += '\n' + language_instruction(request_locale(request))
     budget_plan = plan_context_budget(provider, system_prompt, messages[-1])
     context_builder.token_budget = budget_plan.extras_cap
     context_bundle = context_builder.build()
-    messages, system_prompt, _ = await prepare_context_window(
-        db, current_user.id, body.conversation_id, history_rows,
+    messages, system_prompt, compacted_messages = await prepare_context_window(
+        db, user_id, body.conversation_id, history_rows,
         messages[-1], system_prompt, provider, plan=budget_plan,
         extras_tokens=estimate_tokens(context_bundle.render()))
+    # Persist only a successful digest; release reads before the reply model.
+    if compacted_messages:
+        await db.commit()
+    else:
+        await db.rollback()
     system_prompt, messages, context_bundle = _finalize_chat_context(
         system_prompt, messages, provider, context_bundle)
     selected_sources = {item.source for item in context_bundle.items}

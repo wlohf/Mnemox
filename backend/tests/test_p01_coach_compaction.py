@@ -134,3 +134,85 @@ async def test_model_wait_rechecks_owner_and_summary(store, monkeypatch, change)
             assert [(s.summary, s.covers_until_message_id) for s in summaries] == [('并发更新的摘要', 999)]
         else:
             assert not summaries
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('needs_digest,reply_fails', [(False, False), (True, False), (True, True)])
+async def test_sync_route_releases_reply_transaction_and_preserves_digest(
+        store, monkeypatch, needs_digest, reply_fails):
+    """Exercise the real sync route, ORM expiration and digest persistence.
+
+    A one-connection pool proves another request can read during BOTH external
+    calls. A successful digest must already be committed before the reply call,
+    even if the reply later fails and the request dependency rolls back.
+    """
+    from unittest.mock import AsyncMock
+    from sqlalchemy import inspect
+    from app.models.chat import ChatMessage
+    from app.routers import chat
+
+    factory, owner, cid = store
+    async with factory.begin() as seed:
+        for index in range(20 if needs_digest else 2):
+            seed.add(ChatMessage(
+                conversation_id=cid, role='user' if index % 2 == 0 else 'assistant',
+                content=('数学定义与推导细节。' * 190 if needs_digest else '简短一轮'),
+                status='completed',
+            ))
+    monkeypatch.setattr(chat, '_resolve_materials_and_build_prompt',
+                        AsyncMock(return_value=('你是教练', [], [])))
+    monkeypatch.setattr(chat, 'search_note_context', AsyncMock(return_value=[]))
+    digest_calls, reply_calls = [], []
+    _, provider = inputs()
+
+    async def digest(**kwargs):
+        assert not active.in_transaction()
+        # This acquires the ONLY pool connection while the digest provider runs.
+        async with factory() as independent:
+            assert await independent.scalar(select(ChatConversation.id).where(
+                ChatConversation.id == cid)) == cid
+        digest_calls.append(kwargs)
+        return '同步入口持久摘要'
+
+    async def reply(**kwargs):
+        assert not active.in_transaction()
+        assert inspect(current_user).expired
+        async with factory() as independent:
+            persisted = (await independent.scalars(select(ConversationSummary).where(
+                ConversationSummary.user_id == owner,
+                ConversationSummary.conversation_id == cid))).all()
+            assert len(persisted) == int(needs_digest)
+            if needs_digest:
+                assert persisted[0].summary == '同步入口持久摘要'
+                assert persisted[0].covers_until_message_id > 0
+        reply_calls.append(kwargs)
+        if needs_digest:
+            assert '同步入口持久摘要' in kwargs['system_prompt']
+        assert kwargs['messages'][-1] == {'role': 'user', 'content': '下一题'}
+        if reply_fails:
+            raise RuntimeError('mock reply unavailable')
+        return '同步回复完成'
+
+    provider.chat = reply
+    monkeypatch.setattr('app.services.conversation_digest.digest_history_slice', digest)
+    monkeypatch.setattr(chat.AIProviderFactory, 'create_provider', AsyncMock(return_value=provider))
+    async with factory() as active:
+        # A real attached User, not SimpleNamespace: rollback expires it and
+        # any later current_user.id access would cause async implicit I/O.
+        current_user = await active.get(User, owner)
+        body = chat.ChatRequest(message='下一题', conversation_id=cid)
+        if reply_fails:
+            with pytest.raises(HTTPException) as error:
+                await chat.chat_send_sync(body, active, current_user)
+            assert error.value.status_code == 500
+        else:
+            response = await chat.chat_send_sync(body, active, current_user)
+            assert response.reply == '同步回复完成'
+        assert not active.in_transaction()
+        # Simulate get_db's exception path / caller closing without a commit.
+        await active.rollback()
+    assert len(digest_calls) == int(needs_digest)
+    assert len(reply_calls) == 1
+    async with factory() as independent:
+        persisted = (await independent.scalars(select(ConversationSummary))).all()
+        assert len(persisted) == int(needs_digest)
