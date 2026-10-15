@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
   BookOpenText,
@@ -23,6 +23,7 @@ import type { ChatProject } from '../../services/conversationApi'
 import { getApiErrorMessage } from '../../services/apiClient'
 import type { LearningAnalysisResponse } from '../../services/learningApi'
 import { PlanProposalSheet } from '../learning/PlanProposalSheet'
+import { StudyBar } from './StudyBar'
 import { getLocale } from '../../i18n'
 import { shortDate } from '../../lib/dates'
 import { KIND_META, displayTitle, formatCount, headingId, kindOf, outlineOf, readinessOf, readingMinutes, stripLeadingTitle, textLength } from './materialModel'
@@ -46,6 +47,11 @@ interface ReaderProps {
 
 export function MaterialReader({ material, projects, semanticAvailable, onBack, onRemove, onRetryIndex, onSetProjects, onStartLearning }: ReaderProps) {
   const navigate = useNavigate()
+  const [routeParams] = useSearchParams()
+  const linkedTaskId = Number(routeParams.get('task'))
+  const linkedChapterId = Number(routeParams.get('chapter'))
+  const validLinkedTask = Number.isSafeInteger(linkedTaskId) && linkedTaskId > 0
+  const validLinkedChapter = Number.isSafeInteger(linkedChapterId) && linkedChapterId > 0
   const { detail, chapters } = useMaterialDetail(material.id)
   const [removing, setRemoving] = useState(false)
   const [projectsOpen, setProjectsOpen] = useState(false)
@@ -74,6 +80,38 @@ export function MaterialReader({ material, projects, semanticAvailable, onBack, 
     setLimit(RENDER_CHUNK)
     scrollRef.current?.scrollTo({ top: 0 })
   }, [material.id])
+
+  // URL-bound chapter navigation is stable across reloads, not only on clicks
+  // within the outline. Large sources reveal the relevant text chunk first.
+  useEffect(() => {
+    if (!validLinkedChapter || !chapters.data || !content) return
+    const chapter = chapters.data.find(item => item.id === linkedChapterId)
+    if (!chapter) return
+    const normalized = (value: string) => value.toLocaleLowerCase()
+      .replace(/[^\p{L}\p{N}]/gu, '')
+    const expected = normalized(chapter.title)
+    const index = outline.findIndex(entry => {
+      const heading = normalized(entry.text)
+      return expected.length >= 3 && (heading.includes(expected) || expected.includes(heading))
+    })
+    const sourcePosition = content.toLocaleLowerCase().indexOf(chapter.title.toLocaleLowerCase())
+    if (sourcePosition >= limit - 180 && sourcePosition >= 0 && content.length > limit) {
+      setLimit(Math.min(content.length, sourcePosition + RENDER_CHUNK))
+      return
+    }
+    const frame = requestAnimationFrame(() => {
+      const root = scrollRef.current
+      if (!root) return
+      const headings = root.querySelectorAll<HTMLElement>('h1[id], h2[id], h3[id], h4[id]')
+      if (index >= 0 && headings[index]) {
+        headings[index].scrollIntoView({ block: 'start' })
+      } else if (sourcePosition >= 0 && content.length > 0) {
+        // Plain text / extracted PDF cannot expose semantic heading DOM IDs.
+        root.scrollTop = (sourcePosition / content.length) * root.scrollHeight
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [linkedChapterId, validLinkedChapter, chapters.data, content, outline, limit])
 
   const ask = (question: string) =>
     navigate(`/?${new URLSearchParams({ ask: question, context: title })}`)
@@ -173,6 +211,9 @@ export function MaterialReader({ material, projects, semanticAvailable, onBack, 
           }
         />
       </div>
+
+      {validLinkedTask && <StudyBar key={linkedTaskId} taskId={linkedTaskId}
+        materialId={material.id} chapterId={validLinkedChapter ? linkedChapterId : null} />}
 
       <div className={s.readerScroll} ref={scrollRef}>
         <div className={s.readerBody} data-no-outline={outline.length < 2 || undefined}>

@@ -357,6 +357,17 @@ class AgentRuntimeWorker:
 
     async def _run(self) -> None:
         while not self._stop_event.is_set():
+            # A06 maintenance is independent of proactive-Coach opt-in.
+            # No model call is needed to expire abandoned study sessions.
+            try:
+                from app.services.study_session_service import expire_inactive_sessions
+                async with self._session_factory() as db:
+                    await expire_inactive_sessions(db)
+            except Exception as exc:
+                logger.warning(
+                    "Study session timeout cleanup failed: %s",
+                    safe_exception_summary(exc),
+                )
             try:
                 await self.run_once()
             except Exception as exc:

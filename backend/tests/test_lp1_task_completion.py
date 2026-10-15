@@ -167,7 +167,8 @@ class OneCompletionBoundaryTests(unittest.IsolatedAsyncioTestCase):
                                        json={'summary': 'Initial study'}, headers=self.headers)
         self.assertEqual(ended.status_code, 200, ended.text)
         self.assertEqual(len(await self.event_for(task_id)), 0)
-        await self.assert_new_schedule_tomorrow(self.chapters[2])
+        # A06: a session paused immediately has no meaningful study duration.
+        self.assertEqual(len(await self.review_for(self.chapters[2])), 0)
         async with self.factory() as db:
             self.assertEqual((await db.get(Task, task_id)).status, 'in_progress')
         # Separate real session explicitly opts in to completing the task.
@@ -179,7 +180,8 @@ class OneCompletionBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(accepted.status_code, 200, accepted.text)
         self.assertEqual(len(await self.event_for(task_id)), 1)
         self.assertEqual((await self.event_for(task_id))[0].source, 'study_session')
-        self.assertEqual(len(await self.review_for(self.chapters[2])), 1)
+        # Explicit completion schedules review even below the five-minute threshold.
+        await self.assert_new_schedule_tomorrow(self.chapters[2])
 
     async def test_evaluation_failure_does_not_create_review_or_completion(self):
         task_id = self.tasks[3]

@@ -171,6 +171,17 @@ async def _start_pomodoro(
         if not task_result.scalar_one_or_none():
             raise HTTPException(status_code=404, detail="任务不存在")
 
+    # The live timer shares the active learning session when linked to a task.
+    # Historical offline imports must not start a present-day session.
+    session_id = None
+    if data.task_id is not None and not start_estimated:
+        from app.services.study_session_service import start_task_session
+        linked_session, _task, _ended = await start_task_session(
+            db, int(current_user.id), int(data.task_id),
+            source="focus", already_locked=True,
+        )
+        session_id = int(linked_session.id)
+
     attempt_id = str(data.coach_action_attempt_id or "").strip() or None
     if attempt_id:
         attempt = await get_coach_action_attempt(db, int(current_user.id), attempt_id)
@@ -181,6 +192,7 @@ async def _start_pomodoro(
         user_id=current_user.id,
         chapter_id=data.chapter_id,
         task_id=data.task_id,
+        session_id=session_id,
         coach_action_attempt_id=attempt_id,
         task_name=data.task_name,
         started_at=to_db_utc(data.started_at) if data.started_at else utc_now_db(),
@@ -271,6 +283,15 @@ async def complete_pomodoro(
         pomodoro.time_basis = "mixed"  # Legacy start, UTC end; never shift both blindly.
     pomodoro.completed = data.completed
     pomodoro.ended_at = ended_at
+    if pomodoro.session_id:
+        from app.models.session import StudySession
+        from app.services.study_session_service import is_session_live
+        linked = await db.scalar(select(StudySession).where(
+            StudySession.id == pomodoro.session_id,
+            StudySession.user_id == current_user.id,
+        ))
+        if linked and is_session_live(linked):
+            linked.last_active_at = utc_now_db()
     if data.note:
         pomodoro.note = data.note
     if data.actual_duration is not None:

@@ -137,6 +137,7 @@ export async function sendMessageStream(
   onToolProcess?: (event: ToolProcessEntry & { type: string; reason?: string }) => void,
   onDraftCreated?: (draft: ChatActionDraft) => void,
   onMemoryCreated?: (memory: { id: number; status: string; value: string }) => void,
+  onStudySession?: (session: { id: number } | null) => void,
 ): Promise<void> {
   const session = captureApiSession()
   try {
@@ -233,6 +234,10 @@ export async function sendMessageStream(
 
         try {
           const parsed = JSON.parse(data)
+          if (parsed.type === 'study_session') {
+            onStudySession?.(parsed.session ?? null)
+            continue
+          }
           if (parsed.type === 'materials_detected' && parsed.materials) {
             onMaterialsDetected?.(parsed.materials as DetectedMaterial[])
             continue

@@ -26,6 +26,7 @@ import { apiFetch } from '../../services/apiClient'
 import { syncEngine } from '../../sync/SyncEngine'
 import { captureApiSession } from '../../services/sessionScope'
 import { qk } from '../../app/queryClient'
+import { getCurrentStudySession } from '../../services/studySessionApi'
 
 /*
  * Chat controller: one conversation's messages, streaming, branching and the
@@ -54,17 +55,9 @@ const WRITE_TRIGGERS = [
 ]
 export const shouldCheckAgentWrite = (text: string) => WRITE_TRIGGERS.some(t => text.toLocaleLowerCase().includes(t))
 
-/** The server builds prior context from the authenticated conversation ID. */
-function studySessionId(): number | undefined {
-  try {
-    const raw = localStorage.getItem('study_active_session_id')
-    return raw ? Number(raw) : undefined
-  } catch {
-    return undefined
-  }
-}
-
+/** The server is the source of truth for an active learning session. */
 export interface SendOptions {
+  excludeStudySession?: boolean
   images?: string[]
   materialIds?: number[]
   providerName?: string
@@ -236,6 +229,24 @@ export function useChatController(conversationId: number | null, options: ChatCo
           include_memories: true,
         }).then(() => { if (current()) void qc.invalidateQueries({ queryKey: qk.coachNudges }) })
       }
+      let activeSessionId: number | undefined
+      if (!opts.excludeStudySession) {
+        try {
+          const currentSession = await qc.fetchQuery({
+            queryKey: qk.currentStudySession,
+            queryFn: getCurrentStudySession,
+            staleTime: 0,
+          })
+          if (currentSession.session?.id) {
+            const userId = captureApiSession().userId
+            const detachKey = `mnemox.study-detach:${userId}:${currentSession.session.id}:${convId}`
+            if (sessionStorage.getItem(detachKey) !== '1') activeSessionId = currentSession.session.id
+          }
+        } catch {
+          // Do not block chat when the learning-session status is unavailable.
+        }
+      }
+      if (!current()) return
       await sendMessageStream(
         text, [],
         chunk => { if (current()) { acc += chunk; setStreaming(acc) } },
@@ -244,7 +255,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
         opts.materialIds,
         materials => { if (current()) setTurn(t => ({ ...t, materials })) },
         controller.signal, convId, opts.images?.length ? opts.images : undefined,
-        studySessionId(), 'normal',
+        activeSessionId, 'normal',
         memories => { if (current()) setTurn(t => ({ ...t, memories })) },
         notes => { if (current()) setTurn(t => ({ ...t, notes })) },
         feedback => { if (current()) toast.evidence(`${feedback.emoji} 进度提醒`, {
@@ -278,6 +289,12 @@ export function useChatController(conversationId: number | null, options: ChatCo
             toast.success(`已记住：${memory.value}`)
           } else if (memory.status === 'needs_confirmation') {
             toast.info(`记忆待确认：${memory.value}`)
+          }
+        },
+        linked => {
+          if (!current()) return
+          if (!linked || linked.id !== activeSessionId) {
+            void qc.invalidateQueries({ queryKey: qk.currentStudySession })
           }
         },
       )

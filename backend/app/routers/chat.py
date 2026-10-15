@@ -1388,10 +1388,25 @@ async def chat_send(
         if not conv_check.scalar_one_or_none():
             raise HTTPException(status_code=404, detail="对话不存在")
 
+    # A06: never trust a client-supplied StudySession id. A stopped, timed
+    # out, or foreign session is treated exactly as no session (without 404).
+    # Explicit user-attached material IDs take priority over the active chapter.
+    from app.services.study_session_service import active_session, session_task_context
+    requested_session = body.study_session_id
+    live_session = await active_session(db, int(current_user.id)) if requested_session else None
+    session_task = None
+    if live_session is None or live_session.id != requested_session:
+        body.study_session_id = None
+        live_session = None
+    else:
+        session_task = await session_task_context(db, int(current_user.id), live_session)
+
     # 合并手动选择的资料 ID（兼容旧的 material_id 字段）
     manual_ids: List[int] = list(body.material_ids or [])
     if body.material_id and body.material_id not in manual_ids:
         manual_ids.append(body.material_id)
+    if not manual_ids and session_task and session_task.get("material_id"):
+        manual_ids.append(int(session_task["material_id"]))
 
     context_builder = ContextBuilder()
     system_prompt, detected, auto_selected = await _resolve_materials_and_build_prompt(
@@ -1435,6 +1450,22 @@ async def chat_send(
     if recent:
         system_prompt += '\n[最近其他学习对话]\n' + wrap_untrusted_context(
             '近期对话线索', recent, source='recent_conversations') + '\n[/最近其他学习对话]'
+    if live_session and session_task:
+        minutes = max(0, int((utc_now_db() - live_session.started_at).total_seconds() // 60))
+        task_name = session_task.get("title") or ""
+        chapter_name = session_task.get("chapter_title") or ""
+        material_name = session_task.get("material_title") or ""
+        if await user_locale(db, int(current_user.id)) == "en-US":
+            system_prompt += (
+                f'\nThe user is studying "{task_name}" (chapter "{chapter_name}", '
+                f'material "{material_name}") and has spent {minutes} min on it. '
+                'Prefer this chapter when relevant; answer other questions normally.'
+            )
+        else:
+            system_prompt += (
+                f'\n用户正在学习任务「{task_name}」（章节「{chapter_name}」，资料「{material_name}」），'
+                f'已经学了 {minutes} 分钟。相关时优先结合这一章回答；用户问别的，也照常回答。'
+            )
     system_prompt += ('\n需要个人学习数据时优先用只读工具查询，不得编造。'
                       '使用未确认记忆时必须表明未经用户确认；没有查询结果时说不知道。'
                       '新增笔记、目标、计划、错题等只能生成待确认草案。'
@@ -1594,6 +1625,16 @@ async def chat_send(
                 next_chunk.cancel()
 
     async def event_stream():
+        # Emit a binding update only if this turn explicitly supplied a
+        # study-session ID; ordinary chats retain their existing SSE order.
+        # Invalid/ended/foreign IDs must not interrupt the user's response.
+        if requested_session is not None:
+            study_session_event = {
+                'type': 'study_session',
+                'session': ({'id': int(live_session.id), 'task': session_task}
+                            if live_session else None),
+            }
+            yield "data: " + json.dumps(study_session_event, ensure_ascii=False) + "\n\n"
         if progress and progress["existed"]:
             if progress["content"]:
                 yield f"data: {json.dumps({'content': progress['content']}, ensure_ascii=False)}\n\n"

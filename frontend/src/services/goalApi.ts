@@ -18,6 +18,7 @@ export interface GoalTaskItem {
   parent_task_id?: number | null
   chapter_id?: number | null
   chapter_title?: string | null
+  material_id?: number | null
   title: string
   description?: string | null
   task_type?: string | null

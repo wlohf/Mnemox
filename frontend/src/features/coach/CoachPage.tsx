@@ -9,7 +9,8 @@ import { Button, Dialog, Field, IconButton, Input, Skeleton, Textarea, toast } f
 import { parseConversationRouteId } from '../../services/conversationRoute'
 import { createNote } from '../../services/noteApi'
 import { formatMonthDay, localDay } from '../../lib/dates'
-import { trf } from '../../i18n'
+import { getLocale, trf } from '../../i18n'
+import { getCurrentStudySession } from '../../services/studySessionApi'
 import { usePageChrome } from '../../app/shell/shellStore'
 import { useAuthStore } from '../../stores/authStore'
 import { ConversationList } from './ConversationList'
@@ -52,6 +53,19 @@ export function CoachPage() {
   const [connectAI, setConnectAI] = useState(false)
   const providers = useQuery({ queryKey: qk.providers, queryFn: getAllProviders, staleTime: 30_000 })
   const needsAI = !!providers.data && !providers.data.some(p => p.enabled && !!p.model && !!p.api_key_masked && !p.requires_key_confirmation)
+  const activeStudy = useQuery({
+    queryKey: qk.currentStudySession,
+    queryFn: getCurrentStudySession,
+    enabled: !!user,
+    refetchOnWindowFocus: true,
+    refetchInterval: 60_000,
+  })
+  const sessionId = activeStudy.data?.session?.id ?? null
+  const detachKey = sessionId && user
+    ? `mnemox.study-detach:${user.id}:${sessionId}:${routeId ?? 'new'}` : null
+  const [detachedKey, setDetachedKey] = useState<string | null>(null)
+  const detached = !!detachKey && (detachedKey === detachKey
+    || sessionStorage.getItem(detachKey) === '1')
 
   useEffect(() => {
     if (params.conversationId !== undefined && routeId === null) navigate('/', { replace: true })
@@ -213,6 +227,26 @@ export function CoachPage() {
             <Button size="sm" onClick={() => setConnectAI(true)}>粘贴 Key 连接</Button>
           </div>
         )}
+        {sessionId && !detached && (
+          <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 8,
+            padding: '7px 15px', fontSize: 12, borderTop: '1px solid var(--mx-border)' }}>
+            <BookOpenCheck size={15} aria-hidden />
+            <span>{getLocale() === 'en-US'
+              ? `Studying: ${activeStudy.data?.task?.title ?? ''} · ${Math.floor((activeStudy.data?.elapsed_seconds ?? 0) / 60)} min`
+              : `正在学：${activeStudy.data?.task?.title ?? ''} · ${Math.floor((activeStudy.data?.elapsed_seconds ?? 0) / 60)} 分钟`}</span>
+            <button type="button" aria-label={getLocale() === 'en-US'
+              ? "Don't count this chat toward the session" : '这次对话不计入这段学习'}
+              title={getLocale() === 'en-US'
+                ? "Don't count this chat toward the session" : '这次对话不计入这段学习'}
+              onClick={() => {
+                if (!detachKey) return
+                sessionStorage.setItem(detachKey, '1')
+                setDetachedKey(detachKey)
+              }} style={{ marginLeft: 'auto' }}>
+              <span aria-hidden>×</span>
+            </button>
+          </div>
+        )}
         <Composer
           ref={composerRef}
           busy={chat.busy || chat.writeBusy}
@@ -226,6 +260,7 @@ export function CoachPage() {
               model: v.model,
               webSearch: v.webSearch,
               projectId,
+              excludeStudySession: detached,
             })
           }
         />

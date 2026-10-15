@@ -45,6 +45,11 @@ export function MaterialsPage() {
 
   const select = (id: number | null) => {
     const next = new URLSearchParams(params)
+    if (id !== selectedId) {
+      // Chapter and task belong to the previous material's learning entry.
+      next.delete('chapter')
+      next.delete('task')
+    }
     if (id == null) next.delete('id')
     else next.set('id', String(id))
     setParams(next, { replace: id != null && selectedId != null })

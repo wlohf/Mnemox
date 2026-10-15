@@ -29,6 +29,7 @@ export const qk = {
   brief: (llm = false) => ['agent', 'brief', llm] as const,
   dailyTasks: (day: string) => ['goals', 'daily', day] as const,
   goals: ['goals'] as const,
+  currentStudySession: ['study-sessions', 'current'] as const,
   reviewDue: ['review', 'due-count'] as const,
   reviewTasks: (scope: string, type: string) => ['review', 'tasks', scope, type] as const,
   masteryMap: ['learning', 'mastery-map'] as const,

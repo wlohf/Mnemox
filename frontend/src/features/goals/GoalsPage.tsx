@@ -39,7 +39,8 @@ import { adoptServerTask } from '../../sync/adoptServerTask'
 import { useSyncStatus } from '../../sync/useSyncStatus'
 import { usePageChrome } from '../../app/shell/shellStore'
 import { qk } from '../../app/queryClient'
-import { EvalDialog, GoalDialog, PlanDialog, TaskDialog } from './GoalDialogs'
+import { GoalDialog, PlanDialog, TaskDialog } from './GoalDialogs'
+import { EvalDialog } from '../learning/EvalDialog'
 import { PlanProposalSheet } from '../learning/PlanProposalSheet'
 import {
   buildTaskTree,
