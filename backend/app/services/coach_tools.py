@@ -84,29 +84,21 @@ async def execute_coach_read_tool(user_id: int, name: str, args: dict[str, Any],
                     'total_chars': len(text), 'content_status': row.content_status}
 
         if name == 'search_memories':
-            from app.models.memory import UserMemory
-            from app.services.context_policy import query_terms
-            terms = query_terms(args.get('query', ''))
-            rows = (await db.scalars(select(UserMemory).where(
-                UserMemory.user_id == user_id,
-                UserMemory.status.in_(('active', 'staged')),
-                UserMemory.review_status.in_(('confirmed', 'staged')))
-                .order_by(UserMemory.id.desc()).limit(500))).all()
-            selected = []
-            for memory in rows:
-                if terms and not any(term in (memory.memory_key + ' ' + memory.memory_value).lower()
-                                     for term in terms):
-                    continue
-                selected.append({
-                    'id': memory.id, 'key': memory.memory_key,
-                    'value': memory.memory_value[:1200], 'category': memory.category,
-                    'unconfirmed': memory.review_status != 'confirmed',
-                    'status': memory.review_status,
-                    'confirmed_by': memory.confirmed_by,
-                })
-                if len(selected) >= args.get('limit', 5):
-                    break
-            return {'results': selected}
+            from app.services.context_policy import ContextRequest
+            from app.services.memory_context_service import select_memory_context, select_memory_candidates
+            request = ContextRequest.from_query(
+                args.get('query', ''), material_ids=tuple(args.get('material_ids') or ()),
+            )
+            limit = max(1, min(int(args.get('limit', 5)), 30))
+            confirmed = await select_memory_context(db, user_id, request, limit=limit)
+            candidates = await select_memory_candidates(db, user_id, request, limit=limit)
+            rows = sorted(confirmed + candidates,
+                          key=lambda row: (row['score'], row['locked'], row['id']), reverse=True)[:limit]
+            return {'results': [{
+                'id': row['id'], 'key': row['key'], 'value': row['value'][:1200],
+                'category': row['category'], 'unconfirmed': row['review_status'] != 'confirmed',
+                'status': row['review_status'], 'confirmed_by': row['confirmed_by'],
+            } for row in rows]}
 
         if name == 'search_wrong_questions':
             from app.models.question import Question, WrongQuestion
@@ -118,13 +110,15 @@ async def execute_coach_read_tool(user_id: int, name: str, args: dict[str, Any],
             since = _parse_since(args.get('since'))
             if since:
                 query = query.where(WrongQuestion.last_wrong_at >= since)
-            records = (await db.execute(query.order_by(WrongQuestion.id.desc()).limit(300))).all()
-            terms = [t.lower() for t in [args.get('query', '').strip()] if t]
+            term = args.get('query', '').strip().lower()
+            if term:
+                searchable = func.lower(func.coalesce(Question.content, '') + ' ' +
+                                        func.coalesce(WrongQuestion.knowledge_point, ''))
+                query = query.where(searchable.contains(term, autoescape=True))
+            limit = max(1, min(int(args.get('limit', 5)), 30))
+            records = (await db.execute(query.order_by(WrongQuestion.id.desc()).limit(limit))).all()
             result = []
             for wrong, question in records:
-                if terms and not any(t in ((question.content or '') + ' ' +
-                                           (wrong.knowledge_point or '')).lower() for t in terms):
-                    continue
                 result.append({
                     'id': wrong.id, 'question': question.content[:1500],
                     'knowledge_point': wrong.knowledge_point,

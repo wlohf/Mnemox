@@ -132,6 +132,10 @@ class RecentDayArguments(ToolArguments):
     days: Literal[7, 30] = 7
 
 
+class MemorySearchArguments(SearchArguments):
+    material_ids: list[int] = Field(default_factory=list, max_length=20)
+
+
 class WrongQuestionFilterArguments(SearchArguments):
     mastery_status: Literal['not_mastered', 'partial', 'mastered'] | None = None
     since: str | None = None
@@ -161,7 +165,7 @@ COACH_READ_TOOLS.update({
     'search_wrong_questions': ToolSpec('search_wrong_questions', '检索错题、按掌握状态和日期筛选',
                                        WrongQuestionFilterArguments, label='查错题本'),
     'search_memories': ToolSpec('search_memories',
-        '检索自己的长期记忆，包括明确标记为未确认的推测', SearchArguments, label='查学习记忆'),
+        '检索当前有效的长期记忆；候选推测明确标为未确认，可按资料ID限定范围', MemorySearchArguments, label='查学习记忆'),
 })
 
 

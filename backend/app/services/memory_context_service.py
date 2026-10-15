@@ -11,16 +11,27 @@ _INTERNAL_KEYS = ("agent_core_profile", "agent_learning_profile", "agent_memory_
 
 
 async def select_memory_context(db, user_id: int, request: ContextRequest, *, limit=10, memory_ids=None):
+    """Current confirmed facts only; candidate inspection is a separate branch."""
+    return await _select_memory_context(db, user_id, request, limit=limit, memory_ids=memory_ids)
+
+
+async def select_memory_candidates(db, user_id: int, request: ContextRequest, *, limit=10):
+    """Inspect current staged candidates without promoting them to facts."""
+    return await _select_memory_context(db, user_id, request, limit=limit, candidate=True)
+
+
+async def _select_memory_context(db, user_id, request, *, limit=10, memory_ids=None, candidate=False):
     """Filter before rank, rank before cap. No lifecycle writes during retrieval."""
     now = to_db_utc(request.now)
+    review_status = "staged" if candidate else "confirmed"
     terms = query_terms(request.query)
     text = func.lower(UserMemory.memory_key + " " + UserMemory.memory_value)
     matches = [case((text.contains(t, autoescape=True), min(len(t), 8)), else_=0) for t in terms]
     score = sum(matches) if matches else UserMemory.id * 0
     stmt = select(UserMemory).where(
         UserMemory.user_id == user_id,
-        UserMemory.status == "active",
-        UserMemory.review_status == "confirmed",
+        UserMemory.status.in_(("active", "staged") if candidate else ("active",)),
+        UserMemory.review_status == review_status,
         UserMemory.memory_key.notin_(_INTERNAL_KEYS),
         or_(UserMemory.expires_at.is_(None), UserMemory.expires_at > now),
     )
@@ -31,7 +42,7 @@ async def select_memory_context(db, user_id: int, request: ContextRequest, *, li
     ).exists()
     valid_declaration = select(MemoryDeclaration.id).where(
         MemoryDeclaration.memory_id == UserMemory.id, MemoryDeclaration.user_id == user_id,
-        MemoryDeclaration.review_status == "confirmed", MemoryDeclaration.valid_from <= now,
+        MemoryDeclaration.review_status == review_status, MemoryDeclaration.valid_from <= now,
         or_(MemoryDeclaration.valid_to.is_(None), MemoryDeclaration.valid_to > now),
     ).exists()
     stmt = stmt.where(or_(~has_declaration, valid_declaration))
@@ -51,6 +62,7 @@ async def select_memory_context(db, user_id: int, request: ContextRequest, *, li
             "category": row.category, "memory_type": row.memory_type,
             "source": f"memory:{row.id}", "source_type": row.source_type,
             "source_id": row.source_id, "review_status": row.review_status,
+            "confirmed_by": row.confirmed_by,
             "version": to_utc_iso(row.updated_at) if row.updated_at else None,
             "expires_at": to_utc_iso(row.expires_at) if row.expires_at else None,
             "material_id": row.material_id, "confidence": row.confidence,
