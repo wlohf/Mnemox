@@ -160,11 +160,13 @@ async def measure_backlog(size, *, same_key=False):
     _, memory = tracemalloc.get_traced_memory()
     tracemalloc.stop()
     pending_at_gate = runner.pending_count
+    at_gate = runner.snapshot()
     release.set()
     await runner.drain(timeout=5)
     return {"submitted": size, "same_key": same_key, "concurrency_limit": 4,
             "peak_running": peak, "pending_at_gate": pending_at_gate, "completed": completed,
             "pending_after_drain": runner.pending_count, "python_peak_bytes": memory,
+            "telemetry_at_gate": at_gate, "telemetry_after_drain": runner.snapshot(),
             "start_wait_p50_ms": round(statistics.median(waits), 2),
             "start_wait_p95_ms": round(percentile(waits, .95), 2)}
 
