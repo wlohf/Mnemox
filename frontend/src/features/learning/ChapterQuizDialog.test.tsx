@@ -89,7 +89,7 @@ it('restores a persisted result in English without creating or submitting anothe
   expect(api.startChapterQuiz).not.toHaveBeenCalled()
   expect(host.textContent).toContain('Partly correct')
   expect(host.textContent).toContain('Your answer')
-  expect(host.textContent).toContain('Chapter mastery needs more practice evidence')
+  expect(host.textContent).toContain('More practice will help verify chapter mastery')
   expect(host.textContent).not.toContain('正确')
 })
 

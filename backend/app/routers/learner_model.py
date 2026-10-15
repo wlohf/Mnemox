@@ -26,6 +26,7 @@ from app.services.learner_model_service import (
 from app.services.learning_event_service import record_learning_event
 from app.services.learning_recommendation_service import list_learning_recommendations
 from app.utils.error_safety import redact_sensitive_text
+from app.utils.mutation_lock import lock_user_mutation
 from app.services.projection_outbox_service import (
     list_dead_letter_tasks,
     process_outbox,
@@ -203,7 +204,9 @@ async def add_concept_evidence(
     current_user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     user_id = int(current_user.id)
+    await lock_user_mutation(db, user_id)
     await _ensure_owned(db, user_id, concept_id)
+    before = await get_concept_state(db, user_id, concept_id)
     event_mapping = {
         "answer": "practice.answer",
         "recall": "practice.recall",
@@ -238,6 +241,22 @@ async def add_concept_evidence(
             status_code=404 if isinstance(exc, LookupError) else 422,
             detail=redact_sensitive_text(exc),
         ) from exc
+
+    after = result["state"]
+    same_model = before.get("model_version") == after.get("model_version")
+    reason = ("already_recorded" if not result.get("created", True) else
+              "model_changed" if not same_model else
+              "no_prior_estimate" if not before.get("confidence") else None)
+    result.update({
+        "mastery_scope": "concept",
+        "mastery_before": before.get("mastery_estimate") if reason is None else None,
+        "mastery_after": after.get("mastery_estimate") if reason is None else None,
+        "mastery_model_version": after.get("model_version"),
+        "mastery_reason": reason,
+        "mastery_confidence": after.get("confidence"),
+        "mastery_observed_at": after.get("last_evidence_at"),
+        "assessment_source": payload.get("assessment_source") or body.source_type,
+    })
 
     if body.coach_action_attempt_id:
         try:

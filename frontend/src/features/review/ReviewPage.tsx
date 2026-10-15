@@ -124,21 +124,21 @@ export function ReviewPage() {
 
       <div className={s.toolbar}>
         <Segmented
-          ariaLabel="范围"
+          ariaLabel="复习时间范围"
           value={scope}
           onChange={setScope}
           options={[
             { value: 'due', label: '今天到期' },
-            { value: 'all', label: '全部' },
+            { value: 'all', label: '全部时间' },
           ]}
         />
         <Segmented
-          ariaLabel="类型"
           size="sm"
+          ariaLabel="复习类型"
           value={kind}
           onChange={setKind}
           options={[
-            { value: 'all', label: '全部' },
+            { value: 'all', label: '全部类型' },
             { value: 'question', label: '错题' },
             { value: 'chapter', label: '章节' },
           ]}
@@ -580,20 +580,21 @@ function ChapterReview({
       {step === 'result' && result && (
         <>
           <div className={s.result} style={{ marginTop: 20 }}>
-            <span className={s.score} data-band={result.score >= 80 ? 'good' : result.score >= 60 ? 'mid' : 'low'}>
+            <span data-feedback="result" className={s.score} data-band={result.score >= 80 ? 'good' : result.score >= 60 ? 'mid' : 'low'}>
               {result.score}
             </span>
             <div>
               <p className={recallStyles.answer} style={{ fontSize: 'var(--mx-type-body)' }}>
                 {result.feedback}
               </p>
-              <p className={s.recallHint} style={{ marginTop: 8 }}>
-                掌握度评级 {result.quality}/5 · 下次复习{' '}
+              <p className={s.recallHint} style={{ marginTop: 8 }} data-feedback="change">
+                回忆表现 {result.quality}/5 · 下次复习{' '}
                 {shortDate(result.next_review_date)}
               </p>
             </div>
           </div>
-          <div className={s.actions}>
+          <p>{'本次复习已记录；章节掌握情况需要结合后续练习和复习验证。'}</p>
+          <div className={s.actions} data-feedback="next">
             <span className={s.spacer} />
             <Button variant="primary" onClick={onDone}>
               继续
