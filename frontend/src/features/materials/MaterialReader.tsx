@@ -1,3 +1,4 @@
+import { tr } from '../../i18n'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { qk } from '../../app/queryClient'
@@ -77,7 +78,7 @@ export function MaterialReader({ material, projects, semanticAvailable, onBack, 
     const selected = available.find(ch => ch.id === active)
       ?? available.find(ch => ch.id === readingChapterId)
       ?? available.find(ch => validLinkedChapter && ch.id === linkedChapterId)
-      ?? available.find(ch => (ch.mastery_level ?? 0) < 80)
+      ?? available.find(ch => (ch.mastery_level == null || ch.mastery_level < 80))
       ?? available[0]
     if (selected) { setQuizChapterId(selected.id); return }
     const en = getLocale() === 'en-US'
@@ -476,7 +477,7 @@ function Outline({
     target?.scrollIntoView({ block: 'start' })
   }
 
-  const withMastery = (chapters ?? []).filter(c => typeof c.mastery_level === 'number')
+  const withMastery = chapters ?? []
 
   return (
     <nav className={s.outline} aria-label="目录">
@@ -505,7 +506,7 @@ function Outline({
             {withMastery.map(c => (
               <li key={c.id} className={s.chapter}>
                 <span title={c.title}>{c.title}</span>
-                <MasteryPips level={Math.round(((c.mastery_level ?? 0) / 100) * 5)} />
+                <span>{c.mastery_level == null ? tr('待验证') : <MasteryPips level={Math.round((c.mastery_level / 100) * 5)} />}</span>
               </li>
             ))}
           </ul>

@@ -22,6 +22,7 @@ import {
 } from './masteryModel'
 import { ConceptDetail } from './ConceptDetail'
 import s from './mastery.module.css'
+import { tr, trf } from '../../i18n'
 
 type View = 'map' | 'concepts'
 const RAMP = [1, 2, 3, 4, 5] as const
@@ -149,7 +150,7 @@ export function MasteryPage() {
                       <span className={s.materialTitle} title={m.title}>
                         {m.title}
                       </span>
-                      <span className={s.materialAvg}>平均 {m.average}</span>
+                      <span className={s.materialAvg}>{m.average == null ? tr('待验证') : trf('平均 {0}', [m.average])}</span>
                     </div>
                     <div className={s.plots}>
                       {m.chapters.map((c, i) => (
@@ -159,14 +160,16 @@ export function MasteryPage() {
                           className={s.plot}
                           data-level={c.level}
                           style={{ '--c': levelColor(c.level), '--i': i } as CSSProperties}
-                          aria-label={`${c.title}：${c.mastery}，${LEVEL_LABEL[c.level]}`}
+                          aria-label={`${c.title}：${c.mastery == null ? tr('待验证') : c.mastery}，${tr(LEVEL_LABEL[c.level])}`}
+                          title={c.projection ? trf('已验证 {0}/{1} 个知识点；概念置信度 {2}%；做题 {3}，复习 {4}，应用 {5}，讲解 {6}', [c.projection.observed_concepts, c.projection.total_concepts, pct(c.projection.confidence * 100), c.projection.source_counts.quiz, c.projection.source_counts.review, c.projection.source_counts.application, c.projection.source_counts.explanation]) : undefined}
                           onClick={() => navigate(`/?${new URLSearchParams({ ask: `我想巩固「${c.title}」这一章，先用 3 个问题摸摸我的底。`, context: m.title })}`)}
                         >
                           <span className={s.plotTitle}>{c.title}</span>
                           <span className={s.plotFoot}>
-                            {LEVEL_LABEL[c.level]}
-                            <b>{c.mastery}</b>
+                            {c.mastery == null ? tr('待验证') : tr(LEVEL_LABEL[c.level])}
+                            {c.mastery != null && <b>{c.mastery}</b>}
                           </span>
+                          {c.projection && <small>{trf('已验证 {0}/{1} 个知识点', [c.projection.observed_concepts, c.projection.total_concepts])}</small>}
                         </button>
                       ))}
                     </div>

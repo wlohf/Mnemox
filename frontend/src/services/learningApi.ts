@@ -27,23 +27,38 @@ export interface DashboardData {
   today_tasks: Array<{ id: number; title: string; task_type?: string; status: string }>
 }
 
+export interface ChapterMasteryProjection {
+  estimate: number | null
+  reason: string
+  coverage: number
+  confidence: number
+  observed_concepts: number
+  total_concepts: number
+  source_counts: { quiz: number; review: number; application: number; explanation: number }
+  model_version: string
+  evidence_insufficient: boolean
+  as_of: string
+}
+
 export interface MasteryMapData {
   materials: Array<{
     material_id: number
     material_title: string
-    average_mastery: number
+    average_mastery: number | null
     chapter_count: number
     chapters: Array<{
       chapter_id: number
       chapter_title: string
-      mastery_level: number
+      mastery_level: number | null
+      mastery_projection?: ChapterMasteryProjection
       band: 'weak' | 'medium' | 'strong' | string
     }>
   }>
   weak_points: Array<{
     material_title: string
     chapter_title: string
-    mastery_level: number
+    mastery_level: number | null
+      mastery_projection?: ChapterMasteryProjection
   }>
 }
 
@@ -54,8 +69,8 @@ export interface ProgressMaterialItem {
   profile_source?: string | null
   textbook_confidence: number
   chapter_count: number
-  chapter_progress: number
-  chapter_completion: number
+  chapter_progress: number | null
+  chapter_completion: number | null
   practice_correct_rate: number
   question_type_coverage?: number
   wrong_fix_rate: number
@@ -63,12 +78,12 @@ export interface ProgressMaterialItem {
   task_type_coverage?: number
   task_execution_quality?: number
   output_quality: number
-  overall_progress: number
+  overall_progress: number | null
   structure?: any
 }
 
 export interface ProgressEngineData {
-  total_progress: number
+  total_progress: number | null
   material_count: number
   weights?: {
     chapter: number
@@ -163,7 +178,8 @@ export async function getMaterialLearningPlan(materialId: number): Promise<{
   chapter_path: Array<{
     chapter_id: number
     chapter_title: string
-    mastery_level: number
+    mastery_level: number | null
+      mastery_projection?: ChapterMasteryProjection
     question_count: number
     question_types: string[]
     wrong_count: number

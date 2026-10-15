@@ -49,3 +49,31 @@ What：扩展 output_evaluations；用户直接归属非空；每用户 attempt 
 后端新增错误：
 - 任务与章节所属资料不一致 → The task and chapter belong to different materials
 - 评估依据已更新，请重新提交 → The evaluation reference changed. Please submit again.
+
+## D5 §10.3 正式消费者迁移 — ready
+
+Why：只有新GET守门仍不足以满足D5。旧mastery-map、进度引擎、材料章节列表和计划优先级仍会把Chapter.mastery_level当正式掌握值。
+What：所有正式章节API统一get_chapter_masteries批量只读投影；旧列仅保留不改，不返回为新掌握值。未知章节/资料均null，map不将未知算薄弱、章节列表显示待验证；有章节权重而章节证据未知时综合进度也null，不零填或悄悄把权重转给单一AI分数。用户显式将章节权重设0时其余真实活动统计保留原有语义。学习路径与计划排序可用真实错题数，不能用legacy章节分。报告ReportPage/reportModel、GoalsPage未直接消费章节数值，无需额外改动；资料章节选择器通过统一材料API得到相同新口径。
+
+D5 consumer文件：
+- backend/app/services/chapter_mastery_service.py（批量纯读）
+- backend/app/routers/learning.py（mastery-map/progress-engine/material plan/seven-day proposal）
+- backend/app/routers/materials.py（章节纯读serializer，不写ORM旧列）
+- backend/app/services/progress_plan_proposals.py（不据旧值排序）
+- backend/tests/test_d5_chapter_consumers.py
+- frontend/src/services/learningApi.ts
+- frontend/src/features/mastery/{masteryModel.ts,masteryModel.test.ts,MasteryPage.tsx}
+- frontend/src/features/progress/{progressModel.ts,ProgressPage.tsx}
+- frontend/src/features/materials/MaterialReader.tsx
+
+验证：3个独立D5测试通过：跨map/progress/materials/plan统一null/model版本且旧列37保留不变、41章固定4次SELECT、撤销并重算后证据覆盖消失。A02/LP4联合回归通过（首次35含导入测试重复收集，随后清除重复并单跑D5为3）。前端mastery/progress模型15 tests passed；tsc --noEmit通过；git diff --check通过。与P02协作，learning.py提交时排除/tmp/p02-learning.patch，不混入性能模块。
+
+确切剩余：章节显示阈值/多来源权重无已批准标定依据，仍明确calibration_pending/null，不宣称数学标定已完成；root统一翻译/导出登记与最终跨模块回归。PG迁移真实执行未验证。F3未通过评估转小测入口由本代理随后补小集成提交。
+
+D5新增翻译供root整合：
+- 平均 {0} → Average {0}
+- 已验证 {0}/{1} 个知识点 → Verified {0}/{1} concepts
+- 已验证 {0}/{1} 个知识点；概念置信度 {2}%；做题 {3}，复习 {4}，应用 {5}，讲解 {6} → Verified {0}/{1} concepts; concept confidence {2}%; quizzes {3}, reviews {4}, applications {5}, explanations {6}
+- 章节证据不足，暂不合成总进度 → Chapter evidence is insufficient to calculate overall progress
+- 掌握 {0}% → Mastery {0}%
+- 待验证 → Needs verification

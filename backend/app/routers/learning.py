@@ -29,6 +29,7 @@ from app.services.user_today import user_today
 from app.services.task_completion import complete_task
 from app.services.review_due_count import count_due_reviews, due_reviews_where
 from app.services.material_learning_analysis import analyze_material
+from app.services.chapter_mastery_service import get_chapter_masteries, CHAPTER_MASTERY_MODEL_VERSION
 from app.utils.sync import flush_sync_mutation
 from app.utils.utc import utc_now_db, to_db_utc
 
@@ -481,22 +482,26 @@ async def get_mastery_map(
         by_material[m.id] = {
             "material_id": m.id,
             "material_title": m.title,
-            "average_mastery": 0.0,
+            "average_mastery": None,
+            "mastery_model_version": CHAPTER_MASTERY_MODEL_VERSION,
             "chapter_count": 0,
             "chapters": [],
         }
 
+    projections = await get_chapter_masteries(db, int(current_user.id), [ch.id for ch in chapters])
     for ch in chapters:
         item = by_material.get(ch.material_id)
         if not item:
             continue
-        level = float(ch.mastery_level or 0.0)
-        band = "weak" if level < 50 else ("medium" if level < 80 else "strong")
+        projection = projections[ch.id]
+        level = projection["estimate"]
+        band = "unknown" if level is None else ("weak" if level < 50 else ("medium" if level < 80 else "strong"))
         item["chapters"].append(
             {
                 "chapter_id": ch.id,
                 "chapter_title": ch.title,
                 "mastery_level": level,
+                "mastery_projection": projection,
                 "band": band,
             }
         )
@@ -507,12 +512,12 @@ async def get_mastery_map(
         if not item["chapters"]:
             continue
         levels = [c["mastery_level"] for c in item["chapters"]]
-        item["average_mastery"] = round(sum(levels) / len(levels), 1)
+        item["average_mastery"] = round(sum(levels) / len(levels), 1) if all(level is not None for level in levels) else None
         item["chapter_count"] = len(item["chapters"])
         result.append(item)
 
         for c in item["chapters"]:
-            if c["mastery_level"] < 50:
+            if c["mastery_level"] is not None and c["mastery_level"] < 50:
                 weak_points.append(
                     {
                         "material_title": item["material_title"],
@@ -609,6 +614,7 @@ async def get_progress_engine(
             continue
         tasks_by_material.setdefault(mid, []).append(t)
 
+    chapter_projections = await get_chapter_masteries(db, int(current_user.id))
     materials_out = []
     weighted_sum = 0.0
     total_weight = 0.0
@@ -626,11 +632,12 @@ async def get_progress_engine(
             continue
 
         m_chapters = chapter_by_material.get(m.id, [])
-        chapter_levels = [float(c.mastery_level or 0.0) for c in m_chapters]
-        chapter_progress = round(sum(chapter_levels) / len(chapter_levels), 1) if chapter_levels else 0.0
+        chapter_levels = [chapter_projections[c.id]["estimate"] for c in m_chapters]
+        chapter_known = bool(chapter_levels) and all(level is not None for level in chapter_levels)
+        chapter_progress = round(sum(chapter_levels) / len(chapter_levels), 1) if chapter_known else None
         chapter_completion = round(
             (sum(1 for lv in chapter_levels if lv >= 80) / len(chapter_levels) * 100), 1
-        ) if chapter_levels else 0.0
+        ) if chapter_known else None
 
         m_chapter_ids = {c.id for c in m_chapters}
         m_questions = [q for q in questions if q.chapter_id in m_chapter_ids]
@@ -709,7 +716,7 @@ async def get_progress_engine(
             task_execution_quality = round(task_completion_rate * 0.7 + task_type_coverage * 0.3, 1)
 
         # 综合评分：任务计划 + 题型掌握驱动（支持前端可配置权重）
-        chapter_metric = round(chapter_progress * 0.7 + chapter_completion * 0.3, 1)
+        chapter_metric = round(chapter_progress * 0.7 + chapter_completion * 0.3, 1) if chapter_known else None
         quiz_metric = round(correct_rate * 0.6 + question_type_coverage * 0.4, 1)
         wrong_metric = round(wrong_fix_rate * 0.7 + task_execution_quality * 0.3, 1)
         metrics = [
@@ -719,8 +726,10 @@ async def get_progress_engine(
             (output_score, w_output if m_evals else 0.0),
         ]
         active_weight = sum(w for _, w in metrics if w > 0)
-        if active_weight <= 0:
-            overall = chapter_progress
+        # Preserve the chosen weights: unknown evidence is neither zero nor a
+        # reason to silently reweight a lone AI score into overall progress.
+        if active_weight <= 0 or any(value is None and weight > 0 for value, weight in metrics):
+            overall = None
         else:
             overall = round(sum(v * (w / active_weight) for v, w in metrics if w > 0), 1)
 
@@ -735,14 +744,16 @@ async def get_progress_engine(
             {
                 "chapter_id": c.id,
                 "chapter_title": c.title,
-                "mastery_level": float(c.mastery_level or 0.0),
+                "mastery_level": chapter_projections[c.id]["estimate"],
+                "mastery_projection": chapter_projections[c.id],
             }
             for c in sorted(m_chapters, key=lambda x: int(x.order_index or 0))
         ]
 
         item_weight = max(1, len(m_chapters))
-        weighted_sum += overall * item_weight
-        total_weight += item_weight
+        if overall is not None:
+            weighted_sum += overall * item_weight
+            total_weight += item_weight
 
         materials_out.append(
             {
@@ -754,6 +765,8 @@ async def get_progress_engine(
                 "chapter_count": len(m_chapters),
                 "chapter_progress": chapter_progress,
                 "chapter_completion": chapter_completion,
+                "mastery_model_version": CHAPTER_MASTERY_MODEL_VERSION,
+                "mastery_reason": None if chapter_known else "evidence_insufficient",
                 "practice_correct_rate": correct_rate,
                 "question_type_coverage": question_type_coverage,
                 "wrong_fix_rate": wrong_fix_rate,
@@ -767,8 +780,9 @@ async def get_progress_engine(
             }
         )
 
-    materials_out.sort(key=lambda x: x["overall_progress"])
-    total_progress = round(weighted_sum / total_weight, 1) if total_weight > 0 else 0.0
+    materials_out.sort(key=lambda x: (x["overall_progress"] is None, x["overall_progress"] or 0))
+    total_progress = (round(weighted_sum / total_weight, 1)
+                      if total_weight > 0 and all(item["overall_progress"] is not None for item in materials_out) else None)
 
     return {
         "total_progress": total_progress,
@@ -811,7 +825,9 @@ async def get_material_learning_plan(
     wrongs = wrong_result.scalars().all()
     q_map = {q.id: q for q in questions}
 
-    # 章节学习路径：从低掌握到高掌握
+    # Unknown mastery is not a failing score. Use real wrong-question counts
+    # and stable chapter order until a calibrated projection is available.
+    chapter_projections = await get_chapter_masteries(db, int(current_user.id), [ch.id for ch in chapters])
     chapter_path = []
     for ch in chapters:
         ch_questions = [q for q in questions if q.chapter_id == ch.id]
@@ -821,14 +837,16 @@ async def get_material_learning_plan(
             {
                 "chapter_id": ch.id,
                 "chapter_title": ch.title,
-                "mastery_level": float(ch.mastery_level or 0.0),
+                "mastery_level": chapter_projections[ch.id]["estimate"],
+                "mastery_projection": chapter_projections[ch.id],
                 "question_count": len(ch_questions),
                 "question_types": q_types,
                 "wrong_count": len(ch_wrongs),
-                "priority": "high" if float(ch.mastery_level or 0.0) < 50 else ("medium" if float(ch.mastery_level or 0.0) < 80 else "low"),
+                "priority": ("high" if ch_wrongs else "unverified") if chapter_projections[ch.id]["estimate"] is None else (
+                    "high" if chapter_projections[ch.id]["estimate"] < 50 else ("medium" if chapter_projections[ch.id]["estimate"] < 80 else "low")),
             }
         )
-    chapter_path.sort(key=lambda x: (x["mastery_level"], -x["wrong_count"]))
+    chapter_path.sort(key=lambda x: (-x["wrong_count"], x["mastery_level"] is None, x["mastery_level"] or 0))
 
     # 题型训练包：按错题与题型聚合
     type_stats: Dict[str, Dict[str, Any]] = {}
@@ -924,14 +942,15 @@ async def generate_7day_plan(
     desired = []
     for i in range(days if path else 0):
         chapter = path[i % len(path)]
-        level = int(chapter['mastery_level'])
+        level = chapter['mastery_level']
+        description = ((f"Current mastery estimate {round(level)}%; start with frequently missed questions" if en
+                        else f"掌握度 {round(level)}%；建议先处理该章节高频错题") if level is not None else
+                       ("Chapter mastery needs more practice and review to verify; start with frequently missed questions" if en
+                        else "章节掌握情况仍待更多练习与复习验证；建议先处理该章节高频错题"))
         desired.append({
             'title': (f"Day {i+1}: Study {chapter['chapter_title']}" if en
                       else f"第{i+1}天：学习 {chapter['chapter_title']}"),
-            'description': (
-                f"Current mastery estimate {level}%; start with frequently missed questions"
-                if en else f"掌握度 {level}%；建议先处理该章节高频错题"
-            ),
+            'description': description,
             'chapter_id': chapter['chapter_id'], 'task_type': 'learn',
             'planned_date': date.fromordinal(today.toordinal() + i).isoformat(),
         })

@@ -197,7 +197,9 @@ async def prepare_reschedule(
     chapters = (await db.scalars(select(Chapter).where(
         Chapter.material_id == material_id,
     ))).all()
-    chapter_levels = {int(ch.id): float(ch.mastery_level or 0) for ch in chapters}
+    from app.services.chapter_mastery_service import get_chapter_masteries
+    projections = await get_chapter_masteries(db, user_id, [ch.id for ch in chapters])
+    chapter_levels = {cid: projection["estimate"] for cid, projection in projections.items()}
     questions = (await db.scalars(select(Question).where(
         Question.user_id == user_id, Question.chapter_id.in_(chapter_levels)
     ))).all() if chapter_levels else []
@@ -225,9 +227,10 @@ async def prepare_reschedule(
         score = 50 + weight
         cid = int(task.chapter_id) if task.chapter_id else None
         if cid is not None and cid in chapter_levels:
-            score += (100 - chapter_levels[cid]) * 0.35
+            if chapter_levels[cid] is not None:
+                score += (100 - chapter_levels[cid]) * 0.35
             score += wrong_pressure.get(cid, 0) * 1.2
-        if mode == "weak_first" and cid in chapter_levels and chapter_levels[cid] < 60:
+        if mode == "weak_first" and cid in chapter_levels and chapter_levels[cid] is not None and chapter_levels[cid] < 60:
             score += 12
         elif mode == "output_first" and task.task_type == "summarize":
             score += 12

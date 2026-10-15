@@ -78,6 +78,7 @@ class MaterialChapterResponse(BaseModel):
     parent_id: Optional[int] = None
     order_index: Optional[int] = None
     mastery_level: Optional[float] = None
+    mastery_projection: Optional[dict] = None
 
     model_config = {"from_attributes": True}
 
@@ -590,7 +591,16 @@ async def list_material_chapters(
         .where(Chapter.material_id == material_id)
         .order_by(Chapter.order_index.asc(), Chapter.id.asc())
     )
-    return list(result.scalars().all())
+    chapters = list(result.scalars().all())
+    from app.services.chapter_mastery_service import get_chapter_masteries
+    projections = await get_chapter_masteries(db, int(current_user.id), [chapter.id for chapter in chapters])
+    # Do not mutate ORM legacy columns while serializing a pure read endpoint.
+    return [{
+        "id": chapter.id, "title": chapter.title, "parent_id": chapter.parent_id,
+        "order_index": chapter.order_index,
+        "mastery_level": projections[chapter.id]["estimate"],
+        "mastery_projection": projections[chapter.id],
+    } for chapter in chapters]
 
 
 @router.get("/{material_id}", response_model=MaterialResponse)

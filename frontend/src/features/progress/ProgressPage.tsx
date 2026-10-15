@@ -30,6 +30,7 @@ import {
   setMaterialClassification,
   type ProgressMaterialItem,
 } from '../../services/learningApi'
+import { tr, trf } from '../../i18n'
 import { getApiErrorMessage } from '../../services/apiClient'
 import { syncEngine } from '../../sync/SyncEngine'
 import { usePageChrome } from '../../app/shell/shellStore'
@@ -116,11 +117,12 @@ export function ProgressPage() {
             <Skeleton width="6rem" height={36} />
           ) : (
             <span className={s.totalValue}>
-              {pct(data?.total_progress)}
-              <small>%</small>
+              {data?.total_progress == null ? tr('待验证') : pct(data.total_progress)}
+              {data?.total_progress != null && <small>%</small>}
             </span>
           )}
-          <ProgressBar value={pct(data?.total_progress) / 100} color="var(--mx-m5)" label="总进度" className={s.totalBar} />
+          {data?.total_progress != null && <ProgressBar value={pct(data.total_progress) / 100} color="var(--mx-m5)" label="总进度" className={s.totalBar} />}
+          {data?.total_progress == null && <p>{tr('章节证据不足，暂不合成总进度')}</p>}
           <span className={s.totalFoot}>{data ? `${data.material_count} 份资料参与计算` : ' '}</span>
         </div>
 
@@ -350,8 +352,8 @@ function MaterialCard({ material: m, onChanged, onReplan, onProposal }: {
         </div>
         <div className={s.overall}>
           <span className={s.overallValue}>
-            {pct(m.overall_progress)}
-            <small>%</small>
+            {m.overall_progress == null ? tr('待验证') : pct(m.overall_progress)}
+            {m.overall_progress != null && <small>%</small>}
           </span>
           <span className={s.overallLabel}>资料进度</span>
         </div>
@@ -359,12 +361,12 @@ function MaterialCard({ material: m, onChanged, onReplan, onProposal }: {
 
       <ul className={s.metrics}>
         {METRICS.map(({ key, label }) => {
-          const v = pct(m[key] as number | undefined)
+          const v = typeof m[key] === 'number' ? pct(m[key] as number) : null
           return (
             <li key={key} className={s.metric}>
               <span className={s.metricLabel}>{label}</span>
-              <b className={s.metricValue}>{v}%</b>
-              <ProgressBar value={v / 100} label={label} className={s.metricBar} />
+              <b className={s.metricValue}>{v == null ? tr('待验证') : `${v}%`}</b>
+              {v != null && <ProgressBar value={v / 100} label={label} className={s.metricBar} />}
             </li>
           )
         })}
@@ -443,7 +445,7 @@ function PlanPanel({ plan }: { plan: MaterialPlan }) {
                     <Badge tone={meta?.tone ?? 'neutral'}>{meta?.label ?? c.priority}</Badge>
                   </div>
                   <span className={s.chapterMeta}>
-                    掌握 {pct(c.mastery_level)}% · 题 {c.question_count} · 错题 {c.wrong_count}
+                    {c.mastery_level == null ? tr('待验证') : trf('掌握 {0}%', [pct(c.mastery_level)])} · 题 {c.question_count} · 错题 {c.wrong_count}
                     {c.question_types.length > 0 && ` · ${c.question_types.join(' / ')}`}
                   </span>
                 </li>
