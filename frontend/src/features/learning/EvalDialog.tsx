@@ -5,6 +5,7 @@ import type { OfflineGoalTaskItem } from '../../hooks/useOfflineGoalTasks'
 import { getTaskEvaluations, type OutputEvalResult } from '../../services/learningApi'
 import { submitEvaluationAttempt } from './evalAttempt'
 import { EvaluationHistory, EvaluationGrounding } from './EvaluationHistory'
+import { ChapterQuizDialog } from './ChapterQuizDialog'
 import { tr, trf } from '../../i18n'
 import { notifyTaskCompleted } from '../../services/dailyFeedbackApi'
 import { adoptServerTask } from '../../sync/adoptServerTask'
@@ -40,6 +41,7 @@ export function EvalDialog({
   const [skipping, setSkipping] = useState(false)
   const [history, setHistory] = useState<OutputEvalResult | null>(null)
   const [historyFailed, setHistoryFailed] = useState(false)
+  const [quizChapterId, setQuizChapterId] = useState<number | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -48,6 +50,7 @@ export function EvalDialog({
     setResult(null)
     setHistory(null)
     setHistoryFailed(false)
+    setQuizChapterId(null)
     let cancelled = false
     if (task?._serverId) {
       void getTaskEvaluations(task._serverId).then(rows => {
@@ -106,8 +109,9 @@ export function EvalDialog({
   const passed = result ? result.score >= PASS_SCORE : false
 
   return (
+    <>
     <Dialog
-      open={open}
+      open={open && quizChapterId == null}
       onOpenChange={onOpenChange}
       title={result ? '评估结果' : '完成前，讲讲你学到了什么'}
       description={
@@ -126,6 +130,9 @@ export function EvalDialog({
       footer={
         result ? (
           <div data-feedback="next" style={{ display: 'flex', gap: '0.5rem' }}>
+            {!passed && task?.chapter_id != null && (
+              <Button variant="secondary" onClick={() => setQuizChapterId(task.chapter_id)}>出 3 道题考我</Button>
+            )}
             {!passed && (
               <Button variant="ghost" onClick={() => setResult(null)}>
                 改一改再评
@@ -219,6 +226,12 @@ export function EvalDialog({
         </div>
       )}
     </Dialog>
+    {quizChapterId != null && <ChapterQuizDialog
+      open={open}
+      onOpenChange={value => { if (!value) setQuizChapterId(null) }}
+      chapterId={quizChapterId}
+    />}
+    </>
   )
 }
 

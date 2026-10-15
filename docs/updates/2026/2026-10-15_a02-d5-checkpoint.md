@@ -77,3 +77,10 @@ D5新增翻译供root整合：
 - 章节证据不足，暂不合成总进度 → Chapter evidence is insufficient to calculate overall progress
 - 掌握 {0}% → Mastery {0}%
 - 待验证 → Needs verification
+
+## A02 → F3 小集成 — ready
+
+未通过的章节评估现在提供“出 3 道题考我”，临时隐藏评估弹窗打开现有ChapterQuizDialog，关闭小测回到评估反馈。不复用已因评估结束的StudySession，不改正式复习排期；无章节继续原有“先继续学”路径。
+文件：frontend/src/features/learning/EvalDialog.tsx。
+验证：tsc通过；评估attempt/history 6 tests passed；实际ChapterQuizDialog/chapterQuizApi 6 tests passed；diff检查通过。
+剩余：root最终跨模块回归/翻译整合，章节数学标定与真实PG验证保持前述限制；本代理授权代码工作已完成。
