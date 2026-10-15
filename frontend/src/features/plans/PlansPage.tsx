@@ -38,7 +38,9 @@ import {
 } from './planModel'
 import { usePlanDoc } from './usePlanDoc'
 import { dayPlanContents } from './planTaskSource'
-import { useOfflineGoalTasks } from '../../hooks/useOfflineGoalTasks'
+import { useOfflineGoalTasks, type OfflineGoalTaskItem } from '../../hooks/useOfflineGoalTasks'
+import { EvalDialog } from '../learning/EvalDialog'
+import { requiresTaskEvaluation } from '../learning/taskEvaluation'
 import { syncEngine } from '../../sync/SyncEngine'
 import s from './plans.module.css'
 
@@ -84,6 +86,12 @@ export function PlansPage() {
   const doc = usePlanDoc(day, serverPlan, !loadingDoc && !docError, dayInRange ? rangeKey : ['plans', day, day])
 
   const { goalTasks: offlineTasks, updateGoalTask } = useOfflineGoalTasks()
+  const [evalTask, setEvalTask] = useState<OfflineGoalTaskItem | null>(null)
+  const refreshEvaluation = () => {
+    for (const queryKey of [['day-progress'], ['learning'], ['goals'], ['agent', 'goal-context'], ['plans']]) {
+      void qc.invalidateQueries({ queryKey })
+    }
+  }
   const offlineDayTasks = offlineTasks.filter(task => task.planned_date === day)
   const taskSource = dayPlanContents(doc.content, offlineDayTasks)
   const taskByDay = useMemo(() => {
@@ -205,6 +213,11 @@ export function PlansPage() {
     entry: (typeof tasks)[number],
   ) => {
     if (entry.localId) {
+      const task = offlineTasks.find(task => task._localId === entry.localId)
+      if (!entry.done && task && requiresTaskEvaluation(task)) {
+        setEvalTask(task)
+        return
+      }
       try {
         await updateGoalTask(entry.localId, {
           status: entry.done ? 'pending' : 'completed',
@@ -216,9 +229,9 @@ export function PlansPage() {
         toast.error(getApiErrorMessage(error, '更新任务失败'))
       }
     } else if (entry.documentLine !== undefined) {
-      // A linked server task may not have reached offline storage. Its
-      // versioned document checkbox safely rejects stale writes on save.
-      toggle(entry.documentLine)
+      // Do not bypass evaluation before the canonical task/type is available.
+      void syncEngine.syncAll()
+      toast.warning('任务还没同步，请稍后重试')
     }
   }
 
@@ -258,6 +271,14 @@ export function PlansPage() {
 
   return (
     <div className={s.root} data-rail={railOpen ? 'open' : undefined}>
+      <EvalDialog open={!!evalTask} task={evalTask} onOpenChange={open => { if (!open) setEvalTask(null) }}
+        onEvaluated={refreshEvaluation}
+        onSkip={async () => {
+          if (!evalTask) return
+          await updateGoalTask(evalTask._localId, { status: 'completed' })
+          refreshEvaluation()
+          toast.success('已完成。下次学完讲两句，就能看到自己掌握了多少。')
+        }} />
       <PlanRail
         month={month}
         onMonth={setMonth}

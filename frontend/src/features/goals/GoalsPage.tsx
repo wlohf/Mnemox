@@ -59,6 +59,7 @@ type Filter = 'all' | 'active' | 'completed' | 'paused'
 const STATUS_LABEL: Record<string, string> = { active: '进行中', completed: '已完成', paused: '已暂停' }
 
 const invalidateToday = (qc: ReturnType<typeof useQueryClient>) => {
+  void qc.invalidateQueries({ queryKey: ['day-progress'] })
   void qc.invalidateQueries({ queryKey: ['goals'] })
   void qc.invalidateQueries({ queryKey: qk.dashboard })
   void qc.invalidateQueries({ queryKey: ['agent', 'goal-context'] })
@@ -168,7 +169,7 @@ export function GoalsPage() {
 
   const toggleDone = (t: OfflineGoalTaskItem) => {
     if (t.status === 'completed') void setStatus(t, 'pending')
-    else if (t.task_type === 'milestone') void setStatus(t, 'completed')
+    else if (t.task_type === 'milestone' || t.task_type === 'review') void setStatus(t, 'completed')
     else setEvalTask(t)
   }
 
