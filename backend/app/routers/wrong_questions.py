@@ -23,6 +23,7 @@ from app.i18n import t, user_locale
 from app.services.concept_service import link_concept, record_concept_source_evidence, upsert_concept
 from app.services.learner_model_service import record_evidence, record_review_result_evidence
 from app.services.review_scheduler import apply_review
+from app.services.learning_event_service import record_review_completed_event, record_review_scheduled_event
 from app.services.review_schedule_identity import ensure_review_schedule
 from app.models.learning_event import EventType
 from app.utils.sync import begin_idempotent_operation, complete_idempotent_operation, flush_sync_mutation, require_matching_version
@@ -406,6 +407,7 @@ async def review_wrong_question(
             status="pending",
         )
         await db.flush()
+    scheduled_for = review_task.scheduled_date or now
     schedule = apply_review(review_task, body.quality, now, "scheduled_date")
     days = int(schedule.interval_days)
     next_review_at = schedule.due_at
@@ -430,6 +432,18 @@ async def review_wrong_question(
     review_task.status = "pending"
 
     await db.flush()
+
+    await record_review_completed_event(
+        db, int(current_user.id), entity_type="review_schedule", entity_id=int(review_task.id),
+        scheduled_for=scheduled_for, source="wrong_questions_router", quality=body.quality,
+        item_type="question", item_id=int(item.id), next_due_at=next_review_at,
+        scheduler=schedule.algorithm, concept_id=item.concept_id, occurred_at=now,
+    )
+    await record_review_scheduled_event(
+        db, int(current_user.id), entity_type="review_schedule", entity_id=int(review_task.id),
+        due_at=next_review_at, source="wrong_questions_router", item_type="question",
+        item_id=int(item.id), reason="review_completed", occurred_at=now,
+    )
 
     # 记录学习事件：复习答题
     tracker = EventTracker(db, user_id=current_user.id)

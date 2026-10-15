@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.database import Base
 from app.models.note import Note
 from app.models.question import ReviewSchedule, WrongQuestion
+from app.models.learning_event import LearningEvent
 from app.models.user import User
 from app.models.user_profile import UserProfile
 from app.services.weekly_learning_report_service import build_weekly_learning_report
@@ -124,6 +125,11 @@ class WeeklyLearningReportServiceTests(unittest.IsolatedAsyncioTestCase):
                     interval_days=3,
                     last_quality=4,
                     is_archived=False,
+                ),
+                LearningEvent(
+                    user_id=owner_id, event_type="review.completed", timestamp=observed,
+                    event_data={"review_key": "review_schedule:8", "item_type": "chapter",
+                                "item_id": 8, "quality": 4},
                 ),
                 WrongQuestion(
                     user_id=owner_id,

@@ -171,26 +171,30 @@ async def execute_coach_read_tool(user_id: int, name: str, args: dict[str, Any],
 
         if name == 'get_study_stats':
             from app.models.pomodoro import Pomodoro
-            from app.models.question import ReviewSchedule, QuizRecord, Question
+            from app.models.question import QuizRecord, Question
+            from app.services.review_stats import review_activity, review_period_bounds
             days = args['days']
-            since = utc_now_db() - timedelta(days=days)
+            period = await review_period_bounds(db, user_id, days=days)
+            since, until = period['start_utc'], period['end_utc']
             pomodoros = (await db.scalars(select(Pomodoro).where(
                 Pomodoro.user_id == user_id, Pomodoro.started_at >= since,
+                Pomodoro.started_at < until,
                 Pomodoro.completed.is_(True)))).all()
             minutes = sum(float(p.actual_duration if p.actual_duration is not None
                                 else p.duration or 0) for p in pomodoros)
-            completed_reviews = await db.scalar(select(func.count(ReviewSchedule.id)).where(
-                ReviewSchedule.user_id == user_id,
-                ReviewSchedule.completed_at >= since, ReviewSchedule.status == 'completed')) or 0
+            reviews = await review_activity(db, user_id, start_utc=since, end_utc=until)
             attempts = (await db.execute(select(QuizRecord.is_correct).join(
                 Question, Question.id == QuizRecord.question_id).where(
-                Question.user_id == user_id, QuizRecord.created_at >= since))).scalars().all()
+                Question.user_id == user_id, QuizRecord.created_at >= since, QuizRecord.created_at < until))).scalars().all()
             known = [x for x in attempts if x is not None]
             return {'days': days, 'completed_pomodoros': len(pomodoros),
                     'focus_minutes': round(minutes, 1),
-                    'reviews_completed': completed_reviews, 'quiz_attempts': len(attempts),
+                    'reviews_completed': reviews['done'], 'reviews_items': reviews['items'],
+                    'reviews_remembered': reviews['remembered'], 'reviews_by_type': reviews['by_type'],
+                    'period': {k: v for k, v in period.items() if k not in ('start_utc', 'end_utc')},
+                    'quiz_attempts': len(attempts),
                     'quiz_accuracy': round(sum(known) / len(known), 3) if known else None,
-                    'note': '正确率只统计有明确对错的测验；无数据不推断连续天数。'}
+                    'note': '复习次数来自 review.completed 事件；项目数按 review_key 去重，质量≥3算记住。按用户时区自然日统计，days=7为本自然周。正确率只统计有明确对错的测验；无数据不推断连续天数。'}
 
         # Remaining tools are the previously reviewed AgentKernel read
         # implementations with enforced owner scope, run in separate sessions.

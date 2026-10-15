@@ -153,7 +153,7 @@ COACH_READ_TOOLS.update({
     'get_review_queue': ToolSpec('get_review_queue', '查询近期应复习项目', ListArguments, label='查复习排期'),
     'get_goals_and_plans': ToolSpec('get_goals_and_plans',
                                     '查看学习目标、任务和当天计划', ListArguments, label='查目标计划'),
-    'get_study_stats': ToolSpec('get_study_stats', '汇总近7天或30天的真实学习统计',
+    'get_study_stats': ToolSpec('get_study_stats', '按用户时区汇总真实学习统计：days=7为本自然周，days=30为含今天的近30个自然日；复习统计为完成次数及去重项目数',
                                 RecentDayArguments, label='查学习统计'),
     'fetch_url': ToolSpec('fetch_url', '安全读取指定公网网页正文',
                           FetchUrlArguments, label='读网页', timeout_seconds=25,

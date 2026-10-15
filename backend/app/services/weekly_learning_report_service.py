@@ -17,7 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.i18n import t, user_locale
 from app.models.note import Note
-from app.models.question import ReviewSchedule, WrongQuestion
+from app.models.question import WrongQuestion
+from app.models.learning_event import LearningEvent
+from app.services.review_stats import review_activity, review_event_conditions
 from app.services.coach_time_service import normalize_coach_time_zone
 from app.services.learning_snapshot_service import build_learning_snapshot
 from app.services.north_star_metrics_service import build_north_star_metrics
@@ -96,7 +98,7 @@ async def _collect_consolidation_sources(
         .where(
             Note.user_id == user_id,
             note_observed_at >= start_utc,
-            note_observed_at <= end_utc,
+            note_observed_at < end_utc,
             or_(Note.source_sync_state.is_(None), Note.source_sync_state != "missing"),
         )
         .order_by(note_observed_at.desc(), Note.id.desc())
@@ -105,15 +107,9 @@ async def _collect_consolidation_sources(
     notes = note_result.scalars().all()
 
     review_result = await db.execute(
-        select(ReviewSchedule)
-        .where(
-            ReviewSchedule.user_id == user_id,
-            ReviewSchedule.status == "completed",
-            ReviewSchedule.is_archived.is_(False),
-            ReviewSchedule.completed_at >= start_utc,
-            ReviewSchedule.completed_at <= end_utc,
-        )
-        .order_by(ReviewSchedule.completed_at.desc(), ReviewSchedule.id.desc())
+        select(LearningEvent)
+        .where(*review_event_conditions(user_id, start_utc=start_utc, end_utc=end_utc))
+        .order_by(LearningEvent.timestamp.desc(), LearningEvent.id.desc())
         .limit(SOURCE_LIMIT_PER_KIND + 1)
     )
     reviews = review_result.scalars().all()
@@ -124,7 +120,7 @@ async def _collect_consolidation_sources(
         .where(
             WrongQuestion.user_id == user_id,
             wrong_observed_at >= start_utc,
-            wrong_observed_at <= end_utc,
+            wrong_observed_at < end_utc,
         )
         .order_by(wrong_observed_at.desc(), WrongQuestion.id.desc())
         .limit(SOURCE_LIMIT_PER_KIND + 1)
@@ -158,19 +154,20 @@ async def _collect_consolidation_sources(
         })
 
     for review in reviews:
-        completed_at = review.completed_at
+        payload = review.event_data or {}
+        completed_at = review.timestamp
+        quality = payload.get("quality")
         sources.append({
             "kind": "review",
             "id": int(review.id),
-            "title": t("已完成复习：{kind} #{id}",locale,kind=review.item_type or "item",id=review.item_id),
-            "excerpt": t("间隔 {days} 天 · 质量 {quality}",locale,days=int(review.interval_days or 0),quality=review.last_quality if review.last_quality is not None else t("未记录",locale)),
+            "title": t("已完成复习：{kind} #{id}",locale,
+                       kind=payload.get("item_type") or "item",id=payload.get("item_id")),
+            "excerpt": (f"Quality {quality}" if locale.startswith("en")
+                        else f"质量 {quality}") if quality is not None else t("未记录",locale),
             "route": "/review",
             "observed_at": _utc_iso(completed_at),
             "ownership": "mnemox",
-            "source_ref": (
-                f"review:{review.id}:{_utc_iso(completed_at)}:"
-                f"{review.item_type}:{review.item_id}:{review.last_quality}"
-            ),
+            "source_ref": f"review-event:{review.id}:{_utc_iso(completed_at)}",
         })
 
     for wrong in wrong_questions:
@@ -310,9 +307,18 @@ async def build_weekly_learning_report(
     no_daily_plan = bool((snapshot.get("risk_flags") or {}).get("no_daily_plan"))
     suggestion_rate = _as_number((metric_values.get("suggestion_execution_rate") or {}).get("value"))
 
+    reviews = await review_activity(
+        db, user_id, start_utc=bounds["start_utc"], end_utc=min(bounds["scan_end_utc"] + timedelta(microseconds=1), bounds["end_utc"]),
+    )
     wins: list[str] = []
     attention: list[str] = []
     next_steps: list[dict[str, Any]] = []
+    if reviews["done"] > 0:
+        wins.append(
+            f'This week: {reviews["done"]} reviews across {reviews["items"]} items.'
+            if locale.startswith("en") else
+            f'本周已完成 {reviews["done"]} 次复习，涉及 {reviews["items"]} 个项目。'
+        )
     if effective_sessions > 0:
         wins.append(t("本周已完成 {n} 个至少 15 分钟的有效学习时段。",locale,n=effective_sessions))
     if today_minutes > 0:
@@ -363,7 +369,7 @@ async def build_weekly_learning_report(
         db,
         user_id,
         start_utc=bounds["start_utc"],
-        end_utc=bounds["scan_end_utc"],
+        end_utc=min(bounds["scan_end_utc"] + timedelta(microseconds=1), bounds["end_utc"]),
         locale=locale,
     )
     week_start = bounds["local_start"].isoformat()
@@ -379,6 +385,7 @@ async def build_weekly_learning_report(
         "attention": attention[:3],
         "next_steps": next_steps[:3],
         "sources": [source["source_ref"] for source in sources],
+        "reviews": reviews,
     }
     content_hash = sha256(
         json.dumps(digest_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -407,6 +414,7 @@ async def build_weekly_learning_report(
         "attention": attention[:3],
         "next_steps": next_steps[:3],
         "metrics": metric_values,
+        "reviews": reviews,
         "coverage": metrics.get("coverage") or {},
         "consolidation": {
             "version": CONSOLIDATION_VERSION,
