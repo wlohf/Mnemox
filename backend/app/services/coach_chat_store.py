@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.chat import ChatConversation, ChatMessage, ChatToolCall, ChatTurn
@@ -203,10 +203,10 @@ async def proactive_compact_conversation(db: AsyncSession, user_id: int,
     if len(history) < 4:
         return False
     from app.ai.factory import AIProviderFactory
-    from app.services.tool_registry import COACH_READ_TOOLS, COACH_DRAFT_TOOLS
+    from app.services.tool_registry import COACH_READ_TOOLS, COACH_DRAFT_TOOLS, COACH_PRACTICE_TOOLS
     provider = await AIProviderFactory.create_provider(
         db=db, user_id=user_id, scenario='chat_main')
-    declarations = coach_tool_declarations(provider, {**COACH_READ_TOOLS, **COACH_DRAFT_TOOLS})
+    declarations = coach_tool_declarations(provider, {**COACH_READ_TOOLS, **COACH_DRAFT_TOOLS, **COACH_PRACTICE_TOOLS})
     current = {'role': 'user', 'content': ''}
     plan = plan_context_budget(provider, '', current, tool_declarations=declarations,
                                system_tokens_floor=2000)
@@ -286,11 +286,20 @@ async def prepare_context_window(db: AsyncSession, user_id: int, conversation_id
     from app.i18n import user_locale
     from app.services.behavior_evidence_service import resolve_analysis_time_zone
     from app.services.coach_time_service import current_time_line
+    # Snapshot primitive values, then release the read transaction while the
+    # external model runs. Never carry an ORM summary across this boundary.
+    owner = await db.scalar(select(ChatConversation.id).where(
+        ChatConversation.id == conversation_id, ChatConversation.user_id == user_id))
+    if owner is None:
+        raise HTTPException(status_code=404, detail='对话不存在')
+    snapshot = (summary.id, summary.covers_until_message_id, summary.summary) if summary else None
+    zone, origin = await resolve_analysis_time_zone(db, user_id)
+    locale = await user_locale(db, user_id)
+    time_line = current_time_line(zone, unknown_time_zone=(origin != 'coach_preference'))
+    await db.rollback()
     try:
-        zone, origin = await resolve_analysis_time_zone(db, user_id)
-        time_line = current_time_line(zone, unknown_time_zone=(origin != 'coach_preference'))
         updated = await digest_history_slice(provider=provider, previous=existing,
-                                             messages=dropped, time_line=time_line, locale=await user_locale(db, user_id))
+                                             messages=dropped, time_line=time_line, locale=locale)
         if not updated:
             raise RuntimeError('empty coach digest')
     except Exception as exc:
@@ -300,6 +309,31 @@ async def prepare_context_window(db: AsyncSession, user_id: int, conversation_id
             compact_status.update(phase='fallback_trim', summarized_messages=0)
         return [m.wire() for m in kept] + [current], system_prompt + prefix_for(existing) + (
             '\n更早的对话这次没有整理进摘要；需要时用 read_conversation 查看。'), 0
+
+    # Serialize only the short write phase on the owner conversation. SQLite
+    # ignores FOR UPDATE, so acquire its write reservation before re-reading.
+    owner_stmt = select(ChatConversation.id).where(
+        ChatConversation.id == conversation_id, ChatConversation.user_id == user_id)
+    if db.get_bind().dialect.name == 'sqlite':
+        await db.execute(update(ChatConversation).where(
+            ChatConversation.id == conversation_id, ChatConversation.user_id == user_id
+        ).values(id=ChatConversation.id))
+    owner = await db.scalar(owner_stmt.with_for_update())
+    if owner is None:
+        await db.rollback()
+        raise HTTPException(status_code=404, detail='对话不存在')
+    summary = await db.scalar(select(ConversationSummary).where(
+        ConversationSummary.user_id == user_id,
+        ConversationSummary.conversation_id == conversation_id
+    ).execution_options(populate_existing=True))
+    actual = (summary.id, summary.covers_until_message_id, summary.summary) if summary else None
+    if actual != snapshot:
+        # Another digest won the race. Its durable coverage must not regress.
+        await db.rollback()
+        kept = keep_recent(plan.compress_at - 128, existing)
+        if compact_status is not None:
+            compact_status.update(phase='concurrent_digest', summarized_messages=0)
+        return [m.wire() for m in kept] + [current], system_prompt + prefix_for(existing), 0
 
     updated = updated[:DIGEST_MAX_CHARS]
     if summary is None:
