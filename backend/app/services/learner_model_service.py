@@ -676,17 +676,20 @@ async def record_review_result_evidence(
     """Project one completed review event onto linked user-owned concepts."""
     if not 0 <= int(quality) <= 5:
         raise ValueError("quality 必须位于 0 到 5 之间")
-    concept_ids = set(
-        (
-            await db.execute(
+    # A chapter-level score/self-rating does not identify which concepts were
+    # demonstrated. Never distribute it across every concept linked to a chapter.
+    # Explicit concept evidence can still pass one owned concept_id.
+    concept_ids = set()
+    if str(target_type) != "chapter":
+        concept_ids.update(
+            (await db.execute(
                 select(ConceptLink.concept_id).where(
                     ConceptLink.user_id == user_id,
                     ConceptLink.target_type == str(target_type),
                     ConceptLink.target_id == int(target_id),
                 )
-            )
-        ).scalars().all()
-    )
+            )).scalars().all()
+        )
     if concept_id is not None:
         owned_id = await db.scalar(
             select(Concept.id).where(Concept.id == int(concept_id), Concept.user_id == user_id)

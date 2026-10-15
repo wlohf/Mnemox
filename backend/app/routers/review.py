@@ -22,6 +22,7 @@ from app.models.user import User
 from app.services.review_scheduler import apply_review
 from app.services.review_schedule_identity import ensure_review_schedule
 from app.services.review_due_count import count_due_reviews
+from app.services.chapter_mastery_service import get_chapter_mastery
 from app.services.learning_event_service import (
     CanonicalEventType,
     record_review_completed_event,
@@ -118,13 +119,8 @@ def _to_task_item(
     elif chapter:
         content = chapter.title or t("章节复习",locale)
         chapter_title = chapter.title or t("未分类",locale)
-        level = float(chapter.mastery_level or 0)
-        if level >= 80:
-            mastery_status = "mastered"
-        elif level >= 50:
-            mastery_status = "partial"
-        else:
-            mastery_status = "not_mastered"
+        # Legacy chapter scores are not a calibrated mastery estimate.
+        mastery_status = None
 
     return {
         "task_id": task.id,
@@ -140,7 +136,7 @@ def _to_task_item(
         "mastery_status": mastery_status,
         "wrong_count": wrong_count,
         "review_count": review_count,
-        "chapter_mastery_level": float(getattr(chapter, "mastery_level", 0) or 0) if chapter else None,
+        "chapter_mastery_level": None,
         "last_wrong_at": _to_iso(getattr(wrong, "last_wrong_at", None)) if wrong else None,
         "next_review_at": _to_iso(getattr(wrong, "next_review_at", None)) if wrong else None,
     }
@@ -262,17 +258,8 @@ async def complete_review_task(
         if not chapter:
             raise HTTPException(status_code=404, detail="关联章节不存在")
 
-        delta_map = {
-            0: -8,
-            1: -4,
-            2: 0,
-            3: 6,
-            4: 10,
-            5: 14,
-        }
-        delta = delta_map.get(body.quality, 0)
-        level = float(chapter.mastery_level or 0)
-        chapter.mastery_level = max(0.0, min(100.0, level + delta))
+        # Preserve this self-rating as review evidence, not a chapter percentage.
+        mastery_before = await get_chapter_mastery(db, int(current_user.id), chapter.id)
 
         await db.flush()
         await db.refresh(task)
@@ -319,6 +306,13 @@ async def complete_review_task(
         )
         response = _to_task_item(task, chapter=chapter, locale=await user_locale(db,int(current_user.id)))
         response["next_review_at"] = to_utc_iso(next_review_at)
+        mastery_after = await get_chapter_mastery(db, int(current_user.id), chapter.id)
+        response.update(
+            chapter_mastery=mastery_after,
+            chapter_mastery_level=mastery_after["estimate"],
+            mastery_before=mastery_before["estimate"],
+            mastery_after=mastery_after["estimate"],
+        )
         return await finish_review_attempt(db, operation, response)
 
     wrong_result = await db.execute(
@@ -732,10 +726,9 @@ async def submit_review_answers(
     task.completed_at = now
     task.status = "pending"
 
-    # Update chapter mastery
-    old_mastery = float(chapter.mastery_level or 0)
-    new_mastery = old_mastery * 0.7 + score * 0.3
-    chapter.mastery_level = new_mastery
+    # This assessment score remains in the completion event; only mapped
+    # evidence may change concept state and the chapter projection.
+    mastery_before = await get_chapter_mastery(db, uid, chapter.id)
 
     await db.flush()
     completed_event = await record_review_completed_event(
@@ -779,7 +772,11 @@ async def submit_review_answers(
         occurred_at=now,
     )
 
+    mastery_after = await get_chapter_mastery(db, uid, chapter.id)
     return await finish_review_attempt(db, operation, {
+        "chapter_mastery": mastery_after,
+        "mastery_before": mastery_before["estimate"],
+        "mastery_after": mastery_after["estimate"],
         "score": score,
         "quality": quality,
         "feedback": feedback,

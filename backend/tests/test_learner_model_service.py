@@ -175,6 +175,7 @@ class LearnerModelServiceTests(unittest.IsolatedAsyncioTestCase):
                 user_id,
                 target_type="chapter",
                 target_id=42,
+                concept_id=concept_id,
                 quality=4,
                 source_event_id=event["id"],
                 observed_at=self.now,
@@ -259,7 +260,7 @@ class LearnerModelServiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["evidence"]["observed_at"], expected_utc)
 
-    async def test_existing_review_route_projects_learning_event_inline(self):
+    async def test_chapter_review_does_not_distribute_self_rating_to_all_concepts(self):
         user_id = await self._create_user("route-owner")
         concept_id = await self._create_concept(user_id)
         async with self.sessionmaker() as session:
@@ -306,7 +307,7 @@ class LearnerModelServiceTests(unittest.IsolatedAsyncioTestCase):
             state_after_request = await session.get(
                 UserConceptState, {"user_id": user_id, "concept_id": concept_id}
             )
-            self.assertIsNotNone(state_after_request)
+            self.assertIsNone(state_after_request)
             await session.commit()
 
         async with self.sessionmaker() as session:
@@ -320,11 +321,9 @@ class LearnerModelServiceTests(unittest.IsolatedAsyncioTestCase):
             state = await session.get(
                 UserConceptState, {"user_id": user_id, "concept_id": concept_id}
             )
-        self.assertIsNotNone(evidence)
-        self.assertIsNotNone(evidence.source_event_id)
-        self.assertIsNotNone(state)
-        self.assertAlmostEqual(state.mastery_estimate, 80.0, places=4)
-        self.assertEqual(state.last_reviewed_at, evidence.observed_at)
+        # A whole-chapter self-rating is not proof about every linked concept.
+        self.assertIsNone(evidence)
+        self.assertIsNone(state)
 
     async def test_invalid_ai_review_scores_do_not_create_learner_evidence(self):
         user_id = await self._create_user("ai-review-owner")
