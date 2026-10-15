@@ -122,7 +122,7 @@ export function ProgressPage() {
             </span>
           )}
           {data?.total_progress != null && <ProgressBar value={pct(data.total_progress) / 100} color="var(--mx-m5)" label="总进度" className={s.totalBar} />}
-          {data?.total_progress == null && <p>{tr('章节证据不足，暂不合成总进度')}</p>}
+          {data?.total_progress == null && <p>{tr('章节掌握情况尚待验证，暂不合成总进度')}</p>}
           <span className={s.totalFoot}>{data ? `${data.material_count} 份资料参与计算` : ' '}</span>
         </div>
 

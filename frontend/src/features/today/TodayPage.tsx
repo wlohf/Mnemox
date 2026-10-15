@@ -99,7 +99,7 @@ export function TodayPage() {
   usePageChrome({
     title: '今天',
     aside,
-    asideLabel: '证据',
+    asideLabel: '依据',
     actions: (
       <IconButton label="刷新今天的建议" onClick={data.refetchAll}>
         <RefreshCw />
@@ -437,8 +437,10 @@ function Queue({ data }: { data: Data }) {
     }
     setPending(p => ({ ...p, [item.key]: true }))
     try {
-      await updateGoalTask(item.taskId, { status: 'completed' })
-      toast.success(skipEvaluation ? '已完成。下次学完讲两句，就能看到自己掌握了多少。' : '完成一项', {
+      const completed = await updateGoalTask(item.taskId, { status: 'completed' })
+      const progress = completed?.day_progress
+      toast.success(skipEvaluation ? '已完成。下次学完讲两句，就能看到自己掌握了多少。'
+        : progress ? trf('完成一项 · 今天 {0} / {1}', [progress.done, progress.total]) : '完成一项', {
         description: item.title,
         actions: [
           {

@@ -397,7 +397,7 @@ export function ConceptDetail({
           </div>
         ) : total === 0 ? (
           <p className={s.basis} style={{ marginTop: 0 }}>
-            {category === 'all' ? '还没有证据。做一次回忆、练习或复习，就会记录在这里。' : `没有${CATEGORY_META[category as EvidenceCategory].label}。`}
+            {category === 'all' ? '还没有学习记录。做一次回忆、练习或复习，就会记录在这里。' : `没有${CATEGORY_META[category as EvidenceCategory].label}。`}
           </p>
         ) : (
           <>
@@ -602,7 +602,7 @@ function IdentityDialog({
       title={mode ? titles[mode] : ''}
       description={
         mode === 'merge'
-          ? `把重复的概念并进「${concept.name}」，它的证据和关系都会转过来。`
+          ? `把重复的概念并进「${concept.name}」，它的学习记录和关联都会转过来。`
           : mode === 'alias'
             ? '别名能让同一个概念在不同资料里被认出来。'
             : undefined

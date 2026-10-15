@@ -13,3 +13,9 @@ Validation:
 - No deployment or paid-model calls.
 
 Integration: i18n owner is translating new labels; root owns the remaining Today/Progress/Plan main-page copy while their broader modules are being integrated. D5 chapter estimates remain null when calibration is unavailable.
+
+## F9 final copy pass
+
+- Today's side panel, mastery navigation, chapter progress fallback, plan explanation, onboarding, sign-in promise, understanding-review controls, graph action, and ordinary coach-action feedback now use “依据” or “学习记录” where they explain the learner's next action. Technical knowledge-lab diagnostics and explicit basis detail retain precise domain terms; this was not a mechanical whole-repository replacement.
+- Ordinary task completion now displays the server response's actual daily done/total counts. The longer skip-evaluation feedback remains intact.
+- English mappings updated for every new phrase. Frontend typecheck, UI-string audit (2583 entries), API-error translation audit (85 literals), and 23 relevant UI/model tests passed.

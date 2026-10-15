@@ -105,7 +105,7 @@ export function OnboardingDialog() {
           </span>
           <span className={s.pathText}>
             <span className={s.pathTitle}>直接看今天该做什么</span>
-            <span className={s.pathBody}>已有学习数据时，从今日建议和证据开始。</span>
+            <span className={s.pathBody}>已有学习数据时，从今日建议和学习记录开始。</span>
           </span>
           <ArrowRight className={s.pathArrow} />
         </button>

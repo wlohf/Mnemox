@@ -432,7 +432,7 @@ export function PlanProposalSheet(props: Props) {
                     onClick={() => setChapterIds(chapters.map(c => c.id))}>
                     {t('全选', 'Select all')}
                   </Button>
-                  <span>{t('掌握度证据不足时显示“待验证”，不自动跳过。',
+                  <span>{t('掌握情况待验证时，不自动跳过章节。',
                     'Unverified mastery is not used to skip chapters.')}</span>
                 </div>
                 <div className={s.chapters}>

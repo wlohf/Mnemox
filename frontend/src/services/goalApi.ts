@@ -14,6 +14,7 @@ export interface GoalItem {
 }
 
 export interface GoalTaskItem {
+  day_progress?: { done: number; total: number; all_done_now: boolean }
   sync_version?: number | null
   id: number
   goal_id: number

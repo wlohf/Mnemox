@@ -110,7 +110,7 @@ export function MasteryPage() {
         ariaLabel="视图"
         items={[
           { value: 'map', label: '章节地图', icon: <Grid3x3 /> },
-          { value: 'concepts', label: '概念与证据', icon: <Network />, count: ov.pending > 0 ? ov.pending : undefined },
+          { value: 'concepts', label: '概念与依据', icon: <Network />, count: ov.pending > 0 ? ov.pending : undefined },
         ]}
       />
 
@@ -331,7 +331,7 @@ export function MasteryPage() {
               }}
             />
           ) : (
-            !concepts.isLoading && <Empty icon={<Network />} title="选一个概念" body="看它的掌握程度、出处和每一条证据。" />
+            !concepts.isLoading && <Empty icon={<Network />} title="选一个概念" body="看它的掌握程度、出处和学习记录。" />
           )}
         </div>
       )}

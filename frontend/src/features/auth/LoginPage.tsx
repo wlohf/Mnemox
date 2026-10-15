@@ -244,7 +244,7 @@ export function LoginPage() {
             <li className={s.principle}>
               <span className={s.principleIdx}>二</span>
               <span>
-                <span className={s.principleTitle}>证据写在建议旁边</span>
+                <span className={s.principleTitle}>依据写在建议旁边</span>
                 <span className={s.principleBody}>错题、笔记、复习记录，点开编号就能看到原文。</span>
               </span>
             </li>
