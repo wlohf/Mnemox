@@ -79,7 +79,31 @@ export interface ProgressEngineData {
   materials: ProgressMaterialItem[]
 }
 
+export interface EvaluationConcept {
+  concept_id: number
+  name: string
+  verdict: 'covered' | 'partial' | 'missing' | 'wrong'
+}
+
 export interface OutputEvalResult {
+  evaluation_id?: number
+  attempt_id?: string | null
+  output_text?: string | null
+  rubric?: string | null
+  grounding?: 'chapter_text' | 'key_points' | 'task_only' | null
+  chapter_id?: number | null
+  chapter_title?: string | null
+  concepts?: EvaluationConcept[]
+  source_ref?: Record<string, unknown> | null
+  evaluator?: { provider: string; model: string; prompt_version: string } | null
+  passed?: boolean | null
+  task_completed_now?: boolean
+  mastery_before?: number | null
+  mastery_after?: number | null
+  mastery_reason?: string
+  mastery_model_version?: string | null
+  mastery_projection?: { coverage: number; confidence: number; observed_concepts: number; total_concepts: number } | null
+  created_at?: string
   task?: import('../sync/syncProtocol').ServerEntity
   day_progress?: { done: number; total: number; all_done_now: boolean } | null
   task_id: number
@@ -195,12 +219,22 @@ export async function adaptiveReplan(materialId: number, params?: {
   })
 }
 
-export async function evaluateTaskOutput(data: {
+export interface OutputEvaluateInput {
   task_id: number
   output_text: string
   rubric?: string
   mark_task_completed?: boolean
-}): Promise<OutputEvalResult> {
+  study_session_id?: number
+  task_version?: number
+  attempt_id?: string
+}
+
+export async function getTaskEvaluations(taskId: number): Promise<OutputEvalResult[]> {
+  const response = await apiFetch<{ evaluations: OutputEvalResult[] }>(`/api/learning/evaluations?task_id=${taskId}`)
+  return response.evaluations
+}
+
+export async function evaluateTaskOutput(data: OutputEvaluateInput): Promise<OutputEvalResult> {
   return await apiFetch<OutputEvalResult>('/api/learning/evaluate-output', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

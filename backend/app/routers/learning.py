@@ -4,6 +4,7 @@ from typing import Optional, List, Dict, Any
 import json
 import logging
 import re
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -38,8 +39,11 @@ logger = logging.getLogger(__name__)
 class OutputEvaluateRequest(BaseModel):
     task_id: int
     output_text: str
-    rubric: Optional[str] = None
+    rubric: Optional[str] = Field(default=None, max_length=1000)
+    attempt_id: Optional[UUID] = None
+    task_version: Optional[int] = Field(default=None, ge=1)
     mark_task_completed: bool = False
+    study_session_id: Optional[int] = None
 
 
 class OutputAssessment(BaseModel):
@@ -48,6 +52,7 @@ class OutputAssessment(BaseModel):
     gaps: list[str]
     next_actions: list[str]
     verdict: str = Field(min_length=1)
+    concepts: list[Any] = Field(default_factory=list)
 
 
 class MaterialClassificationRequest(BaseModel):
@@ -579,9 +584,17 @@ async def get_progress_engine(
     # 只查询当前用户相关的输出评估（通过 task_id 关联）
     task_ids = {t.id for t in tasks}
     eval_result = await db.execute(
-        select(OutputEvaluation).where(OutputEvaluation.task_id.in_(task_ids)) if task_ids else select(OutputEvaluation).where(False)
+        select(OutputEvaluation).where(
+            OutputEvaluation.user_id == current_user.id,
+            OutputEvaluation.task_id.in_(task_ids),
+        ).order_by(OutputEvaluation.created_at.desc(), OutputEvaluation.id.desc())
+        if task_ids else select(OutputEvaluation).where(False)
     )
-    evaluations = eval_result.scalars().all()
+    # Revised answers replace the task score in aggregates; retries never add weight.
+    latest_evaluations = {}
+    for evaluation in eval_result.scalars().all():
+        latest_evaluations.setdefault(evaluation.task_id, evaluation)
+    evaluations = list(latest_evaluations.values())
 
     q_map = {q.id: q for q in questions}
     goal_material_map = {
@@ -951,110 +964,169 @@ async def evaluate_output(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    from app.services.evaluation_service import (
+        EVALUATION_PATH, evaluation_snapshot, matched_concepts,
+        owned_task, owned_live_session, record_evaluation_evidence, evaluation_item,
+    )
+    from app.services.review_attempts import (
+        replay_review_attempt, reserve_review_attempt, finish_review_attempt,
+    )
+    from app.services.chapter_mastery_service import get_chapter_mastery
+    from app.utils.mutation_lock import lock_user_mutation
+    from app.utils.sync import _canonical_json, require_matching_version
+    import hashlib
+
+    uid = int(current_user.id)
     if not body.output_text.strip():
-        raise HTTPException(status_code=400, detail="output_text 不能为空")
-
-    # Verify task belongs to a goal owned by the current user
-    task_result = await db.execute(select(Task).where(Task.id == body.task_id))
-    task = task_result.scalar_one_or_none()
-    if not task:
-        raise HTTPException(status_code=404, detail="任务不存在")
-
-    if task.goal_id:
-        goal_result = await db.execute(
-            select(Goal).where(Goal.id == task.goal_id, Goal.user_id == current_user.id)
-        )
-        if not goal_result.scalar_one_or_none():
-            raise HTTPException(status_code=404, detail="任务不存在")
-
+        raise HTTPException(400, "output_text 不能为空")
+    if body.attempt_id is not None:
+        replay = await replay_review_attempt(db, uid, EVALUATION_PATH, body)
+        if replay is not None:
+            return replay
+    snapshot = await evaluation_snapshot(db, uid, body)
+    locale = await user_locale(db, uid)
+    reference_instruction = {
+        "chapter_text": "对照资料原文判断准确性；资料里没有的内容不算错，也不算覆盖。",
+        "key_points": "对照章节要点判断准确性与覆盖程度。",
+        "task_only": "没有对照资料，只评估表达是否清楚、完整、有没有明显错误。",
+    }[snapshot["grounding"]]
     prompt = (
-        "请你作为学习教练评估用户的学习产出。"
-        "只返回 JSON："
-        "{\"score\":0-100,\"strengths\":[...],\"gaps\":[...],\"next_actions\":[...],\"verdict\":\"通过|接近通过|需改进\"}\n"
-        "要求：strengths/gaps/next_actions 各给 2-4 条，简短可执行。\n"
+        "请作为学习教练评估用户产出。只返回 JSON："
+        '{"score":0-100,"strengths":[...],"gaps":[...],"next_actions":[...],'
+        '"verdict":"通过|接近通过|需改进","concepts":[{"name":"...","verdict":"covered|partial|missing|wrong"}]}\n'
+        "strengths/gaps/next_actions 各给2-4条，简短可执行。"
+        "concepts 只使用提供的概念名，分别判断；没有把握的概念可以不返回。\n"
+        + reference_instruction + "\n"
         + wrap_untrusted_context(
-            "待评估学习产出",
-            (
-                f"任务标题：{task.title}\n"
-                f"任务类型：{task.task_type or 'learn'}\n"
-                f"评估标准：{body.rubric or '准确性、结构清晰、覆盖关键点、可复述性'}\n"
-                f"用户产出：{body.output_text[:5000]}"
-            ),
-            source=f"task:{task.id}",
+            "评估资料与用户产出",
+            f"任务标题：{snapshot['task_title']}\n任务类型：{snapshot['task_type']}\n"
+            f"章节：{snapshot['chapter_title'] or ''}\n评估标准：{snapshot['rubric']}\n"
+            f"资料：{snapshot['reference_text']}\n"
+            f"概念：{json.dumps(snapshot['concepts'], ensure_ascii=False)}\n"
+            f"用户产出：{snapshot['output_text']}",
+            source=f"task:{snapshot['task_id']}",
         )
     )
-
-    result_obj = None
     try:
         provider = await AIProviderFactory.create_provider(
-            db=db,
-            scenario="output_evaluate",
-            user_id=current_user.id,
+            db=db, scenario="output_evaluate", user_id=uid,
         )
+        evaluator = {"provider": str(getattr(provider, "provider_name", provider.__class__.__name__)),
+                     "model": str(getattr(provider, "model", "unknown")),
+                     "prompt_version": "task-eval-v2"}
+    except Exception as exc:
+        await db.rollback()
+        raise HTTPException(503, "AI 评估暂不可用，本次未评分或修改任务，请稍后重试") from exc
+    # All ORM values needed by the provider have been copied to plain snapshots.
+    # Never retain even a read transaction during external model I/O.
+    await db.rollback()
+    try:
         raw = await provider.chat(
             messages=[{"role": "user", "content": prompt}],
-            system_prompt="你是严格的学习评估器，只返回 JSON。\n" + language_instruction(await user_locale(db,int(current_user.id))),
+            system_prompt="你是严格的学习评估器，只返回 JSON。\n" + language_instruction(locale),
             temperature=0.2,
         )
-        result_obj = _safe_parse_json(raw)
-    except Exception:
-        result_obj = None
-
-    try:
-        result_obj = OutputAssessment.model_validate(result_obj).model_dump()
+        parsed = _safe_parse_json(raw)
+        if isinstance(parsed, dict) and not isinstance(parsed.get("concepts", []), list):
+            parsed["concepts"] = []
+        assessment = OutputAssessment.model_validate(parsed).model_dump()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="AI 评估暂不可用，本次未评分或修改任务，请稍后重试") from exc
+        raise HTTPException(503, "AI 评估暂不可用，本次未评分或修改任务，请稍后重试") from exc
 
-    score = int(result_obj.get("score", 0))
-    score = max(0, min(100, score))
-    strengths = result_obj.get("strengths", [])
-    gaps = result_obj.get("gaps", [])
-    next_actions = result_obj.get("next_actions", [])
-    verdict = str(result_obj.get("verdict", "需改进"))
-
+    operation = None
+    if body.attempt_id is not None:
+        operation = await reserve_review_attempt(db, uid, EVALUATION_PATH, body)
+        if operation.replay is not None:
+            return operation.replay
+    else:
+        await lock_user_mutation(db, uid)
+    # Re-read after the write reservation, including current ownership, session
+    # liveness, task version and exact reference/context. A stale result cannot
+    # overwrite edits made while the model was running.
+    fresh = await evaluation_snapshot(db, uid, body)
+    require_matching_version(fresh["task_version"], str(snapshot["task_version"]))
+    if any(fresh[key] != snapshot[key] for key in (
+            "goal_id", "material_id", "chapter_id", "reference_text", "source_ref", "concepts")):
+        raise HTTPException(409, "评估依据已更新，请重新提交")
+    task, _ = await owned_task(db, uid, body.task_id)
+    session = await owned_live_session(db, uid, task.id, body.study_session_id)
+    before = await get_chapter_mastery(db, uid, snapshot["chapter_id"]) if snapshot["chapter_id"] else None
+    row = OutputEvaluation(
+        user_id=uid, attempt_id=str(body.attempt_id) if body.attempt_id else None,
+        request_fingerprint=hashlib.sha256(_canonical_json(body.model_dump(mode="json")).encode()).hexdigest(),
+        task_id=task.id, material_id=snapshot["material_id"],
+        chapter_id=snapshot["chapter_id"], study_session_id=body.study_session_id,
+        output_text=snapshot["output_text"], rubric=snapshot["rubric"],
+        grounding=snapshot["grounding"], source_ref=snapshot["source_ref"], evaluator=evaluator,
+        score=assessment["score"], verdict=assessment["verdict"],
+        strengths=json.dumps(assessment["strengths"], ensure_ascii=False),
+        gaps=json.dumps(assessment["gaps"], ensure_ascii=False),
+        next_actions=json.dumps(assessment["next_actions"], ensure_ascii=False),
+        passed=assessment["score"] >= 80, completed_task=False,
+        concept_results=matched_concepts(assessment["concepts"], snapshot["concepts"]),
+    )
+    db.add(row)
+    await db.flush()
+    evidence_count = await record_evaluation_evidence(db, uid, row, snapshot)
+    after = await get_chapter_mastery(db, uid, snapshot["chapter_id"]) if snapshot["chapter_id"] else None
+    row.assessment_meta = {
+        "task_title": snapshot["task_title"], "chapter_title": snapshot["chapter_title"],
+        "mastery_reason": (after["reason"] if after else "no_chapter"),
+        "mastery_model_version": after["model_version"] if after else None,
+        "projection": after, "evidence_count": evidence_count,
+    }
+    if evidence_count and before and after and (
+            before["model_version"] == after["model_version"]
+            and not before["evidence_insufficient"] and not after["evidence_insufficient"]
+            and before["estimate"] is not None and after["estimate"] is not None):
+        row.mastery_before, row.mastery_after = before["estimate"], after["estimate"]
     completion = None
-    if body.mark_task_completed and score >= 80:
-        completion = await complete_task(db, int(current_user.id), task, source="evaluation")
-    elif task.status == "pending":
+    if row.passed and body.mark_task_completed:
+        completion = await complete_task(db, uid, task, source="evaluation")
+        row.completed_task = completion.newly_completed
+    elif not row.passed and task.status == "pending":
         task.status = "in_progress"
         await flush_sync_mutation(db)
-    # 关联 material_id 以支持进度引擎汇总
-    material_id = None
-    if task.goal_id:
-        goal_result = await db.execute(select(Goal).where(Goal.id == task.goal_id))
-        goal = goal_result.scalar_one_or_none()
-        material_id = int(goal.material_id) if goal and goal.material_id is not None else None
-
-    db.add(
-        OutputEvaluation(
-            user_id=int(current_user.id),
-            task_id=task.id,
-            material_id=material_id,
-            score=score,
-            verdict=verdict,
-            strengths=json.dumps(strengths, ensure_ascii=False),
-            gaps=json.dumps(gaps, ensure_ascii=False),
-            next_actions=json.dumps(next_actions, ensure_ascii=False),
-        )
-    )
+    if session is not None:
+        from app.services.study_session_service import close_active_session
+        await close_active_session(db, uid, session, "evaluated")
     await db.flush()
-
-    # Server-side updated_at/version fields can be expired by flush; explicitly
-    # refresh before accessing them in sync response (avoids async implicit IO).
     await db.refresh(task)
+    await db.refresh(row)
     from app.routers.goals import _task_item
-    return {
-        "task_id": task.id,
-        "task_title": task.title,
-        "task": _task_item(task),
+    response = {
+        **evaluation_item(row), "task": _task_item(task),
         "day_progress": (
             {"done": completion.day_done, "total": completion.day_total,
              "all_done_now": completion.day_all_done_now}
             if completion is not None else None
         ),
-        "score": score,
-        "strengths": strengths,
-        "gaps": gaps,
-        "next_actions": next_actions,
-        "verdict": verdict,
     }
+    if operation is not None:
+        return await finish_review_attempt(db, operation, response)
+    return response
+
+
+@router.get("/evaluations")
+async def evaluation_history(
+    task_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.evaluation_service import owned_task, evaluation_item
+    uid = int(current_user.id)
+    await owned_task(db, uid, task_id)
+    rows = (await db.scalars(select(OutputEvaluation).where(
+        OutputEvaluation.user_id == uid, OutputEvaluation.task_id == task_id,
+    ).order_by(OutputEvaluation.created_at.desc(), OutputEvaluation.id.desc()).limit(20))).all()
+    return {"evaluations": [evaluation_item(row) for row in rows]}
+
+
+@router.get("/chapters/{chapter_id}/mastery")
+async def chapter_mastery(
+    chapter_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.chapter_mastery_service import get_chapter_mastery
+    return await get_chapter_mastery(db, int(current_user.id), chapter_id)

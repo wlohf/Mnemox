@@ -1,0 +1,240 @@
+import { useEffect, useState } from 'react'
+import { CircleCheck, CircleDashed, ClipboardCheck, Lightbulb } from 'lucide-react'
+import { Button, Dialog, Field, Input, Notice, Textarea, toast } from '../../ui'
+import type { OfflineGoalTaskItem } from '../../hooks/useOfflineGoalTasks'
+import { getTaskEvaluations, type OutputEvalResult } from '../../services/learningApi'
+import { submitEvaluationAttempt } from './evalAttempt'
+import { EvaluationHistory, EvaluationGrounding } from './EvaluationHistory'
+import { tr, trf } from '../../i18n'
+import { notifyTaskCompleted } from '../../services/dailyFeedbackApi'
+import { adoptServerTask } from '../../sync/adoptServerTask'
+import { syncEngine } from '../../sync/SyncEngine'
+import { getApiErrorMessage } from '../../services/apiClient'
+import s from '../goals/goals.module.css'
+
+/* Shared F1/F2 evaluation dialog; completion remains server-authoritative. */
+const DEFAULT_RUBRIC = '准确性、结构清晰、覆盖关键点、可复述性'
+const PASS_SCORE = 80
+
+export function EvalDialog({
+  open,
+  onOpenChange,
+  task,
+  onEvaluated,
+  onSkip,
+  studySessionId,
+}: {
+  open: boolean
+  onOpenChange: (v: boolean) => void
+  task: OfflineGoalTaskItem | null
+  /** Called after grading; passed tells whether the task now counts as done. */
+  onEvaluated: (result: OutputEvalResult, passed: boolean) => Promise<void> | void
+  /** Mark done without an evaluation. */
+  onSkip: () => Promise<void> | void
+  studySessionId?: number
+}) {
+  const [output, setOutput] = useState('')
+  const [rubric, setRubric] = useState(DEFAULT_RUBRIC)
+  const [result, setResult] = useState<OutputEvalResult | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [skipping, setSkipping] = useState(false)
+  const [history, setHistory] = useState<OutputEvalResult | null>(null)
+  const [historyFailed, setHistoryFailed] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    setOutput('')
+    setRubric(DEFAULT_RUBRIC)
+    setResult(null)
+    setHistory(null)
+    setHistoryFailed(false)
+    let cancelled = false
+    if (task?._serverId) {
+      void getTaskEvaluations(task._serverId).then(rows => {
+        if (!cancelled) setHistory(rows[0] ?? null)
+      }).catch(() => { if (!cancelled) setHistoryFailed(true) })
+    }
+    return () => { cancelled = true }
+  }, [open, task?._localId, task?._serverId])
+
+  const canEvaluate = task?._serverId != null
+  const submit = async () => {
+    if (!task?._serverId) return
+    if (!output.trim()) {
+      toast.warning('先写下这次的学习产出')
+      return
+    }
+    setBusy(true)
+    try {
+      const r = await submitEvaluationAttempt({
+        task_id: task._serverId,
+        task_version: task._serverVersion,
+        output_text: output,
+        rubric: rubric.trim() || DEFAULT_RUBRIC,
+        mark_task_completed: true,
+        study_session_id: studySessionId,
+      })
+      if (r.task) {
+        // The evaluation has ALREADY written the task and incremented its
+        // version. Adopt it; never queue a second stale If-Match update.
+        const adopted = await adoptServerTask(r.task)
+        if (!adopted) void syncEngine.syncAll()
+      } else {
+        void syncEngine.syncAll()
+      }
+      setResult(r)
+      setHistory(r)
+      if (r.passed ?? r.score >= PASS_SCORE) notifyTaskCompleted()
+      await onEvaluated(r, r.score >= PASS_SCORE)
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, '评估失败，请稍后重试'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const skip = async () => {
+    setSkipping(true)
+    try {
+      await onSkip()
+      onOpenChange(false)
+    } finally {
+      setSkipping(false)
+    }
+  }
+
+  const passed = result ? result.score >= PASS_SCORE : false
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={result ? '评估结果' : '完成前，讲讲你学到了什么'}
+      description={
+        result
+          ? undefined
+          : '用自己的话写下这次的产出：要点、推导、例子都可以。AI 会按标准打分，80 分以上记为完成。'
+      }
+      width={38}
+      footerStart={
+        !result && (
+          <Button variant="ghost" size="sm" loading={skipping} onClick={() => void skip()}>
+            跳过评估，直接完成
+          </Button>
+        )
+      }
+      footer={
+        result ? (
+          <div data-feedback="next" style={{ display: 'flex', gap: '0.5rem' }}>
+            {!passed && (
+              <Button variant="ghost" onClick={() => setResult(null)}>
+                改一改再评
+              </Button>
+            )}
+            <Button variant="primary" onClick={() => onOpenChange(false)}>
+              {passed ? '好' : '先继续学'}
+            </Button>
+          </div>
+        ) : (
+          <>
+            <Button variant="ghost" onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button variant="primary" icon={<ClipboardCheck />} loading={busy} disabled={!canEvaluate} onClick={() => void submit()}>
+              开始评估
+            </Button>
+          </>
+        )
+      }
+    >
+      {task && (
+        <div className={s.evalTask}>
+          <CircleDashed aria-hidden />
+          <strong title={task.title}>{task.title}</strong>
+        </div>
+      )}
+      {!canEvaluate && !result && (
+        <Notice tone="warning" title="这个任务还没同步">
+          同步完成后才能评估。也可以先跳过评估直接完成。
+        </Notice>
+      )}
+      {!result && history && <EvaluationHistory latest={history} onRevise={(answer, previousRubric) => {
+        setOutput(answer)
+        if (previousRubric) setRubric(previousRubric)
+      }} />}
+      {!result && historyFailed && <p role="status">{tr('暂时无法读取上次评估，请稍后重试')}</p>}
+      {result ? (
+        <div aria-live="polite">
+          <div className={s.grade} data-feedback="result">
+            <div className={s.score}>
+              <strong>{result.score}</strong>
+              <span>/ 100</span>
+            </div>
+            <p className={s.gradeText}>
+              {passed ? '讲清楚了。任务已记为完成，这次产出也会计入资料进度。' : `离 ${PASS_SCORE} 分还差一点。任务保持进行中，补上缺口再评一次。`}
+            </p>
+            <span
+              className={s.seal}
+              style={{ ['--seal' as string]: passed ? 'var(--mx-success)' : 'var(--mx-warning)' }}
+              aria-label={`结论：${result.verdict}`}
+            >
+              {result.verdict}
+            </span>
+          </div>
+          <div data-feedback="change">
+            <EvaluationGrounding result={result} />
+            {result.day_progress && <p>{trf('今天已完成 {0}/{1} 项任务', [result.day_progress.done, result.day_progress.total])}</p>}
+            <p>{tr('章节掌握情况仍待更多练习与复习验证')}</p>
+            {result.concepts && result.concepts.length > 0 && <ul>
+              {result.concepts.map(concept => <li key={concept.concept_id}>
+                {concept.name} · {tr(({ covered: '讲清了', partial: '部分讲到', missing: '没讲到', wrong: '有错误' })[concept.verdict])}
+              </li>)}
+            </ul>}
+          </div>
+          <div className={s.feedback}>
+            <FeedbackGroup kind="good" icon={<CircleCheck />} title="做得好的" items={result.strengths} />
+            <FeedbackGroup kind="gap" icon={<CircleDashed />} title="还缺的" items={result.gaps} />
+            <FeedbackGroup kind="next" icon={<Lightbulb />} title="下一步" items={result.next_actions} />
+          </div>
+        </div>
+      ) : (
+        <div className={s.form}>
+          <Field label="我的产出" htmlFor="eval-output">
+            <Textarea
+              id="eval-output"
+              reading
+              autoGrow
+              rows={6}
+              maxHeight={360}
+              maxLength={5000}
+              value={output}
+              disabled={!canEvaluate}
+              placeholder="例如：费曼复盘的关键是用初学者能懂的话讲一遍。讲不顺的地方，就是理解的缺口……"
+              onChange={e => setOutput(e.target.value)}
+            />
+          </Field>
+          <Field label="评估标准" htmlFor="eval-rubric" hint="用逗号分隔几个维度">
+            <Input id="eval-rubric" maxLength={1000} value={rubric} disabled={!canEvaluate} onChange={e => setRubric(e.target.value)} />
+          </Field>
+        </div>
+      )}
+    </Dialog>
+  )
+}
+
+function FeedbackGroup({ kind, icon, title, items }: { kind: 'good' | 'gap' | 'next'; icon: React.ReactNode; title: string; items: string[] }) {
+  if (!items?.length) return null
+  return (
+    <section className={s.feedbackGroup} data-kind={kind}>
+      <h3>
+        {icon}
+        {title}
+      </h3>
+      <ul>
+        {items.map((it, i) => (
+          <li key={i}>{it}</li>
+        ))}
+      </ul>
+    </section>
+  )
+}

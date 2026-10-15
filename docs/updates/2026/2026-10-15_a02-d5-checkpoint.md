@@ -13,13 +13,17 @@ What：扩展 output_evaluations；用户直接归属非空；每用户 attempt 
 
 验证：SQLite upgrade56→57→56、归属回填、孤儿计数、旧字段可空、非空用户/用户attempt唯一约束、外键检查、冲突中止，2 tests passed；同次运行 LP1 completion 4 tests passed（6 total）。PostgreSQL使用可移植SQL/batch正常ALTER，尚无真实PG测试环境，不宣称已实际执行。
 
-## A02 / D5 application — in progress
+## A02 application — ready; D5 consumer migration follows
 
-已写应用代码，尚未提交：评估模型快照/等待前rollback/写回版本、owner、会话重新验证/共用幂等回执/纯读历史/每任务最新评估聚合/有来源概念证据。D5只读统一章节诊断，参数未标定，章节百分比保留 null + reason，旧mastery列不用于新投影。
+本次应用模块：评估模型快照/等待前rollback/写回版本、owner、会话重新验证/共用幂等回执/纯读历史/每任务最新评估聚合/有来源概念证据。D5只读统一章节诊断，参数未标定，章节百分比保留 null + reason，旧mastery列不用于新投影。
 
-9个fake-provider专项后端测试已通过（并发重试、响应丢失、重复回答证据不双计、模型失败、等待期别的写入、任务改版、owner改变、session结束、纯读历史和D5多来源门槛）。
+11个fake-provider专项后端测试已通过（并发重试、响应丢失、重复回答证据不双计、模型失败、等待期别的写入、任务改版、owner改变、session结束、纯读历史和D5多来源门槛）。
 
-确切剩余：前端attempt/history专项验证；前端类型检查；补最新分聚合和旧版请求拒绝测试；完整模块回归；root统一登记导出JSON字段/翻译。之后更新此checkpoint。
+新增验证：前端evalAttempt/EvaluationHistory共6 tests passed（响应丢失原版本重放、修订新ID、账号隔离、历史反馈/原文/修订/旧记录缺答案），后端补旧客户端版本在模型前拒绝及每任务最新分聚合。tsc当前仅其他模块Today/Plans的invalidateToday导出集成缺口，A02自身无类型错误。
+
+应用文件：backend/app/models/progress.py、routers/learning.py、services/evaluation_service.py、services/chapter_mastery_service.py、tests/test_a02_evaluation_attempts.py；frontend/src/features/learning/EvalDialog.tsx、EvaluationHistory.tsx及test、evalAttempt.ts及test、services/learningApi.ts、hooks/useOfflineGoalTasks.ts（root授权窄改版本映射）。
+
+确切剩余：D5 §10.3正式消费者仍有旧Chapter.mastery_level，将按root新授权另模块迁移mastery-map/progress-engine及相关UI；root统一登记JSON/翻译/完成通知依赖，集成后tsc。PG真实执行未验证。
 
 给root归属/导出登记：
 - JSON_REDACT_COLUMNS: output_evaluations.source_ref / evaluator / concept_results / assessment_meta
