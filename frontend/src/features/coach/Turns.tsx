@@ -9,6 +9,7 @@ import s from './coach.module.css'
 import { TurnProcess } from './TurnProcess'
 import { MemoryChips } from './MemoryChips'
 import { ActionDraftCards } from './ActionDraftCards'
+import { PracticeFeedback, type CoachPracticeFeedback } from './PracticeFeedback'
 import type { MemoryEvent, ChatActionDraft } from '../../services/chatApi'
 
 function imageSrc(img: string) {
@@ -99,6 +100,7 @@ export const CoachTurn = memo(function CoachTurn({
   last,
   context,
   memoryEvents,
+  practiceFeedback,
   drafts,
   onRegenerate,
   onBranch,
@@ -111,6 +113,7 @@ export const CoachTurn = memo(function CoachTurn({
   last?: boolean
   context?: TurnContext
   memoryEvents?: MemoryEvent[]
+  practiceFeedback?: CoachPracticeFeedback[]
   drafts?: ChatActionDraft[]
   onRegenerate?: () => void
   onBranch?: () => void
@@ -147,6 +150,7 @@ export const CoachTurn = memo(function CoachTurn({
         {incomplete && <p className={s.incomplete} role="status">未完成的回复 · 已保留收到的内容，可以重新生成。</p>}
         {context && <TurnProcess steps={context.process || []} stopReason={context.stopReason} active={!!streaming} />}
         {context && !streaming && <Consulted context={context} />}
+        {!streaming && !!practiceFeedback?.length && <PracticeFeedback records={practiceFeedback} />}
         {!streaming && !!memoryEvents?.length && <MemoryChips events={memoryEvents} />}
         {!!(drafts?.length || context?.drafts?.length) && <ActionDraftCards drafts={drafts?.length ? drafts : context!.drafts} />}
         {!streaming && (content || incomplete) && (

@@ -41,7 +41,7 @@ class ToolSpec:
     version: int = 1
     idempotent: bool = True
     retry_policy: str = "no_automatic_retry"
-    kind: Literal['read', 'write_draft', 'memory_direct'] = 'read'
+    kind: Literal['read', 'write_draft', 'memory_direct', 'practice_direct'] = 'read'
     label: str = ''
     result_cap: int = 8000
     parallel_safe: bool = True
@@ -83,6 +83,18 @@ TOOL_REGISTRY = {spec.name: spec for spec in [
 class WebSearchArguments(ToolArguments):
     query: str = Field(min_length=1, max_length=2000)
     limit: int = Field(default=5, ge=1, le=10)
+
+
+from app.services.coach_answer_feedback import PracticeResultArguments
+
+COACH_PRACTICE_TOOLS: dict[str, ToolSpec] = {
+    'record_practice_result': ToolSpec(
+        'record_practice_result',
+        '记录用户对上一轮练习的真实作答；只记录本次表现，可撤销，不创建目标或任务',
+        PracticeResultArguments, permission='owner_practice', risk_level='bounded_write',
+        kind='practice_direct', label='记录本次练习', parallel_safe=False,
+    ),
+}
 
 
 # The Kernel continues using TOOL_REGISTRY unchanged. The coach exposes a

@@ -624,6 +624,9 @@ async def _resolve_materials_and_build_prompt(
         system_prompt += "\n\n" + bundle.render()
     logger.info("context assembled policy=%s tokens=%s selected=%s", bundle.diagnostics["policy_version"],
         bundle.diagnostics["estimated_tokens"], len(bundle.items))
+    # One F8 entry point covers defaults, custom prompts, streaming and sync.
+    from app.services.coach_answer_feedback import COACH_PRACTICE_INSTRUCTIONS
+    system_prompt += "\n" + COACH_PRACTICE_INSTRUCTIONS
     return system_prompt, detected, auto_selected
 
 
@@ -1374,6 +1377,7 @@ async def chat_send(
     request: Request = None,
 ):
     """发送消息并以 SSE 流式返回 AI 回复"""
+    user_id = int(current_user.id)  # Freeze before context compaction can roll back.
     if not body.message.strip():
         raise HTTPException(status_code=400, detail="消息不能为空")
 
@@ -1382,7 +1386,7 @@ async def chat_send(
         conv_check = await db.execute(
             select(ChatConversation).where(
                 ChatConversation.id == body.conversation_id,
-                ChatConversation.user_id == current_user.id,
+                ChatConversation.user_id == user_id,
             )
         )
         if not conv_check.scalar_one_or_none():
@@ -1393,13 +1397,13 @@ async def chat_send(
     # Explicit user-attached material IDs take priority over the active chapter.
     from app.services.study_session_service import active_session, session_task_context
     requested_session = body.study_session_id
-    live_session = await active_session(db, int(current_user.id)) if requested_session else None
+    live_session = await active_session(db, int(user_id)) if requested_session else None
     session_task = None
     if live_session is None or live_session.id != requested_session:
         body.study_session_id = None
         live_session = None
     else:
-        session_task = await session_task_context(db, int(current_user.id), live_session)
+        session_task = await session_task_context(db, int(user_id), live_session)
 
     # 合并手动选择的资料 ID（兼容旧的 material_id 字段）
     manual_ids: List[int] = list(body.material_ids or [])
@@ -1414,7 +1418,7 @@ async def chat_send(
         manual_ids=manual_ids,
         conversation_id=body.conversation_id,
         db=db,
-        user_id=current_user.id,
+        user_id=user_id,
         chat_mode=body.chat_mode or "normal",
         context_builder=context_builder,
     )
@@ -1423,7 +1427,7 @@ async def chat_send(
     try:
         note_context_hits = await search_note_context(
             db,
-            user_id=current_user.id,
+            user_id=user_id,
             query=body.message,
             limit=3,
         )
@@ -1438,15 +1442,15 @@ async def chat_send(
     # Fetch memory indicators for SSE
     memory_indicators = []
     try:
-        memory_indicators = await get_relevant_memories(db, topic=body.message, limit=5, user_id=current_user.id)
+        memory_indicators = await get_relevant_memories(db, topic=body.message, limit=5, user_id=user_id)
     except Exception:
         memory_indicators = []
     from app.services.coach_chat_store import load_coach_history, prepare_context_window
-    history_rows = await load_coach_history(db, current_user.id, body.conversation_id,
+    history_rows = await load_coach_history(db, user_id, body.conversation_id,
                                             exclude_turn_id=str(body.turn_id))
     messages = [entry.wire() for entry in history_rows]
     from app.services.coach_conversation_search import recent_conversations_block
-    recent = await recent_conversations_block(db, current_user.id, body.conversation_id)
+    recent = await recent_conversations_block(db, user_id, body.conversation_id)
     if recent:
         system_prompt += '\n[最近其他学习对话]\n' + wrap_untrusted_context(
             '近期对话线索', recent, source='recent_conversations') + '\n[/最近其他学习对话]'
@@ -1455,7 +1459,7 @@ async def chat_send(
         task_name = session_task.get("title") or ""
         chapter_name = session_task.get("chapter_title") or ""
         material_name = session_task.get("material_title") or ""
-        if await user_locale(db, int(current_user.id)) == "en-US":
+        if await user_locale(db, int(user_id)) == "en-US":
             system_prompt += (
                 f'\nThe user is studying "{task_name}" (chapter "{chapter_name}", '
                 f'material "{material_name}") and has spent {minutes} min on it. '
@@ -1498,7 +1502,7 @@ async def chat_send(
             model=body.model,
             db=db,
             scenario="chat_main",
-            user_id=current_user.id,
+            user_id=user_id,
         )
     except Exception as e:
         if _is_ai_configuration_error(e):
@@ -1511,15 +1515,15 @@ async def chat_send(
     # Compute *actual* tool declarations before history compaction; the stream
     # must use this exact capability snapshot, not re-decide the policy later.
     try:
-        search_settings = await get_search_settings_dict(db, current_user.id)
+        search_settings = await get_search_settings_dict(db, user_id)
     except Exception as exc:
         logger.warning("读取联网设置失败，改为普通对话: %s", safe_exception_summary(exc))
         search_settings = {"coach_web_search_enabled": False}
     search_allowed = bool(search_settings.get("coach_web_search_enabled", True))
     from app.ai.tool_compat import tool_available
-    from app.services.tool_registry import COACH_READ_TOOLS, COACH_DRAFT_TOOLS
+    from app.services.tool_registry import COACH_READ_TOOLS, COACH_DRAFT_TOOLS, COACH_PRACTICE_TOOLS
     from app.services.coach_chat_store import plan_context_budget, coach_tool_declarations
-    enabled_tools = {**COACH_READ_TOOLS, **COACH_DRAFT_TOOLS}
+    enabled_tools = {**COACH_READ_TOOLS, **COACH_DRAFT_TOOLS, **COACH_PRACTICE_TOOLS}
     if not search_allowed:
         enabled_tools.pop('web_search', None)
         enabled_tools.pop('fetch_url', None)
@@ -1529,7 +1533,7 @@ async def chat_send(
         and tool_available(provider.api_protocol, getattr(provider, 'base_url', ''), provider.model)
     )
     declarations = coach_tool_declarations(provider, enabled_tools) if supports_tools else []
-    system_prompt += '\n' + await _coach_current_time_line(db, current_user.id, request)
+    system_prompt += '\n' + await _coach_current_time_line(db, user_id, request)
     system_prompt += '\n' + language_instruction(request_locale(request))
     budget_plan = plan_context_budget(provider, system_prompt, messages[-1], tool_declarations=declarations)
     context_builder.token_budget = budget_plan.extras_cap
@@ -1537,7 +1541,7 @@ async def chat_send(
     extras_tokens = estimate_tokens(context_bundle.render())
     compaction_status: dict = {}
     messages, system_prompt, compacted_messages = await prepare_context_window(
-        db, current_user.id, body.conversation_id, history_rows,
+        db, user_id, body.conversation_id, history_rows,
         messages[-1], system_prompt, provider, plan=budget_plan,
         extras_tokens=extras_tokens, compact_status=compaction_status)
     if compacted_messages:
@@ -1552,7 +1556,6 @@ async def chat_send(
 
     # 用于收集完整回复以便保存
     collected_reply = []
-    user_id = current_user.id
 
     try:
         await db.rollback()
@@ -1631,8 +1634,8 @@ async def chat_send(
         if requested_session is not None:
             study_session_event = {
                 'type': 'study_session',
-                'session': ({'id': int(live_session.id), 'task': session_task}
-                            if live_session else None),
+                'session': ({'id': int(body.study_session_id), 'task': session_task}
+                            if body.study_session_id else None),
             }
             yield "data: " + json.dumps(study_session_event, ensure_ascii=False) + "\n\n"
         if progress and progress["existed"]:
@@ -1695,6 +1698,10 @@ async def chat_send(
                 from app.services.coach_drafts import create_action_draft
 
                 async def dispatch_coach_tool(name, args, *, call_id=None):
+                    if name == 'record_practice_result':
+                        from app.services.coach_answer_feedback import execute_coach_practice_tool
+                        return await execute_coach_practice_tool(
+                            user_id, body.conversation_id, str(body.turn_id), args)
                     if name == 'remember':
                         from app.services.coach_remember import remember_direct_statement
                         return await remember_direct_statement(
