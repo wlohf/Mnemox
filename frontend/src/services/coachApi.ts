@@ -178,6 +178,8 @@ export interface CoachEvaluateResponse {
 }
 
 export interface CoachPreferences {
+  review_reminder_enabled: boolean
+  review_reminder_time: string
   enabled: boolean
   proactive_enabled: boolean
   desktop_notifications_enabled: boolean

@@ -20,7 +20,7 @@ import s from './notifications.module.css'
 const PAGE_SIZE = 20
 const MAX_OFFSET = 1000
 const KIND_LABELS: Record<string, string> = {
-  coach: '教练建议', progress: '进度提醒', app_update: '版本更新',
+  coach: '教练建议', progress: '进度提醒', app_update: '版本更新', review: '复习提醒',
   chatgpt_sync: 'ChatGPT 同步', memory: '待确认记忆', analysis: '阶段性分析', wrong_question: '待确认错题',
 }
 type ReadIntent = { type: 'all' } | { type: 'one'; item: UserNotification; open: boolean }

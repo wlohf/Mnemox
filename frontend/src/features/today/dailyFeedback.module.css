@@ -1,0 +1,9 @@
+.card { padding: 18px 22px; border: 1px solid var(--mx-border); border-radius: 14px; background: var(--mx-surface); margin-bottom: 1.5rem; }
+.card h2 { margin: 0 0 12px; font-size: 16px; }
+.card p { margin: 8px 0 0; }
+.tags { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.tags span { padding: 4px 9px; border-radius: 6px; background: var(--mx-sunken); font-size: 13px; }
+.check { width: 36px; height: 36px; color: var(--mx-success, #27835b); animation: arrive 450ms ease-out; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+@keyframes arrive { from { opacity: 0; transform: scale(.85); } to { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .check { animation: none; } }

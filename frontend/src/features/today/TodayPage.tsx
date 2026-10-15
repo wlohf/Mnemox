@@ -34,10 +34,15 @@ import { usePomodoroStore } from '../../stores/pomodoroStore'
 import { executeAgentAction, recordAgentActionFeedback } from '../../services/agentApi'
 import { updateGoalTask } from '../../services/goalApi'
 import { usePageChrome, useShell } from '../../app/shell/shellStore'
-import { qk } from '../../app/queryClient'
+import { qk, invalidateToday } from '../../app/queryClient'
+import type { OfflineGoalTaskItem } from '../../hooks/useOfflineGoalTasks'
+import { EvalDialog } from '../learning/EvalDialog'
+import { asEvaluationTask, requiresTaskEvaluation } from '../learning/taskEvaluation'
 import { useCompanion } from '../companion/companionStore'
 import { EvidencePanel } from './EvidencePanel'
 import { TodayDataNotices } from './TodayDataNotices'
+import { DayProgressCard, ProgressTags, useDayProgress } from './DayProgressCard'
+import { trf } from '../../i18n'
 import { shouldOfferFocusTimer, useTodayData, type Candidate, type DraftCard, type QueueItem } from './useTodayData'
 import s from './today.module.css'
 
@@ -132,6 +137,7 @@ export function TodayPage() {
     <div className={s.page}>
       <Greeting data={data} />
       <TodayDataNotices data={data} />
+      <DayProgressCard nextTitle={current?.title} />
       <OneThing data={data} current={current} pick={pick} onPick={() => setPick(p => p + 1)} activeCite={activeCite} onCite={openCite} />
       <div className={s.below}>
         <Queue data={data} />
@@ -244,6 +250,7 @@ function OneThing({ data, current, pick, onPick, activeCite, onCite }: {
   const navigate = useNavigate()
   const focusMinutes = usePomodoroStore(st => st.focusDuration)
   const { candidates, extras, minimumDone, setup } = data.plan
+  const progress = useDayProgress()
   const focusLabel = `专注 ${focusMinutes} 分钟`
 
   if (data.loading) {
@@ -263,7 +270,8 @@ function OneThing({ data, current, pick, onPick, activeCite, onCite }: {
     return <Notice title="今天的建议暂时不可用">请先重试上方未更新的数据。</Notice>
   }
 
-  if (setup) {
+  const todayProgress = progress.isSuccess && !progress.isError ? progress.data : undefined
+  if (setup && !todayProgress?.has_activity) {
     return (
       <section className={s.next} aria-labelledby="next-title">
         <div className={s.nextHead}>
@@ -288,20 +296,32 @@ function OneThing({ data, current, pick, onPick, activeCite, onCite }: {
     )
   }
 
-  if (minimumDone) {
+  if (todayProgress && todayProgress.tasks_total > 0 && todayProgress.tasks_done === todayProgress.tasks_total && todayProgress.due_reviews > 0) {
+    return <section className={s.next} aria-labelledby="next-title" data-done>
+      <h2 id="next-title" className={s.nextTitle} data-feedback="result">{trf('任务都完成了，还有 {0} 项复习', [todayProgress.due_reviews])}</h2>
+      <div data-feedback="change"><ProgressTags progress={todayProgress} /></div>
+      <div data-feedback="next"><Button variant="primary" onClick={() => navigate('/review')}>开始复习</Button></div>
+    </section>
+  }
+  if (minimumDone && !todayProgress) {
+    return <Notice title="学习进展暂时没能更新" actions={<Button size="sm" onClick={() => void progress.refetch()}>重试</Button>} />
+  }
+  if (todayProgress?.has_activity && todayProgress.tasks_done === todayProgress.tasks_total && todayProgress.due_reviews === 0) {
     return (
       <section className={s.next} aria-labelledby="next-title" data-done>
         <div className={s.nextHead}>
           <Check aria-hidden />
           今天
         </div>
-        <h2 id="next-title" className={s.nextTitle}>
-          今天的最小一步已经完成
+        <h2 id="next-title" className={s.nextTitle} data-feedback="result">
+          今天全部完成
         </h2>
+        <div data-feedback="change"><ProgressTags progress={todayProgress} />
+        <p>{trf('明天要复习 {0} 项', [todayProgress.tomorrow_reviews])}</p></div>
         <p className={s.helloSub} style={{ marginTop: -8, marginBottom: 18 }}>
           做到这里就够了。想多做一点的话，可以挑一件：
         </p>
-        <div className={s.nextActions}>
+        <div className={s.nextActions} data-feedback="next">
           {extras.map(c => (
             <Button key={c.key} size="sm" variant="secondary" onClick={() => navigate(c.route)}>
               {c.title}
@@ -402,16 +422,23 @@ function Queue({ data }: { data: Data }) {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const [pending, setPending] = useState<Record<string, boolean>>({})
+  const [evalTask, setEvalTask] = useState<OfflineGoalTaskItem | null>(null)
   const items = data.queue
   const nowKey = items.find(q => !q.done)?.key
   const left = items.filter(q => !q.done).length
 
-  const complete = async (item: QueueItem) => {
+  const complete = async (item: QueueItem, skipEvaluation = false) => {
     if (!item.taskId) return
+    const task = data.tasks.data?.find(task => task.id === item.taskId)
+    if (!task) { toast.warning('任务信息尚未更新，请刷新后重试'); return }
+    if (!skipEvaluation && requiresTaskEvaluation(task)) {
+      setEvalTask(asEvaluationTask(task))
+      return
+    }
     setPending(p => ({ ...p, [item.key]: true }))
     try {
       await updateGoalTask(item.taskId, { status: 'completed' })
-      toast.success('完成一项', {
+      toast.success(skipEvaluation ? '已完成。下次学完讲两句，就能看到自己掌握了多少。' : '完成一项', {
         description: item.title,
         actions: [
           {
@@ -438,6 +465,13 @@ function Queue({ data }: { data: Data }) {
   }
 
   return (
+    <>
+    <EvalDialog open={!!evalTask} task={evalTask} onOpenChange={open => { if (!open) setEvalTask(null) }}
+      onEvaluated={() => { invalidateToday(qc) }}
+      onSkip={async () => {
+        const item = items.find(item => item.taskId === evalTask?._serverId)
+        if (item) await complete(item, true)
+      }} />
     <Section
       title="今日安排"
       meta={items.length > 0 ? `${items.length - left} / ${items.length} 已完成` : undefined}
@@ -524,6 +558,7 @@ function Queue({ data }: { data: Data }) {
         </ul>
       )}
     </Section>
+    </>
   )
 }
 

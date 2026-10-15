@@ -88,6 +88,23 @@ export function CoachSection() {
         </Rows>
       </Group>
 
+      <Group title="复习提醒">
+        <Rows>
+          <div className={s.row}>
+            <SwitchField
+              label="每天晚上提醒我复习"
+              description="还有到期复习时提醒，遵守免打扰时段。"
+              checked={p.review_reminder_enabled}
+              onCheckedChange={v => set({ review_reminder_enabled: v })}
+            />
+            <Field label="提醒时间">
+              <Input type="time" value={p.review_reminder_time || '20:00'} disabled={!p.review_reminder_enabled}
+                onChange={e => set({ review_reminder_time: e.target.value })} />
+            </Field>
+          </div>
+        </Rows>
+      </Group>
+
       <Group title="主动提醒">
         <Rows>
           <div className={s.row}>
