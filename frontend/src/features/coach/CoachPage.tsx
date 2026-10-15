@@ -1,3 +1,5 @@
+import { apiFetch } from '../../services/apiClient'
+import type { CoachPracticeFeedback } from './PracticeFeedback'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getAllProviders } from '../../services/aiSettingsApi'
@@ -38,6 +40,11 @@ export function CoachPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const routeId = parseConversationRouteId(params.conversationId)
+  const practice = useQuery({
+    queryKey: ['coach', 'practice-feedback', routeId],
+    queryFn: () => apiFetch<CoachPracticeFeedback[]>(`/api/learner-model/practice-feedback?conversation_id=${routeId}`),
+    enabled: !!routeId,
+  })
   const chat = useChatController(routeId)
   const user = useAuthStore(st => st.user)
   const composerRef = useRef<ComposerHandle | null>(null)
@@ -202,7 +209,8 @@ export function CoachPage() {
                 ) : (
                   <CoachTurn
                     key={i}
-                    content={m.content}
+                    practiceFeedback={m.turn_id ? practice.data?.filter(row => row.turn_id === m.turn_id) : undefined}
+                content={m.content}
                     status={m.status}
                     memoryEvents={m.memory_events}
                     drafts={m.drafts}

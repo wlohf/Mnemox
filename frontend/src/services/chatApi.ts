@@ -138,6 +138,7 @@ export async function sendMessageStream(
   onDraftCreated?: (draft: ChatActionDraft) => void,
   onMemoryCreated?: (memory: { id: number; status: string; value: string }) => void,
   onStudySession?: (session: { id: number } | null) => void,
+  onTurnId?: (turnId: string) => void,
 ): Promise<void> {
   const session = captureApiSession()
   try {
@@ -145,6 +146,7 @@ export async function sendMessageStream(
       turn_id: crypto.randomUUID(),
       message,
     }
+    onTurnId?.(payload.turn_id)
     if (materialIds && materialIds.length > 0) {
       payload.material_ids = materialIds
     }

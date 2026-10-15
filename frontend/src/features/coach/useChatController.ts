@@ -192,6 +192,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
     stopReasonRef.current = undefined
     draftsRef.current = []
     let acc = ''
+    let turnId: string | undefined
     const user: ChatMessage = { role: 'user', content: text, image_data: opts.images?.length ? opts.images : undefined }
     const outgoing = [...(opts.replace ?? messagesRef.current), user]
     messagesRef.current = outgoing
@@ -201,7 +202,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
       if (!current()) return
       const needsAI = error === '__AI_NOT_CONFIGURED__'
       const replyStatus = needsAI ? 'needs_ai' as const : status
-      const next = acc || status === 'interrupted' ? [...outgoing, { role: 'assistant' as const, content: acc, status: replyStatus, process: [...processRef.current], stop_reason: stopReasonRef.current, drafts: [...draftsRef.current] }] : outgoing
+      const next = acc || status === 'interrupted' ? [...outgoing, { role: 'assistant' as const, content: acc, turn_id: turnId, status: replyStatus, process: [...processRef.current], stop_reason: stopReasonRef.current, drafts: [...draftsRef.current] }] : outgoing
       messagesRef.current = next
       setMessages(next)
       setStreaming('')
@@ -209,6 +210,9 @@ export function useChatController(conversationId: number | null, options: ChatCo
       sendingRef.current = false
       abortRef.current = null
       refreshLists()
+      void qc.invalidateQueries({ queryKey: ['coach', 'practice-feedback'] })
+      void qc.invalidateQueries({ queryKey: ['learning'] })
+      void qc.invalidateQueries({ queryKey: ['learner'] })
       if (error && !needsAI) {
         const title = controller.signal.aborted ? '已停止生成' : '回复未完成'
         const description = acc ? `已保留收到的内容。${error}` : error
@@ -301,6 +305,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
             void qc.invalidateQueries({ queryKey: qk.currentStudySession })
           }
         },
+        id => { turnId = id },
       )
     } catch (error) {
       finish('interrupted', error instanceof Error ? error.message : '连接中断，请重试')

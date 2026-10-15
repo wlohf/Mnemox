@@ -1,3 +1,5 @@
+import { apiFetch } from '../../services/apiClient'
+import type { CoachPracticeFeedback } from '../coach/PracticeFeedback'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { qk } from '../../app/queryClient'
@@ -52,6 +54,11 @@ export function QuickChat({ userId, style, onBusy, onClose }: {
   const [detachedKey, setDetachedKey] = useState<string | null>(null)
   const detached = !!detachKey && (detachedKey === detachKey || (conversationId !== null && sessionStorage.getItem(detachKey) === '1'))
   const en = getLocale() === 'en-US'
+  const practice = useQuery({
+    queryKey: ['coach', 'practice-feedback', conversationId],
+    queryFn: () => apiFetch<CoachPracticeFeedback[]>(`/api/learner-model/practice-feedback?conversation_id=${conversationId}`),
+    enabled: !!conversationId,
+  })
   // Another device may already have started today's quick chat: find it by its title before the first send.
   const [resolving, setResolving] = useState(conversationId === null)
   const context = useCompanion(st => st.context)
@@ -147,6 +154,7 @@ export function QuickChat({ userId, style, onBusy, onClose }: {
             ) : (
               <CoachTurn
                 key={i}
+                practiceFeedback={m.turn_id ? practice.data?.filter(row => row.turn_id === m.turn_id) : undefined}
                 content={m.content}
                 status={m.status}
                 last={i === lastAssistant && !chat.busy}

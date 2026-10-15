@@ -131,7 +131,7 @@ it('attaches the page context to the next question only, and the chip can be rem
   await act(async () => button('不带上这一条').click())
   await type('随便问问')
   await act(async () => button('发送').click())
-  expect(chat.send).toHaveBeenLastCalledWith('随便问问')
+  expect(chat.send).toHaveBeenLastCalledWith('随便问问', { excludeStudySession: false })
 })
 
 it('resets the auto-grown textarea after a successful send', async () => {
