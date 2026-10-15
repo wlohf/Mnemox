@@ -5,7 +5,7 @@ from typing import List, Optional
 from uuid import UUID
 from app.services.review_attempts import reserve_review_attempt, finish_review_attempt, replay_review_attempt
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,6 +51,7 @@ class WrongQuestionUpdate(BaseModel):
 
 
 class WrongQuestionReview(BaseModel):
+    user_answer: str | None = Field(None, max_length=500)
     attempt_id: UUID
     quality: int  # 0-5
     recall_difficulty: Optional[str] = None  # easy / hard / forgot
@@ -413,6 +414,7 @@ async def review_wrong_question(
     next_review_at = schedule.due_at
 
     # 更新错题本
+    mastery_status_before = item.mastery_status
     item.review_count = (item.review_count or 0) + 1
     item.mastery_status = _calc_mastery_status(body.quality)
     item.next_review_at = next_review_at
@@ -436,6 +438,7 @@ async def review_wrong_question(
     await record_review_completed_event(
         db, int(current_user.id), entity_type="review_schedule", entity_id=int(review_task.id),
         scheduled_for=scheduled_for, source="wrong_questions_router", quality=body.quality,
+        user_answer=body.user_answer,
         item_type="question", item_id=int(item.id), next_due_at=next_review_at,
         scheduler=schedule.algorithm, concept_id=item.concept_id, occurred_at=now,
     )
@@ -472,7 +475,13 @@ async def review_wrong_question(
     saved = await _get_wrong_question_for_response(db, item.id, current_user.id)
     if not saved:
         raise HTTPException(status_code=500, detail="错题保存失败")
-    return await finish_review_attempt(db, operation, _to_item(saved, await user_locale(db,int(current_user.id))))
+    response = _to_item(saved, await user_locale(db,int(current_user.id)))
+    response.update(
+        next_review_at=to_utc_iso(next_review_at),
+        mastery_status_before=mastery_status_before,
+        mastery_status_after=item.mastery_status,
+    )
+    return await finish_review_attempt(db, operation, response)
 
 
 @router.delete("/{wrong_question_id}")

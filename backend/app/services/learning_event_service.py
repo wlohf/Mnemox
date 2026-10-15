@@ -380,10 +380,13 @@ async def record_review_completed_event(
     scheduler: str | None = None,
     concept_id: int | None = None,
     normalized_score: float | None = None,
+    user_answer: str | None = None,
     occurred_at: datetime | None = None,
 ) -> dict[str, Any]:
     """Record a completed review against the opportunity that was due."""
 
+    if user_answer is not None and len(user_answer) > 500:
+        raise ValueError("user_answer must be at most 500 characters")
     review_key = f"{entity_type}:{int(entity_id)}"
     scheduled_for_iso = _to_iso(scheduled_for)
     payload = {
@@ -394,6 +397,7 @@ async def record_review_completed_event(
         "item_type": str(item_type or "")[:40],
         "item_id": item_id,
         "quality": quality,
+        "user_answer": user_answer,
         "next_due_at": _to_iso(next_due_at),
         "scheduler": str(scheduler or "")[:20],
         "concept_id": int(concept_id) if concept_id is not None else None,

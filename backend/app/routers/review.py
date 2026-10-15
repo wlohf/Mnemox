@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 class ReviewCompleteRequest(BaseModel):
     attempt_id: UUID
     quality: int  # 0-5
+    user_answer: str | None = Field(None, max_length=500)
     coach_action_attempt_id: str | None = Field(None, max_length=40)
 
 
@@ -284,6 +285,7 @@ async def complete_review_task(
             scheduled_for=scheduled_for,
             source="review_router",
             quality=body.quality,
+            user_answer=body.user_answer,
             item_type=task.item_type,
             item_id=task.item_id,
             next_due_at=schedule.due_at,
@@ -315,7 +317,9 @@ async def complete_review_task(
             reason="review_completed",
             occurred_at=now,
         )
-        return await finish_review_attempt(db, operation, _to_task_item(task, chapter=chapter, locale=await user_locale(db,int(current_user.id))))
+        response = _to_task_item(task, chapter=chapter, locale=await user_locale(db,int(current_user.id)))
+        response["next_review_at"] = to_utc_iso(next_review_at)
+        return await finish_review_attempt(db, operation, response)
 
     wrong_result = await db.execute(
         select(WrongQuestion).execution_options(populate_existing=True)
@@ -330,6 +334,7 @@ async def complete_review_task(
         raise HTTPException(status_code=404, detail="关联错题不存在")
 
     # 更新错题
+    mastery_status_before = wrong.mastery_status
     wrong.review_count = (wrong.review_count or 0) + 1
     wrong.mastery_status = _calc_mastery_status(body.quality)
     wrong.next_review_at = next_review_at
@@ -346,6 +351,7 @@ async def complete_review_task(
         scheduled_for=scheduled_for,
         source="review_router",
         quality=body.quality,
+        user_answer=body.user_answer,
         item_type=task.item_type,
         item_id=task.item_id,
         next_due_at=schedule.due_at,
@@ -379,7 +385,13 @@ async def complete_review_task(
         occurred_at=now,
     )
 
-    return await finish_review_attempt(db, operation, _to_task_item(task, wrong, locale=await user_locale(db,int(current_user.id))))
+    response = _to_task_item(task, wrong, locale=await user_locale(db,int(current_user.id)))
+    response.update(
+        next_review_at=to_utc_iso(next_review_at),
+        mastery_status_before=mastery_status_before,
+        mastery_status_after=wrong.mastery_status,
+    )
+    return await finish_review_attempt(db, operation, response)
 
 
 @router.delete("/tasks/{task_id}")
