@@ -19,7 +19,7 @@ export function DayCompleteDialog({ progress, onClose }: { progress: DayProgress
   const snooze = async () => {
     setSnoozing(true)
     try {
-      const result = await snoozeReviewReminder()
+      const result = await snoozeReviewReminder(progress.day)
       if (!result.scheduled) toast.info(result.reason === 'disabled' ? '复习提醒已关闭' : '今天不再提醒，明天继续')
       onClose()
     } catch (error) {

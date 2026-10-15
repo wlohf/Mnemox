@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_, select
@@ -69,16 +69,19 @@ async def maybe_send_review_reminder(db, user: User, preference: CoachPreference
     )
 
 
-async def snooze_review_reminder(db, user_id: int, *, now: datetime | None = None) -> dict:
+async def snooze_review_reminder(db, user_id: int, *, expected_day: date | None = None,
+                                 now: datetime | None = None) -> dict:
     """Before the configured time keep it; after it defer two hours within this day."""
     now = to_db_utc(now or utc_now_db())
     preference = await db.get(CoachPreference, user_id)
+    zone = _zone(preference)
+    day, _start, end = local_day_utc_bounds(now, time_zone=zone)
+    if expected_day is not None and expected_day != day:
+        return {"scheduled": False, "remind_at": None, "day": day.isoformat(), "reason": "day_changed"}
     if preference is None:
         preference = CoachPreference(user_id=user_id)
         db.add(preference)
         await db.flush()
-    zone = _zone(preference)
-    day, _start, end = local_day_utc_bounds(now, time_zone=zone)
     target = _scheduled(now, preference, zone)
     if now >= target:
         target = now + timedelta(hours=2)

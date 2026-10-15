@@ -33,5 +33,6 @@ async def claim(body: CompletionClaim, db: AsyncSession = Depends(get_db),
 
 
 @router.post("/review-reminder/snooze")
-async def snooze(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
-    return await snooze_review_reminder(db, int(current_user.id))
+async def snooze(body: CompletionClaim, db: AsyncSession = Depends(get_db),
+                 current_user: User = Depends(get_current_user)):
+    return await snooze_review_reminder(db, int(current_user.id), expected_day=body.day)

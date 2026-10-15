@@ -32,6 +32,6 @@ export function getDayProgress(day: 'today' | 'yesterday' = 'today'): Promise<Da
 export function claimDayCompletion(day: string): Promise<{ claimed: boolean; day: string; progress: DayProgress | null }> {
   return apiFetch('/api/learning/day-completion/claim', { method: 'POST', body: JSON.stringify({ day }) })
 }
-export function snoozeReviewReminder(): Promise<{ scheduled: boolean; remind_at: string | null; reason: string }> {
-  return apiFetch('/api/learning/review-reminder/snooze', { method: 'POST' })
+export function snoozeReviewReminder(day: string): Promise<{ scheduled: boolean; remind_at: string | null; reason: string }> {
+  return apiFetch('/api/learning/review-reminder/snooze', { method: 'POST', body: JSON.stringify({ day }) })
 }

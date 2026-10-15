@@ -33,6 +33,7 @@
 - tests/test_daily_feedback.py + test_daily_feedback_migration.py + test_lp1_task_completion.py：17 passed，隔离SQLite/固定时间。
 - 覆盖：GET无DML、跨日与DST、两设备并发claim仅一个成功、两个最后任务并发、业务事件/认领分离、撤销再完成、跨用户、提醒独立默认启用、quiet/关闭/窗口边界/复习阈值、英文文案、持久snooze覆盖与跨日抑制。
 - 迁移59单独upgrade/downgrade、既有偏好默认回填、认领唯一约束通过。
+- 补充跨午夜旧弹窗：snooze请求携带弹窗day；服务端日期已变化则明确不安排且不写偏好，防止昨日提醒被写到新日。新增测试后daily_feedback独立13项通过（关联合计18项）。
 - 仅现有goals路由Pydantic .dict弃用警告，无测试失败。
 
 ## 剩余接线

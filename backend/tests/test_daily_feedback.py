@@ -210,6 +210,16 @@ class DailyFeedbackTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(pref.review_snoozed_until_utc)
             self.assertEqual(pref.review_snoozed_local_day, DAY)
 
+    async def test_yesterday_dialog_cannot_snooze_into_a_new_local_day(self):
+        async with self.sessions.begin() as db:
+            result = await snooze_review_reminder(db, 1, expected_day=DAY,
+                                                  now=datetime(2026, 10, 15, 16, 1))
+            self.assertFalse(result["scheduled"])
+            self.assertEqual(result["reason"], "day_changed")
+            preference = await db.get(CoachPreference, 1)
+            self.assertIsNone(preference.review_snoozed_local_day)
+            self.assertIsNone(preference.review_snoozed_until_utc)
+
     async def test_missing_preferences_default_enabled(self):
         async with self.sessions.begin() as db:
             db.add(ReviewSchedule(user_id=3, item_type="chapter", item_id=10, status="pending",
