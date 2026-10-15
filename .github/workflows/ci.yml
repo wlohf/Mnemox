@@ -219,6 +219,12 @@ jobs:
             --ignore-vuln CVE-2026-45831 \
             --ignore-vuln CVE-2026-45833
 
+      - name: Enforce minimal learning-loop gate
+        run: python -m pytest -q tests/e2e/test_learning_loop.py
+        env:
+          SECRET_KEY: learning-loop-ci-test-only-secret
+          DATABASE_URL: sqlite+aiosqlite:////tmp/mnemox-learning-loop-ci-import.db
+
       - name: Run backend tests
         run: python -m pytest -q
 

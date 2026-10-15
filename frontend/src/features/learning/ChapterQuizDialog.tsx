@@ -6,7 +6,7 @@ import { getLocale } from '../../i18n'
 import { shortDate } from '../../lib/dates'
 import { useAuthStore } from '../../stores/authStore'
 import { getApiErrorMessage } from '../../services/apiClient'
-import { qk } from '../../app/queryClient'
+import { qk, invalidateToday } from '../../app/queryClient'
 import {
   addChapterQuizMistakes, getChapterQuiz, saveChapterQuizAnswers, startChapterQuiz, submitChapterQuiz,
   type ChapterQuiz,
@@ -100,8 +100,7 @@ export function ChapterQuizDialog({ open, onOpenChange, chapterId, studySessionI
         setIndex(i => Math.min(i + 1, 2))
       } else accept(value)
       if (value.status === 'completed') {
-        void qc.invalidateQueries({queryKey: qk.dashboard})
-        void qc.invalidateQueries({queryKey: ['learning']})
+        void invalidateToday(qc)
       }
     } catch (err) {
       if (version === request.current) setError(getApiErrorMessage(err, en ? 'Could not save. Your answers are preserved; retry.' : '保存失败，答案已保留，请重试。'))

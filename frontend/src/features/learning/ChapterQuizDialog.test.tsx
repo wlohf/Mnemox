@@ -60,6 +60,7 @@ async function answer(value: string) {
 }
 
 it('answers one question at a time, saves drafts, shows all item feedback and adds mistakes only on click', async () => {
+  const invalidation = vi.spyOn(client, 'invalidateQueries')
   await render()
   expect(host.textContent).toContain('Question 0')
   expect(host.textContent).not.toContain('Question 1')
@@ -67,6 +68,7 @@ it('answers one question at a time, saves drafts, shows all item feedback and ad
   await answer('B'); await click('保存并继续')
   await answer('C'); await click('提交答案')
   expect(api.submitChapterQuiz).toHaveBeenCalledWith(15, {'0':'A','1':'B','2':'C'})
+  expect(invalidation).toHaveBeenCalledWith({queryKey:['day-progress']})
   expect(host.textContent).toContain('部分正确')
   expect(host.textContent).toContain('Reference 2')
   expect(host.textContent).toContain('本章掌握情况待更多练习验证')
