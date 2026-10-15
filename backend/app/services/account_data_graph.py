@@ -35,7 +35,7 @@ EXPORT_DENY_COLUMNS = frozenset({
     "oauth_authorizations.binding_hash", "knowledge_extraction_calls.lease_token",
     "knowledge_extraction_runs.lease_token", "agent_jobs.payload",
     "sync_receipts.response_body", "chat_action_drafts.payload",
-    "account_exports.file_path",
+    "account_exports.file_path", "chapter_quiz_attempts.lease_token",
 })
 SAFE_SENSITIVE_COLUMNS = frozenset({
     "users.password_changed_at", "agent_jobs.cancel_requested_at",
@@ -53,6 +53,7 @@ SAFE_SENSITIVE_COLUMNS = frozenset({
     "projection_outbox.payload_version", "retrieval_projection_chunks.chunk_hash",
     "retrieval_projections.content_hash", "retrieval_projections.configuration_fingerprint",
     "web_search_cache.query_hash", "agent_execution_logs.metadata",
+    "output_evaluations.request_fingerprint",
 })
 # Each JSON column is explicitly reviewed. Arbitrary job/config payloads
 # are omitted, while educational event payloads remain exportable with
@@ -63,6 +64,11 @@ JSON_REDACT_COLUMNS = frozenset({
     "concept_audit_events.payload", "knowledge_projection_outbox.payload",
     "learner_evidence.payload", "learning_events.metadata",
     "projection_outbox.payload", "understanding_experiences.payload",
+    "output_evaluations.source_ref", "output_evaluations.evaluator",
+    "output_evaluations.concept_results", "output_evaluations.assessment_meta",
+    "chapter_quiz_attempts.questions_json", "chapter_quiz_attempts.answers_json",
+    "chapter_quiz_attempts.grade_json", "chapter_quiz_attempts.source_json",
+    "chapter_quiz_attempts.wrong_question_ids_json",
 })
 _SECRET_TERMS = ("password", "token", "secret", "api_key", "apikey",
                  "credential", "authorization", "cookie", "private_key")

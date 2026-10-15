@@ -173,6 +173,9 @@ export function useTodayData() {
     criticalStates: availability.criticalStates,
     recommendationsReady: availability.recommendationsReady,
     queueKnownEmpty: availability.queueKnownEmpty,
+    tasksAllDone: availability.recommendationsReady && (tasks.data?.length ?? 0) > 0
+      && tasks.data!.every(task => task.status === 'completed'),
+    reviewsDone: availability.recommendationsReady && reviews.data?.length === 0,
     refetchAll: () => {
       void dashboard.refetch()
       void ctx.refetch()

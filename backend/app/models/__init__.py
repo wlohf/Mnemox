@@ -27,6 +27,8 @@ from app.models.search_cache import WebSearchCache  # noqa: F401
 from app.models.ai_routing import AIRoutingSetting  # noqa: F401
 from app.models.memory import ConversationSummary, MemoryDeclaration, UserMemory, ChatMemoryEvent  # noqa: F401
 from app.models.progress import MaterialProfile, OutputEvaluation  # noqa: F401
+from app.models.chapter_quiz import ChapterQuizAttempt  # noqa: F401
+from app.models.daily_feedback import DayCompletionAck  # noqa: F401
 from app.models.motivation import MotivationQuote, MotivationSettings  # noqa: F401
 from app.models.user_profile import UserProfile  # noqa: F401
 from app.models.learning_event import LearningEvent  # noqa: F401
@@ -77,6 +79,7 @@ OWNER_REQUIRED_MODELS = (
     AIProviderSetting, AIRoutingSetting, AnkiCard, ChatConversation, ChatProject,
     ConversationSummary, ChatToolCall, ChatActionDraft, ChatMemoryEvent, DailyPlan, Goal, LearningEvent, Material, MotivationQuote,
     Note, Question, ReviewSchedule, StudySession, UserMemory, WrongQuestion,
+    OutputEvaluation, ChapterQuizAttempt, DayCompletionAck,
 )
 
 

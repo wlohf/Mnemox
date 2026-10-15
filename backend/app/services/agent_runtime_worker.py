@@ -70,6 +70,7 @@ class AgentRuntimeWorker:
         self._failed_users = 0
         self._timed_out_users = 0
         self._quiet_hours_deferred = 0
+        self._last_review_reminder_at: datetime | None = None
 
     def snapshot(self) -> dict[str, Any]:
         diagnostic = (
@@ -124,6 +125,15 @@ class AgentRuntimeWorker:
         observed_now = to_db_utc(now) if now is not None else utc_now_db()
         observed_now = observed_now.replace(microsecond=0)
         self._last_run_at = observed_now
+        # F11 is independent of proactive-Coach opt-in and never calls a model.
+        if (self._last_review_reminder_at is None or
+                (observed_now - self._last_review_reminder_at).total_seconds() >= 300):
+            from app.services.review_reminders import run_review_reminder_cycle
+            try:
+                await run_review_reminder_cycle(self._session_factory, now=observed_now)
+                self._last_review_reminder_at = observed_now
+            except Exception as exc:
+                logger.warning('Review reminder cycle failed: %s', safe_exception_summary(exc))
         async with self._session_factory() as session:
             result = await session.execute(
                 select(CoachPreference.user_id)

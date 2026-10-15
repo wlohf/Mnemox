@@ -15,6 +15,7 @@ import { BackendWaiting } from './BackendWaiting'
 import { useCoachNudges, useDailyIntervention, useOnboardingAutoShow } from './globalBehaviours'
 import { NotificationBell } from '../../features/notifications/NotificationBell'
 import { CoachOrb } from '../../features/companion/CoachOrb'
+import { DayCompletionFeedback } from '../../features/today/DayCompletionFeedback'
 import s from './shell.module.css'
 
 const SettingsDialog = lazy(() => import('../../features/settings/SettingsDialog').then(m => ({ default: m.SettingsDialog })))
@@ -228,6 +229,7 @@ export function AppShell() {
       </main>
 
       <CoachOrb ready={ready} />
+      {ready && <DayCompletionFeedback />}
 
       <aside className={s.aside} aria-label={chrome.asideLabel ?? '上下文'} aria-hidden={!(hasAside && asideOpen)}>
         <div className={s.asideInner}>{chrome.aside}</div>

@@ -110,3 +110,37 @@ describe('SyncEngine', () => {
     expect(engine.getSnapshot().conflictCount).toBe(1)
   })
 })
+
+
+describe('daily completion feedback after offline sync', () => {
+  it.each(['completed', 'pending'])('waits for acknowledged server status %s', async status => {
+    const listener = vi.fn()
+    window.addEventListener('learning:task-completed', listener)
+    let release!: () => void
+    let started!: () => void
+    const ready = new Promise<void>(resolve => { started = resolve })
+    const wait = new Promise<void>(resolve => { release = resolve })
+    await db.table('goalTasks').put({ ...local('daily-feedback'), status: 'completed', goal_id: 5 })
+    await enqueueOperation('goalTasks', 'update', 'daily-feedback')
+    engine.registerAdapter({
+      module: 'goalTasks', pullAll: vi.fn(async () => {}),
+      pushCreate: vi.fn(), pushDelete: vi.fn(),
+      pushUpdate: vi.fn(async () => {
+        started(); await wait
+        return { server: { id: 42, sync_version: 2, status } }
+      }),
+    })
+    try {
+      engine.start()
+      await ready
+      expect(listener).not.toHaveBeenCalled()
+      const finished = engine.syncAll()
+      release()
+      await finished
+      expect(listener).toHaveBeenCalledTimes(status === 'completed' ? 1 : 0)
+    } finally {
+      release()
+      window.removeEventListener('learning:task-completed', listener)
+    }
+  })
+})

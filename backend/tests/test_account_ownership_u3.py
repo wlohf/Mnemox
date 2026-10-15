@@ -146,13 +146,37 @@ class OwnerScopedTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(OwnershipError, 'note_links: .*polymorphic chapter'):
                 await audit_ownership(db,a)
 
-    async def test_ownerless_old_evaluation_blocks_cleanup(self):
+    async def test_ownerless_evaluation_is_rejected_before_write(self):
+        # Revision 57 cleans documented legacy orphans before enforcing NOT NULL.
+        # New attempts cannot reach the deletion guard without an owner anymore.
+        await self.seed()
+        with self.assertRaisesRegex(ValueError, 'OutputEvaluation.user_id is required'):
+            async with self.factory.begin() as db:
+                db.add(OutputEvaluation(task_id=None, material_id=None, user_id=None, score=43))
+
+    async def test_feedback_rows_follow_owner_and_reject_cross_user_chapter(self):
+        from datetime import date
+        from app.models.chapter_quiz import ChapterQuizAttempt
+        from app.models.daily_feedback import DayCompletionAck
         a,b,task_a,chapter_b,_ = await self.seed()
         async with self.factory.begin() as db:
-            db.add(OutputEvaluation(task_id=None, material_id=None, user_id=None, score=43))
+            chapter_a = await db.scalar(select(Task.chapter_id).where(Task.id == task_a))
+            db.add_all([
+                ChapterQuizAttempt(user_id=a, chapter_id=chapter_a, attempt_id='owned-attempt'),
+                DayCompletionAck(user_id=a, local_day=date(2026, 10, 15)),
+                DayCompletionAck(user_id=b, local_day=date(2026, 10, 15)),
+            ])
         async with self.factory() as db:
-            with self.assertRaisesRegex(OwnershipError, 'historical evaluations without owner'):
-                await audit_ownership(db,a)
+            report = await audit_ownership(db, a)
+            self.assertEqual(report['chapter_quiz_attempts']['rows_for_user'], 1)
+            self.assertEqual(report['day_completion_acks']['rows_for_user'], 1)
+            self.assertEqual((await ownership_counts(db, b))['chapter_quiz_attempts'], 0)
+        async with self.factory.begin() as db:
+            await db.execute(text('UPDATE chapter_quiz_attempts SET chapter_id=:cid WHERE user_id=:uid'),
+                             {'cid': chapter_b, 'uid': a})
+        async with self.factory() as db:
+            with self.assertRaisesRegex(OwnershipError, 'chapter_quiz_attempts: .*chapter_id'):
+                await audit_ownership(db, a)
 
     async def test_review_merge_missing_owner_blocks_cleanup(self):
         a,b,task_a,chapter_b,_ = await self.seed()

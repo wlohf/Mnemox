@@ -611,6 +611,9 @@ app.include_router(study_sessions.router, prefix="/api/study-sessions", tags=["�
 app.include_router(memory.router, prefix="/api/memory", tags=["AI记忆"])
 app.include_router(notes.router, prefix="/api/notes", tags=["笔记"])
 app.include_router(learning.router, prefix="/api/learning", tags=["学习驾驶舱"])
+from app.routers import chapter_quiz, daily_feedback
+app.include_router(chapter_quiz.router, tags=["章节小测"])
+app.include_router(daily_feedback.router, prefix="/api/learning", tags=["学习反馈"])
 app.include_router(plan_proposals.router, prefix="/api/plan-proposals", tags=["学习方案"])
 app.include_router(images.router, prefix="/api/images", tags=["图片上传"])
 app.include_router(obsidian_import.router, prefix="/api/obsidian", tags=["Obsidian 导入"])

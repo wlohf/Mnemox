@@ -2,6 +2,8 @@ import { db as activeDb, type ModuleName, type QueuedOperation } from '../db/stu
 import { isNetworkOnline } from '../services/apiClient'
 import { claimOperation, deleteLocalGoalChildren } from './enqueueOperation'
 import { LOCAL_SYNC_NEEDED } from './syncEvents'
+import { notifyTaskCompleted } from '../services/dailyFeedbackApi'
+import { invalidateToday } from '../app/queryClient'
 import { acknowledgeOperation, serverMeta, serverVersion, type PushResult, type ServerEntity } from './syncProtocol'
 
 // ── Adapter interface ──
@@ -329,6 +331,10 @@ export class SyncEngine {
           else result = await adapter.pushDelete(op)
           if (!this.isActive(generation)) return 0
           await acknowledgeOperation(op, result, adapter.mapServer, db)
+          if (op.module === 'goalTasks' && result?.server.status === 'completed') {
+            void invalidateToday()
+            notifyTaskCompleted()
+          }
           break
         } catch (error) {
           if (!this.isActive(generation)) return 0
