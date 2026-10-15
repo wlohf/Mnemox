@@ -8,6 +8,7 @@ from app.database import Base
 class StudyPlanProposal(Base):
     __tablename__ = "study_plan_proposals"
     __table_args__ = (
+        Index("ix_study_plan_proposals_user", "user_id"),
         Index("ix_study_plan_proposals_user_material","user_id","material_id"),
         Index("uq_study_plan_proposals_one_pending_material","user_id","material_id",
               unique=True,
@@ -18,7 +19,7 @@ class StudyPlanProposal(Base):
     )
 
     id=Column(Integer,primary_key=True,autoincrement=True)
-    user_id=Column(Integer,ForeignKey("users.id",ondelete="CASCADE"),index=True,nullable=False)
+    user_id=Column(Integer,ForeignKey("users.id",ondelete="CASCADE"),nullable=False)
     source=Column(String(30),nullable=False)
     material_id=Column(Integer,ForeignKey("materials.id",ondelete="SET NULL"))
     goal_id=Column(Integer,ForeignKey("goals.id",ondelete="SET NULL"))
