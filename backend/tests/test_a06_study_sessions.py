@@ -79,6 +79,36 @@ class A06StudySessionsTests(unittest.IsolatedAsyncioTestCase):
     async def current(self):
         return await self.client.get('/api/study-sessions/current',headers=self.auth)
 
+    async def test_focus_links_task_session_and_single_task_lookup_is_owned(self):
+        own = await self.client.get(f'/api/goals/tasks/{self.first}', headers=self.auth)
+        self.assertEqual(own.status_code, 200, own.text)
+        self.assertEqual(own.json()['title'], 'Study one')
+        foreign = await self.client.get(f'/api/goals/tasks/{self.foreign}', headers=self.auth)
+        self.assertEqual(foreign.status_code, 404)
+        payload = {'task_id': self.first, 'task_name': 'Study one', 'duration': 25,
+                   'client_record_id': 'f5-task-focus'}
+        focused = await self.client.post('/api/pomodoro/start', headers=self.auth, json=payload)
+        self.assertEqual(focused.status_code, 200, focused.text)
+        session_id = focused.json()['session_id']
+        self.assertIsNotNone(session_id)
+        self.assertEqual((await self.current()).json()['session']['id'], session_id)
+        retry = await self.client.post('/api/pomodoro/start', headers=self.auth, json=payload)
+        self.assertEqual(retry.json()['id'], focused.json()['id'])
+        self.assertEqual(retry.json()['session_id'], session_id)
+        independent = await self.client.post('/api/pomodoro/start', headers=self.auth,
+            json={'task_name': 'Independent focus', 'duration': 5})
+        self.assertIsNone(independent.json()['session_id'])
+        self.assertEqual((await self.current()).json()['session']['id'], session_id)
+        with patch('app.routers.pomodoro._refresh_profile_after_commit', new=AsyncMock()):
+            ended = await self.client.put(f"/api/pomodoro/{focused.json()['id']}/complete",
+                headers=self.auth, json={'completed': True, 'actual_duration': 25})
+        self.assertEqual(ended.status_code, 200, ended.text)
+        self.assertEqual(ended.json()['session_id'], session_id)
+        current = (await self.current()).json()
+        self.assertEqual(current['session']['id'], session_id)
+        async with self.factory() as db:
+            self.assertEqual((await db.get(Task, self.first)).status, 'in_progress')
+
     async def test_current_read_only_start_idempotent_and_versioned_task(self):
         empty=await self.current()
         self.assertEqual(empty.status_code,200,empty.text)
@@ -230,6 +260,8 @@ class A06StudySessionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(assessed.json()['score'],81)
         self.assertEqual(assessed.json()['task']['status'],'completed')
         self.assertIsNone((await self.current()).json()['session'])
+        log = await self.client.get(f'/api/study-sessions/task/{self.first}', headers=self.auth)
+        self.assertEqual(log.json()[0]['recap']['evaluation']['score'], 81)
         async with self.factory() as db:
             old=await db.get(StudySession,sid)
             self.assertEqual(old.end_reason,'evaluated')

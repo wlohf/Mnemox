@@ -78,6 +78,7 @@ class PomodoroResponse(BaseModel):
     id: int
     chapter_id: Optional[int]
     task_id: Optional[int]
+    session_id: Optional[int] = None
     task_name: Optional[str]
     started_at: str
     ended_at: Optional[str]
@@ -117,7 +118,7 @@ class DailyStats(BaseModel):
 
 def _response(p: Pomodoro) -> PomodoroResponse:
     return PomodoroResponse(
-        id=p.id, chapter_id=p.chapter_id, task_id=p.task_id, task_name=p.task_name,
+        id=p.id, chapter_id=p.chapter_id, task_id=p.task_id, session_id=p.session_id, task_name=p.task_name,
         started_at=to_utc_iso(p.started_at or p.created_at),
         ended_at=to_utc_iso(p.ended_at) if p.ended_at else None,
         duration=p.duration, completed=p.completed, note=p.note,

@@ -1,3 +1,7 @@
+import { getLocale } from '../../i18n'
+import { getGoalTask, listDailyTasks } from '../../services/goalApi'
+import { FocusCompletionDialog } from './FocusCompletionDialog'
+import { prepareFocusSound } from './focusFeedback'
 import { MotivationQuoteContent } from '../../ui/MotivationQuoteContent'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -102,6 +106,11 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
   const setKey = `${SET_KEY}:user:${accountId}`
   const navigate = useNavigate()
   const [params] = useSearchParams()
+  const en = getLocale() === 'en-US'
+  const taskIdParam = Number(params.get('task_id'))
+  const linkedTaskId = Number.isSafeInteger(taskIdParam) && taskIdParam > 0 ? taskIdParam : undefined
+  const linkedTask = useQuery({ queryKey: ['focus', 'task', linkedTaskId], queryFn: () => getGoalTask(linkedTaskId!), enabled: !!linkedTaskId })
+  const dailyTasks = useQuery({ queryKey: ['focus', 'daily-tasks', localDay()], queryFn: () => listDailyTasks(localDay()), enabled: accountId !== 'guest' })
   const coachAttemptId = params.get('coach_attempt')?.trim() || null
   const coachMinutesRaw = Number(params.get('coach_minutes') || params.get('quick'))
   const suggestedMinutes = Number.isFinite(coachMinutesRaw) && coachMinutesRaw > 0 ? clampMinutes(coachMinutesRaw) : null
@@ -141,6 +150,10 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
   useEffect(() => localStorage.setItem(setKey, JSON.stringify(sets)), [sets, setKey])
   useEffect(() => localStorage.setItem(taskKey, JSON.stringify(tasks)), [tasks, taskKey])
 
+  useEffect(() => {
+    if (linkedTask.data && !isRunning && !isPaused) setTaskName(linkedTask.data.title)
+  }, [linkedTask.data, isRunning, isPaused])
+
   const active = isRunning || isPaused
   const isBreak = timerMode === 'break'
   const total = Math.max(1, duration * 60)
@@ -157,11 +170,13 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
     return true
   }
 
-  const start = (title?: string, mins?: number) => {
+  const start = (title?: string, mins?: number, taskId?: number) => {
     if (!guard()) return
     const name = (title ?? taskName).trim() || '专注学习'
     const m = clampMinutes(mins ?? minutes)
-    st.startTimer(name, m, undefined, coachAttemptId)
+    prepareFocusSound()
+    const associatedId = taskId ?? (title === undefined ? linkedTaskId : undefined)
+    st.startTimer(name, m, associatedId, coachAttemptId)
     const now = new Date().toISOString()
     setTasks(prev => prev.map(t => (norm(t.title) === norm(name) ? { ...t, lastStartedAt: now, updatedAt: now, completed: false, completedAt: null } : t)))
     if (coachAttemptId) navigate('/pomodoro', { replace: true })
@@ -322,6 +337,8 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
           <p className={s.task}>{isBreak ? '起来走走，喝口水' : currentTask}</p>
         ) : (
           <div className={s.setup}>
+            {linkedTask.data && <p>{en ? `Task: ${linkedTask.data.title}` : `关联任务：${linkedTask.data.title}`}</p>}
+            {linkedTaskId && linkedTask.isError && <Notice tone="warning">{en ? 'Could not load the linked task' : '无法读取关联任务'}</Notice>}
             <Input
               wrapperClassName={s.taskInput}
               size="lg"
@@ -344,7 +361,7 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
         <div className={s.controls}>
           {!active ? (
             <>
-              <Button variant="primary" size="lg" icon={<Play />} className={s.big} onClick={() => start()}>
+              <Button variant="primary" size="lg" icon={<Play />} className={s.big} disabled={!!linkedTaskId && (!linkedTask.data || linkedTask.data.status === 'completed')} onClick={() => start()}>
                 开始专注
               </Button>
               <Button variant="secondary" size="lg" icon={<Coffee />} onClick={() => guard() && st.startBreakTimer(breakDuration)}>
@@ -374,6 +391,11 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
           )}
         </div>
 
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 12 }}>
+          <input type="checkbox" checked={st.soundEnabled} onChange={e => st.setSoundEnabled(e.target.checked)} />
+          {en ? 'Sound when focus ends' : '结束时提示音'}
+        </label>
+        {st.pendingCompletion && <FocusCompletionDialog key={st.pendingCompletion.id} record={st.pendingCompletion} />}
         {coachAttemptId && !active && (
           <Notice tone="ink" icon={<Lightbulb />} className={s.coachNote}>
             这一轮来自教练的建议{suggestedMinutes ? `，建议 ${suggestedMinutes} 分钟` : ''}。结束后结果会自动反馈给教练。
@@ -401,6 +423,11 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
                 <Plus />
               </IconButton>
             </span>
+          </div>
+          <div style={{ padding: 12 }}>
+            <h3>{en ? "Today's tasks" : '今天的任务'}</h3>
+            {dailyTasks.isError && <Button onClick={() => void dailyTasks.refetch()}>{en ? 'Retry loading tasks' : '重试读取任务'}</Button>}
+            {dailyTasks.data?.filter(t => t.status !== 'completed').map(t => <Button key={t.id} disabled={active} onClick={() => start(t.title, minutes, t.id)} style={{ margin: '4px 4px 4px 0' }}>{t.title}</Button>)}
           </div>
           <div className={s.sets}>
             <Chip selected={activeSet === 'all'} onClick={() => setActiveSet('all')}>

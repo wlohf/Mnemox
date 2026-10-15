@@ -9,6 +9,7 @@ export interface PomodoroStartResponse {
   id: number
   chapter_id: number | null
   task_id: number | null
+  session_id?: number | null
   task_name: string | null
   started_at: string
   ended_at: string | null

@@ -9,6 +9,10 @@ import { useAuthStore } from '../../stores/authStore'
 import { usePomodoroStore } from '../../stores/pomodoroStore'
 import type { UserInfo } from '../../services/authApi'
 
+vi.mock('../../services/goalApi', () => ({
+  getGoalTask: async (id: number) => ({ id, title: '章节任务', status: 'pending', task_type: 'learn' }),
+  listDailyTasks: async () => [{ id: 47, title: '今日练习', status: 'pending', task_type: 'practice' }],
+}))
 vi.mock('../../services/motivationApi', () => ({ getCurrentQuote: async () => null }))
 let root: Root
 let host: HTMLDivElement
@@ -24,8 +28,8 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
 afterEach(() => { act(() => root.unmount()); host.remove(); client.clear(); vi.unstubAllGlobals(); useAuthStore.setState({ user: null }); usePomodoroStore.setState(usePomodoroStore.getInitialState()) })
-async function render() {
-  await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter><TooltipProvider><FocusPage /></TooltipProvider></MemoryRouter></QueryClientProvider>))
+async function render(route = '/pomodoro') {
+  await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter initialEntries={[route]}><TooltipProvider><FocusPage /></TooltipProvider></MemoryRouter></QueryClientProvider>))
 }
 it('loads separate task lists when switching accounts and leaves unowned old storage untouched', async () => {
   localStorage.setItem('mnemox_pomodoro_focus_tasks:user:101', JSON.stringify([task('账号一任务')]))
@@ -54,4 +58,18 @@ it('exposes a retry that sends pending records before refreshing history', async
   await act(async () => retry.click())
   expect(steps).toEqual(['sync', 'refresh'])
   expect(host.textContent).not.toContain('专注记录同步失败')
+})
+
+it('starts the URL task and daily task with their real task IDs', async () => {
+  const start = vi.fn()
+  usePomodoroStore.setState({ startTimer: start })
+  await render('/pomodoro?task_id=42')
+  await act(async () => { await Promise.resolve() })
+  expect(host.textContent).toContain('关联任务：章节任务')
+  const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('开始专注'))!
+  await act(async () => button.click())
+  expect(start).toHaveBeenLastCalledWith('章节任务', 25, 42, null)
+  const daily = Array.from(host.querySelectorAll('button')).find(b => b.textContent === '今日练习')!
+  await act(async () => daily.click())
+  expect(start).toHaveBeenLastCalledWith('今日练习', 25, 47, null)
 })

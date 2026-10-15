@@ -1,4 +1,5 @@
 import { apiFetch } from './apiClient'
+import { notifyTaskCompleted } from './dailyFeedbackApi'
 
 export interface GoalItem {
   id: number
@@ -13,6 +14,7 @@ export interface GoalItem {
 }
 
 export interface GoalTaskItem {
+  sync_version?: number | null
   id: number
   goal_id: number
   parent_task_id?: number | null
@@ -73,11 +75,13 @@ export async function createGoalTask(goalId: number, data: {
 }
 
 export async function updateGoalTask(taskId: number, data: Record<string, any>): Promise<GoalTaskItem | null> {
-  return await apiFetch<GoalTaskItem>(`/api/goals/tasks/${taskId}`, {
+  const result = await apiFetch<GoalTaskItem>(`/api/goals/tasks/${taskId}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   })
+  if (data.status === 'completed' && result?.status === 'completed') notifyTaskCompleted()
+  return result
 }
 
 export async function deleteGoalTask(taskId: number): Promise<boolean> {
@@ -112,4 +116,8 @@ export async function createGoalPlan(
 
 export async function generateNextWeekGoalTasks(goalId: number): Promise<GoalPlanGenerationResult> {
   return apiFetch<GoalPlanGenerationResult>(`/api/goals/${goalId}/plan/next-week`, { method: 'POST' })
+}
+
+export async function getGoalTask(taskId: number): Promise<GoalTaskItem> {
+  return await apiFetch<GoalTaskItem>(`/api/goals/tasks/${taskId}`)
 }

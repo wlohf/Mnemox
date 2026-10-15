@@ -177,7 +177,7 @@ async def expire_inactive_sessions(db: AsyncSession, *, now: datetime | None = N
         StudySession.id, StudySession.user_id,
     ).where(
         StudySession.ended_at.is_(None),
-        StudySession.last_active_at < current - SESSION_IDLE_LIMIT,
+        StudySession.last_active_at <= current - SESSION_IDLE_LIMIT,
     ).order_by(StudySession.user_id, StudySession.id))).all()
     if candidates:
         await db.rollback()  # release the read transaction before user writes
@@ -198,12 +198,12 @@ async def session_task_context(
     result = await db.execute(select(
         Task.title,
         Task.chapter_id,
-        Goal.material_id,
+        func.coalesce(Chapter.material_id, Goal.material_id).label("material_id"),
         Chapter.title.label("chapter_title"),
         Material.title.label("material_title"),
     ).join(Goal, Goal.id == Task.goal_id)
      .outerjoin(Chapter, Chapter.id == Task.chapter_id)
-     .outerjoin(Material, Material.id == Goal.material_id)
+     .outerjoin(Material, Material.id == func.coalesce(Chapter.material_id, Goal.material_id))
      .where(Task.id == session.task_id, Goal.user_id == user_id))
     row = result.one_or_none()
     if not row:
@@ -240,9 +240,11 @@ async def session_recap(
         ChatTurn.user_id == user_id, ChatTurn.study_session_id == session.id,
     ).order_by(ChatTurn.updated_at.desc(), ChatTurn.id.desc()))
     ids = list(turns.scalars())
+    from app.services.evaluation_service import latest_session_evaluation
+    evaluation = await latest_session_evaluation(db, user_id, int(session.id))
     return {
         "minutes": minutes, "focus_minutes": focus_minutes,
         "pomodoros": pomodoros, "chat_turns": len(ids),
         "conversation_id": next((item for item in ids if item), None),
-        "evaluation": None, "end_reason": session.end_reason,
+        "evaluation": evaluation, "end_reason": session.end_reason,
     }

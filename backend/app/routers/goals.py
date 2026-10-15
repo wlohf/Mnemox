@@ -183,6 +183,14 @@ async def create_goal(
     return item
 
 
+@router.get("/tasks/{task_id:int}")
+async def get_task(task_id: int, db: AsyncSession = Depends(get_db),
+                   current_user: User = Depends(get_current_user)):
+    from app.services.study_session_service import owned_task
+    task = await owned_task(db, int(current_user.id), task_id)
+    return _task_item(task)
+
+
 @router.put("/tasks/{task_id}")
 async def update_task(
     task_id: int,
@@ -346,14 +354,14 @@ async def list_daily_tasks(
 ):
     # Only return tasks whose parent goal belongs to the current user
     result = await db.execute(
-        select(Task)
+        select(Task, Goal.material_id)
         .join(Goal, Task.goal_id == Goal.id)
         .where(Task.planned_date == day, Goal.user_id == current_user.id)
     )
-    tasks = result.scalars().all()
+    tasks_and_materials = result.all()
 
-    # Batch load chapter titles to avoid N+1
-    chapter_ids = {t.chapter_id for t in tasks if t.chapter_id}
+    # Batch load owner-scoped chapters with material IDs (no N+1).
+    chapter_ids = {task.chapter_id for task, _ in tasks_and_materials if task.chapter_id}
     chapter_map = {}
     if chapter_ids:
         ch_result = await db.execute(
@@ -361,12 +369,15 @@ async def list_daily_tasks(
             .join(Material, Chapter.material_id == Material.id)
             .where(Chapter.id.in_(chapter_ids), Material.user_id == current_user.id)
         )
-        chapter_map = {c.id: c.title for c in ch_result.scalars().all()}
+        chapter_map = {chapter.id: chapter for chapter in ch_result.scalars().all()}
 
     out = []
-    for t in tasks:
-        chapter_title = chapter_map.get(t.chapter_id) if t.chapter_id else None
-        out.append(_task_item(t, chapter_title))
+    for task, goal_material_id in tasks_and_materials:
+        chapter = chapter_map.get(task.chapter_id) if task.chapter_id else None
+        out.append({
+            **_task_item(task, chapter.title if chapter else None),
+            "material_id": chapter.material_id if chapter else goal_material_id,
+        })
     return out
 
 

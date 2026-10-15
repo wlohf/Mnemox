@@ -286,15 +286,15 @@ function registerDesktopPreferences() {
 
 function registerDesktopReminder() {
   reminderManager = createReminderManager({
-    notify: ({ title, body }) => {
+    notify: ({ title, body, silent }) => {
       const notice = new Notification({
         title,
         body,
-        silent: false,
+        silent: silent === true,
       })
       notice.on('click', showMainWindow)
       notice.show()
-      shell.beep()
+      if (!silent) shell.beep()
     },
     emit: (channel, payload) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
