@@ -546,7 +546,7 @@ README「常见问题」新增一条「忘记密码怎么办？」，写清两�
 - 新建 `services/mailer.py`，提供 `async send_mail(to, subject, text, html=None)`：
   - 用标准库 `smtplib` 和 `email.message.EmailMessage`，放在 `run_in_threadpool` 里执行，**不新增依赖**；
   - 失败时记 warning（只记收件域名和用途，不记令牌），然后抛出；调用方决定要不要告诉用户。
-- 新建 `services/mail_templates.py`，中英两套模板，按请求头 `X-Mnemox-Locale` 选择。纯文本为主，HTML 版只做简单排版，不加载外部资源。
+- 新建 `services/mail_templates.py`，中英两套模板。语言选择：优先用 `users.locale`（基础审计 L2，先于本批完成），没有时再看请求头 `X-Mnemox-Locale`。纯文本为主，HTML 版只做简单排版，不加载外部资源。
   - **重置密码**：主题「重置你的启问密码」/ "Reset your Maieutor password"。正文：说明链接 {n} 分钟内有效、只能用一次；如果不是本人操作，忽略这封邮件即可。
   - **验证邮箱**：主题「验证你的邮箱」/ "Verify your email"。
   - **修改邮箱（发到新邮箱）**：主题「确认你的新邮箱」/ "Confirm your new email"。
@@ -625,6 +625,8 @@ README「常见问题」新增一条「忘记密码怎么办？」，写清两�
 新建 `services/account_data_graph.py`，根据 `Base.metadata` 自动推出每张表的数据怎么归属到用户，**不手写表清单**：
 1. 表里有 `user_id` 字段（不管有没有外键）：直接归属，条件是 `user_id = :uid`。
 2. 没有 `user_id`，但有外键指向某张已归属的表：通过父表归属，条件是 `fk IN (父表中属于这个用户的 id)`。递归处理，比如 `chapters` 通过 `materials` 归属。
+> **10-14 已核对完第 3、4 点**：结论见 `2026-10-14_learning-closure-technical-design.md` §6.1，以那里为准。要点：11 张经父表归属，都能自动推出；`output_evaluations` 的两个父外键都是 `SET NULL`，会变成无主数据，要加 `user_id`；`review_schedule_merge_audit` 要专门处理。下面第 3、4 点保留作记录。
+
 3. 有几张表要人工确认归属：10-13 用元数据查到，下面这些既没有 `user_id`，也没有直接指向 `users` 的外键，实施时逐个确认它们走的是第 2 条，还是属于全局表：
    `ai_model_capabilities`、`projection_outbox_retry_policy`、`projection_outbox_worker_heartbeats`、`review_schedule_merge_audit`、`chapters`、`chat_project_materials`、`material_profiles`、`oauth_tokens`、`chat_messages`、`external_chat_turns`、`note_links`、`tasks`、`output_evaluations`、`conversations`、`quiz_records`。
 4. **全局表白名单**（`GLOBAL_TABLES`），不属于任何用户：
@@ -667,27 +669,28 @@ README「常见问题」新增一条「忘记密码怎么办？」，写清两�
   - 守护测试：任何字段名包含 `password`、`token`、`secret`、`api_key`、`hash` 的列，要么在排除清单里，要么在一个写明理由的允许清单里，否则测试失败。
 - 过期清理：后台每小时检查一次，删除过期的文件，状态改为 `expired`。启动时也检查一次。
 
-#### U3.3 注销账号（立即永久删除）
+#### U3.3 注销账号（立即停用；成功以全部在线资源实际清理完毕为准，D4 已确认）
 
-**决定**：确认后立即永久删除，不设冷静期。理由：实现简单；对用户也坦白，说删了就是删了。界面上会建议先导出。
+**10-14 用户决定**：不设冷静期，确认后立即停用账号并吊销会话；接着删除外部投影、SQL 和用户文件。任何一步失败，**持久记录清理阶段和失败类型，并持续重试/允许管理员 CLI 恢复**。未全部完成前不能对外称“账号和全部数据已删除”。上传和导出界面在删除前明确提示备份实际保留期限（最多 14 天）和“故障恢复时按注销记录重放”的处理。即使服务重启或从旧数据库快照恢复，也不能丢掉注销意图。详细契约见 `2026-10-14_learning-closure-technical-design.md` §6.3、§11。
 - 接口 `POST /api/account/delete`，请求体 `{password, confirm_username}`：
   - 密码错误：400，计入失败次数；
   - `confirm_username` 和用户名不完全一致（区分大小写）：400「输入的用户名不一致」；
   - 是最后一个有效管理员、并且站点上还有其他用户：409「你是唯一的管理员。请先把其他用户设为管理员，再注销账号」。
 - 管理员删除他人：`DELETE /api/admin/users/{id}`，请求体 `{password}`（管理员自己的密码）。不能删自己，要删自己走上面的接口。
 - 命令行：`python -m app.cli.accounts delete <用户名> --yes`。
-- 删除服务 `services/account_deletion.py` 的 `delete_account(user_id, actor_user_id)`，按下面的顺序执行：
+- 删除服务 `services/account_deletion.py` 的 `delete_account(user_id, actor_user_id)`，按下面的顺序执行。**在独立于被恢复 SQL 备份的持久日志/任务储存中**先写入并刷盘删除意图（user_id、users.created_at、内部 deletion_id、阶段及时间；不留用户名/邮箱）；同一用户重试仍认同一个删除作业，文件清理路径也需记录可恢复状态：
   1. `is_active = false`，`token_version + 1`，**单独提交**。之后这个用户的所有请求和 ChatGPT 访问都会立即失效。
   2. 删除 ChatGPT 授权：`oauth_grants`、`oauth_tokens`、`oauth_authorizations` 里这个用户的记录。
   3. 删除外部存储（各自开着才处理）：
      - Chroma：`where={"user_id": str(uid)}`；
      - Graphiti：删除 `graphiti_group_id(uid)` 对应的 group（`services/graphiti_shadow_service.py:61`、`graphiti_temporal_service.py:179`）；
      - Neo4j 投影：删除这个用户的节点。
-     - **任何一步失败，就停在这里返回 503「暂时无法删除全部数据，账号已停用，请稍后重试」**。这时数据库里的数据还在，账号保持停用，重试会从头再来。每一步都要能重复执行。
+     - **任何一步失败则返回可重试的删除未完成状态，不把账号恢复激活；作业记录具体阶段、可重试次数、下一次重试时间及错误类别。** 由后台或管理员 CLI 继续，执行幂等；每次重新进入外部清理要核验原 user_id 与 users.created_at，防止误删重新占用同一整数 ID 的账号。
   4. 收集要删的文件路径：这个用户的 `Material.file_path`、`uploads/images/{uid}/`、`exports/{uid}/`。
   5. 在**一个事务**里，按 U3.1 的顺序删除全部数据库数据，最后删除 `users` 这一行。写一条 `account_events`：`account_deleted`，`target_user_id` 为空，`detail` 只记 `{"user_id": uid}`，不记用户名和邮箱。
-  6. 事务提交后删除文件。失败的路径记 warning，不回滚。
-  7. 本人注销时，清除 Cookie。
+  6. SQL 事务提交后删除文件，但**文件删除失败不能只写 warning 然后宣布成功**：把未清理的原文件、图片、导出副本的受限根目录路径持久记录到独立删除作业，按幂等方式自动/管理员重试，并核对目录确实为空。SQL 里用户行可能已删除，此时清理重试不能依赖已不存在的 User 记录。
+  6a. 最终检查 Chroma/Graphiti/Neo4j（在已启用的配置里）、SQL 用户归属表及文件均已清空，删除作业才从 `pending/running/partial_failed` 变为 `completed`；只有 `completed` 可返回“全部在线数据已删除”。恢复旧库后须在开放注册/应用写入前执行 `reapply-deletions`，避免把已注销账号恢复。
+  7. 本人发起注销时，账号停用后立即清 Cookie 和本地授权信息，并退出登录；即使后台清理未完成也不得继续正常登录。界面用明确状态描述已停用、正在/等待清理，不应假装文件已删尽。
 - 实施时检查有没有按用户缓存在内存里的东西（例如各种 runner、限流桶），在删除时一并清掉；如果没有，在提交说明里写「已检查」。
 
 #### U3.4 前端
@@ -705,13 +708,13 @@ README「常见问题」新增一条「忘记密码怎么办？」，写清两�
      - 正文「将永久删除：账号、学习记录、对话、笔记、资料文件、记忆，以及已连接应用的授权。此操作无法撤销。」；
      - 字段「当前密码」；字段「输入你的用户名 {username} 以确认」；
      - 按钮 danger「永久删除」，用户名输入一致之前禁用。
-   - 成功：清理本地状态，包括 IndexedDB 离线库、以 `mnemox_` 开头的本地存储、桌面版保存的登录信息；然后跳转到 `/login`，toast「账号和全部数据已删除」。
+   - **注销请求被接受、账号已停用**：立即清理本地 IndexedDB、以 `mnemox_` 开头的本地存储、桌面登录信息并退出。仅清理作业 `completed` 时显示“账号和全部在线数据已删除”；若仍在清理（含重试中），显示“账号已停用，数据删除尚在进行，请稍后查询处理结果”，不可呈现错误的成功 toast。后台和管理员可用删除作业 ID 查看状态；不泄露个人信息。
 
 用户管理分区的「⋯」菜单里加「删除账号」：
 - 对话框正文「将永久删除 {username} 的账号和全部数据，无法恢复。」
 - 字段「你的密码」，按钮 danger「永久删除」。
 
-隐私说明（`public/privacy.md`、`PrivacyPage.tsx`）加一段，中英文都要：「你可以在 设置 → 账号 里导出全部数据，或者注销账号。注销后，你的数据会从这个站点永久删除。」
+隐私说明（`public/privacy.md`、`PrivacyPage.tsx`）按已确认 D4 写清楚（中英文同步）：**确认注销立即停用账号并停止访问；在线数据分阶段清理，全部成功才算删除完成，失败自动或由管理员重试；仅用于整站灾难恢复的历史备份须按真实日龄在 14 天内到期删除；若恢复较早备份，先重放独立持久的注销记录，避免恢复已注销账号。** 不得只承诺“保留 14 份备份”，必须同时强制过期时间。实施文案采用技术方案 §6.3、§11，U3.5 验证到期清理和恢复顺序。
 
 新增文案的英文：
 - 「你的数据」→ "Your data"
@@ -729,7 +732,8 @@ README「常见问题」新增一条「忘记密码怎么办？」，写清两�
 - 「将永久删除：账号、学习记录、对话、笔记、资料文件、记忆，以及已连接应用的授权。此操作无法撤销。」→ "This permanently deletes your account, learning records, chats, notes, files, memories, and connected app access. This can't be undone."
 - 「输入你的用户名 {0} 以确认」→ "Type your username {0} to confirm"
 - 「永久删除」→ "Delete permanently"
-- 「账号和全部数据已删除」→ "Your account and all data have been deleted"
+- 「账号和全部在线数据已删除」→ "Your account and all online data have been deleted"
+- 「账号已停用，数据删除尚在进行，请稍后查询处理结果」→ "Your account is disabled. Data deletion is still in progress; check the status later."
 - 「数据导出已完成」→ "Your data export is ready"
 - 「数据导出失败，请稍后重试。」→ "Data export failed. Please try again later."
 - 「去下载」→ "Download"
@@ -748,10 +752,12 @@ README「常见问题」新增一条「忘记密码怎么办？」，写清两�
    - 删除用户 A 后，A 在每张表里都是 0 行，B 的行数和删除前完全一样；
    - A 的上传文件和图片目录都不在了；
    - Chroma 里 A 的向量是 0 条（在开启了 Chroma 的测试配置里）。
-3. 让 Chroma 的删除失败：返回 503，A 已停用，但数据库数据还在；修好后重试成功。
+3. 让 Chroma 的删除失败：返回可重试未完成状态，A 已停用，未经过核验前数据仍视为未全部删除；修好后后台/管理员 CLI 重试成功。另模拟**SQL 已删但文件清理失败**，作业不能标 completed；进程重启后凭持久作业继续清理，原路径不可越出用户数据根目录。
 4. 导出：压缩包结构正确，`manifest.json` 里的行数和数据库一致，不含任何被排除的字段；笔记的 Markdown 文件名正确处理了非法字符和重名；别人的导出下载链接返回 404；过期后返回 404，文件也已删除。
 5. 唯一管理员注销时返回 409；站点上只剩自己时可以注销。
 6. SQLite 和 PostgreSQL 都要跑；PostgreSQL 再在恢复的线上数据副本上，删一个测试用户演练一次。
+7. **D4（10-14 用户批准）**：注销 A 时写入并刷盘独立删除意图，在 SQL 清理前、后分别模拟断电；从注销前的备份恢复到临时库，**对外提供新写入之前**运行 `python -m app.cli.accounts reapply-deletions`，核验 A 不在、B 不变；同一 user_id 但 created_at 不同不得误删新用户。
+8. **备份日龄**：模拟备份服务暂停超过 14 天再恢复，验证过期备份按真实创建日龄清理，而不只是“保留最新 14 份”；隐私说明的中英文与真实留存规则一致。
 
 ---
 
