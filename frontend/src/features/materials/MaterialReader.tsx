@@ -1,4 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { qk } from '../../app/queryClient'
+import { getCurrentStudySession } from '../../services/studySessionApi'
+import { ChapterQuizDialog } from '../learning/ChapterQuizDialog'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -54,6 +58,9 @@ export function MaterialReader({ material, projects, semanticAvailable, onBack, 
   const validLinkedChapter = Number.isSafeInteger(linkedChapterId) && linkedChapterId > 0
   const { detail, chapters } = useMaterialDetail(material.id)
   const [removing, setRemoving] = useState(false)
+  const [quizChapterId, setQuizChapterId] = useState<number | null>(null)
+  const [readingChapterId, setReadingChapterId] = useState<number | null>(null)
+  const currentStudy = useQuery({queryKey: qk.currentStudySession, queryFn: getCurrentStudySession})
   const [projectsOpen, setProjectsOpen] = useState(false)
   const [learning, setLearning] = useState(false)
   const [proposalId, setProposalId] = useState<number | null>(null)
@@ -63,6 +70,20 @@ export function MaterialReader({ material, projects, semanticAvailable, onBack, 
   const [retrying, setRetrying] = useState(false)
   const [limit, setLimit] = useState(RENDER_CHUNK)
   const scrollRef = useRef<HTMLDivElement | null>(null)
+
+  const quiz = () => {
+    const available = chapters.data ?? []
+    const active = currentStudy.data?.task?.material_id === material.id ? currentStudy.data.session?.chapter_id : null
+    const selected = available.find(ch => ch.id === active)
+      ?? available.find(ch => ch.id === readingChapterId)
+      ?? available.find(ch => validLinkedChapter && ch.id === linkedChapterId)
+      ?? available.find(ch => (ch.mastery_level ?? 0) < 80)
+      ?? available[0]
+    if (selected) { setQuizChapterId(selected.id); return }
+    const en = getLocale() === 'en-US'
+    toast.info(en ? 'No chapter is available. Continue in coach chat; this will not change review dates.' : '暂无可测章节，将在教练聊天中练习，不会改变复习排期。')
+    ask(en ? 'Give me three recall questions about this material, one at a time. This chat practice does not change scheduled reviews.' : '根据这份资料出3道主动回忆题，一题一题来。这次聊天练习不会改变正式复习排期。')
+  }
 
   const kind = kindOf(material)
   const title = displayTitle(material.title)
@@ -78,6 +99,8 @@ export function MaterialReader({ material, projects, semanticAvailable, onBack, 
 
   useEffect(() => {
     setLimit(RENDER_CHUNK)
+    setReadingChapterId(null)
+    setQuizChapterId(null)
     scrollRef.current?.scrollTo({ top: 0 })
   }, [material.id])
 
@@ -266,7 +289,7 @@ export function MaterialReader({ material, projects, semanticAvailable, onBack, 
                 <Button variant="secondary" icon={<CalendarDays />} onClick={discussPlan}>
                   排学习计划
                 </Button>
-                <Button variant="ghost" icon={<BookOpenText />} onClick={() => ask('根据这份资料出 5 道主动回忆题考我，一题一题来，先别给答案。')}>
+                <Button variant="ghost" icon={<BookOpenText />} disabled={chapters.isLoading} onClick={quiz}>
                   出题考我
                 </Button>
               </div>
@@ -323,7 +346,7 @@ export function MaterialReader({ material, projects, semanticAvailable, onBack, 
             )}
           </article>
 
-          {outline.length >= 2 && <Outline items={outline} scrollRoot={scrollRef} chapters={chapters.data} />}
+          {outline.length >= 2 && <Outline items={outline} scrollRoot={scrollRef} chapters={chapters.data} onReadingChapterChange={setReadingChapterId} />}
         </div>
       </div>
 
@@ -343,6 +366,7 @@ export function MaterialReader({ material, projects, semanticAvailable, onBack, 
         }}
       />
 
+      {quizChapterId != null && <ChapterQuizDialog open onOpenChange={value => !value && setQuizChapterId(null)} chapterId={quizChapterId} studySessionId={currentStudy.data?.session?.chapter_id === quizChapterId ? currentStudy.data.session.id : undefined} />}
       <PlanProposalSheet
         key={proposalId ?? 'closed'}
         proposalId={proposalId}
@@ -414,13 +438,20 @@ function Outline({
   items,
   scrollRoot,
   chapters,
+  onReadingChapterChange,
 }: {
   items: ReturnType<typeof outlineOf>
   scrollRoot: React.RefObject<HTMLDivElement | null>
   chapters?: MaterialChapter[]
+  onReadingChapterChange?: (id: number | null) => void
 }) {
   const [active, setActive] = useState(0)
   const minLevel = Math.min(...items.map(i => i.level))
+  useEffect(() => {
+    const title = items[active]?.text.trim()
+    const matches = (chapters ?? []).filter(ch => ch.title.trim() === title)
+    onReadingChapterChange?.(matches.length === 1 ? matches[0].id : null)
+  }, [active, chapters, items, onReadingChapterChange])
 
   useEffect(() => {
     const root = scrollRoot.current

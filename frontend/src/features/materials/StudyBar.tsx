@@ -13,6 +13,7 @@ import {
   heartbeatStudySession, startStudySession,
   type CurrentStudySession,
 } from '../../services/studySessionApi'
+import { ChapterQuizDialog } from '../learning/ChapterQuizDialog'
 import { EvalDialog } from '../learning/EvalDialog'
 import s from './materials.module.css'
 
@@ -47,6 +48,7 @@ export function StudyBar({ taskId, materialId, chapterId }: {
   const [busy, setBusy] = useState(false)
   const [paused, setPaused] = useState(false)
   const [evaluating, setEvaluating] = useState(false)
+  const [quizOpen, setQuizOpen] = useState(false)
   const [evalTask, setEvalTask] = useState<OfflineGoalTaskItem | null>(null)
   const [evalSessionId, setEvalSessionId] = useState<number | undefined>()
   const [tick, setTick] = useState(0)
@@ -141,7 +143,8 @@ export function StudyBar({ taskId, materialId, chapterId }: {
   }
 
   const quiz = () => {
-    // F3's independent persisted quiz will replace this Coach fallback.
+    if (session?.chapter_id || chapterId) { setQuizOpen(true); return }
+    toast.info(en ? 'No chapter is available. Continue in coach chat; this will not change review dates.' : '暂无可测章节，将在教练聊天中练习，不会改变复习排期。')
     const msg = en
       ? 'Give me three short active-recall questions about this chapter, one at a time. Explain each answer. Do not put them into scheduled reviews.'
       : '针对我正在学的这一章出 3 道主动回忆题，一次问一题，逐题点评。不要把这次练习加入正式复习队列。'
@@ -191,6 +194,7 @@ export function StudyBar({ taskId, materialId, chapterId }: {
         {error}
         <Button size="sm" onClick={() => void start()}>{en ? 'Retry' : '重试'}</Button>
       </Notice>}
+      {(session?.chapter_id || chapterId) && <ChapterQuizDialog open={quizOpen} onOpenChange={setQuizOpen} chapterId={(session?.chapter_id || chapterId)!} studySessionId={session?.id} />}
       <EvalDialog open={evaluating} onOpenChange={setEvaluating}
         task={evalTask} studySessionId={evalSessionId}
         onEvaluated={async () => {

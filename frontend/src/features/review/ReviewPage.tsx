@@ -189,7 +189,7 @@ export function ReviewPage() {
           {list.map(t => {
             const next = when(t.next_review_at ?? t.scheduled_date)
             const overdue = next ? next.getTime() < Date.now() - 86_400_000 : false
-            const m = MASTERY[t.mastery_status] ?? MASTERY.partial
+            const m = MASTERY[t.mastery_status ?? ''] ?? MASTERY.partial
             return (
               <li key={t.task_id} className={s.row}>
                 <span className={s.rowIcon} data-kind={t.item_type} aria-hidden>
@@ -202,7 +202,7 @@ export function ReviewPage() {
                   <span className={s.rowMeta}>
                     <span>{t.item_type === 'chapter' ? '章节复习' : '错题复习'}</span>
                     {t.chapter_title && t.chapter_title !== t.content && <span>{t.chapter_title}</span>}
-                    <Badge tone={m.tone}>{m.label}</Badge>
+                    <Badge tone={t.item_type === 'chapter' && t.chapter_mastery_level == null ? 'evidence' : m.tone}>{t.item_type === 'chapter' && t.chapter_mastery_level == null ? '待验证' : m.label}</Badge>
                     {t.item_type === 'chapter' && typeof t.chapter_mastery_level === 'number' && (
                       <span>掌握度 {Math.round(t.chapter_mastery_level)}%</span>
                     )}
@@ -345,7 +345,7 @@ function QuestionReview({
     clearTimeout(timer.current)
     onGraded(value.quality, value.saved)
   }
-  const m = MASTERY[task.mastery_status] ?? MASTERY.partial
+  const m = MASTERY[task.mastery_status ?? ''] ?? MASTERY.partial
 
   useEffect(() => beginReviewTask(task.task_id), [task.task_id])
 

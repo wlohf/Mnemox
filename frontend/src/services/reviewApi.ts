@@ -12,7 +12,7 @@ export interface ReviewTaskItem {
   status?: string | null
   content: string
   chapter_title: string
-  mastery_status: 'not_mastered' | 'partial' | 'mastered'
+  mastery_status: 'not_mastered' | 'partial' | 'mastered' | null
   wrong_count: number
   review_count: number
   chapter_mastery_level?: number | null
