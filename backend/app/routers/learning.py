@@ -8,7 +8,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, func
+from sqlalchemy.orm import load_only
+from types import SimpleNamespace
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -296,20 +298,23 @@ async def get_learning_dashboard(
     today, today_start, today_end = local_day_utc_bounds(now, time_zone=evidence.time_zone)
 
     task_result = await db.execute(
-        select(Task).join(Goal, Task.goal_id == Goal.id).where(Goal.user_id == current_user.id)
+        select(Task).join(Goal, Task.goal_id == Goal.id).where(
+            Goal.user_id == current_user.id, Task.planned_date == today,
+        ).options(load_only(Task.id, Task.title, Task.task_type, Task.status))
     )
-    tasks = task_result.scalars().all()
-
-    today_tasks = [t for t in tasks if t.planned_date == today]
+    today_tasks = task_result.scalars().all()
     pending_today = [t for t in today_tasks if t.status in ("pending", "in_progress")]
-    completed_today = [
-        t for t in tasks
-        if t.status == "completed" and t.completed_at is not None
-        and today_start <= to_db_utc(t.completed_at) < today_end
-    ]
+    completed_today_count = int(await db.scalar(
+        select(func.count(Task.id)).join(Goal, Task.goal_id == Goal.id).where(
+            Goal.user_id == current_user.id, Task.status == "completed",
+            Task.completed_at >= today_start, Task.completed_at < today_end,
+        )
+    ) or 0)
 
     review_result = await db.execute(
         select(ReviewSchedule).where(*due_reviews_where(int(current_user.id), now))
+        .order_by(ReviewSchedule.scheduled_date, ReviewSchedule.id).limit(3)
+        .options(load_only(ReviewSchedule.id))
     )
     due_reviews = review_result.scalars().all()
     due_review_count = await count_due_reviews(db, int(current_user.id), now)
@@ -329,14 +334,14 @@ async def get_learning_dashboard(
         pending_today=pending_today,
         today_pomodoros=today_pomodoros,
         today_minutes=today_minutes,
-        completed_today_count=len(completed_today),
+        completed_today_count=completed_today_count,
     )
 
     return {
         "today": str(today),
         "today_task_count": len(today_tasks),
         "today_pending_count": len(pending_today),
-        "today_completed_count": len(completed_today),
+        "today_completed_count": completed_today_count,
         "due_review_count": due_review_count,
         "today_pomodoro_count": len(today_pomodoros),
         "today_study_minutes": today_minutes,
@@ -546,6 +551,7 @@ async def get_progress_engine(
 ):
     mat_result = await db.execute(
         select(Material).where(Material.user_id == current_user.id)
+        .options(load_only(Material.id, Material.title))
     )
     materials = mat_result.scalars().all()
 
@@ -554,9 +560,18 @@ async def get_progress_engine(
     )
     profiles = profile_result.scalars().all()
     profile_map = {p.material_id: p for p in profiles}
+    # Classification only inspects the first 2000 characters, and only for
+    # materials without a saved profile. Never load every material body.
+    unprofiled_ids = [m.id for m in materials if m.id not in profile_map]
+    content_prefixes = dict((await db.execute(
+        select(Material.id, func.substr(Material.content, 1, 2000)).where(
+            Material.user_id == current_user.id, Material.id.in_(unprofiled_ids),
+        )
+    )).all()) if unprofiled_ids else {}
 
     chapter_result = await db.execute(
         select(Chapter).join(Material, Chapter.material_id == Material.id).where(Material.user_id == current_user.id)
+        .options(load_only(Chapter.id, Chapter.material_id, Chapter.title, Chapter.order_index))
     )
     chapters = chapter_result.scalars().all()
     chapter_by_material: Dict[int, List[Chapter]] = {}
@@ -565,25 +580,30 @@ async def get_progress_engine(
 
     question_result = await db.execute(
         select(Question).where(Question.user_id == current_user.id)
+        .options(load_only(Question.id, Question.chapter_id, Question.question_type))
     )
     questions = question_result.scalars().all()
     goal_result = await db.execute(
         select(Goal).where(Goal.user_id == current_user.id)
+        .options(load_only(Goal.id, Goal.material_id))
     )
     goals = goal_result.scalars().all()
     goal_ids = [g.id for g in goals]
     task_result = await db.execute(
-        select(Task).where(Task.goal_id.in_(goal_ids)) if goal_ids else select(Task).where(False)
+        select(Task).where(Task.goal_id.in_(goal_ids)).options(
+            load_only(Task.id, Task.goal_id, Task.status, Task.task_type)) if goal_ids else select(Task).where(False)
     )
     tasks = task_result.scalars().all()
     # 只查询当前用户相关的答题记录（通过 question_id 关联）
     question_ids = {q.id for q in questions}
     quiz_result = await db.execute(
-        select(QuizRecord).where(QuizRecord.question_id.in_(question_ids)) if question_ids else select(QuizRecord).where(False)
+        select(QuizRecord).where(QuizRecord.question_id.in_(question_ids)).options(
+            load_only(QuizRecord.id, QuizRecord.question_id, QuizRecord.is_correct)) if question_ids else select(QuizRecord).where(False)
     )
     quiz_records = quiz_result.scalars().all()
     wrong_result = await db.execute(
         select(WrongQuestion).where(WrongQuestion.user_id == current_user.id)
+        .options(load_only(WrongQuestion.id, WrongQuestion.question_id, WrongQuestion.mastery_status))
     )
     wrongs = wrong_result.scalars().all()
     # 只查询当前用户相关的输出评估（通过 task_id 关联）
@@ -592,7 +612,9 @@ async def get_progress_engine(
         select(OutputEvaluation).where(
             OutputEvaluation.user_id == current_user.id,
             OutputEvaluation.task_id.in_(task_ids),
-        ).order_by(OutputEvaluation.created_at.desc(), OutputEvaluation.id.desc())
+        ).options(load_only(OutputEvaluation.id, OutputEvaluation.task_id, OutputEvaluation.material_id,
+                            OutputEvaluation.score, OutputEvaluation.created_at))
+        .order_by(OutputEvaluation.created_at.desc(), OutputEvaluation.id.desc())
         if task_ids else select(OutputEvaluation).where(False)
     )
     # Revised answers replace the task score in aggregates; retries never add weight.
@@ -615,6 +637,24 @@ async def get_progress_engine(
         tasks_by_material.setdefault(mid, []).append(t)
 
     chapter_projections = await get_chapter_masteries(db, int(current_user.id))
+    questions_by_chapter = {}
+    quiz_by_qid = {}
+    wrongs_by_chapter = {}
+    wrongs_by_chapter_type = {}
+    evaluations_by_material = {}
+    for question in questions:
+        questions_by_chapter.setdefault(question.chapter_id, []).append(question)
+    for record in quiz_records:
+        quiz_by_qid.setdefault(record.question_id, []).append(record)
+    for wrong in wrongs:
+        question = q_map.get(wrong.question_id)
+        if question is not None:
+            wrongs_by_chapter.setdefault(question.chapter_id, []).append(wrong)
+            key = (int(question.chapter_id), str(question.question_type or "unknown"))
+            wrongs_by_chapter_type.setdefault(key, []).append(wrong)
+    for evaluation in evaluations:
+        evaluations_by_material.setdefault(int(evaluation.material_id or -1), []).append(evaluation)
+
     materials_out = []
     weighted_sum = 0.0
     total_weight = 0.0
@@ -625,7 +665,7 @@ async def get_progress_engine(
             is_textbook = bool(profile.is_textbook)
             confidence_value = float(profile.confidence or 0.0)
         else:
-            heuristic = _heuristic_profile(m)
+            heuristic = _heuristic_profile(SimpleNamespace(title=m.title, content=content_prefixes.get(m.id)))
             is_textbook = bool(heuristic["is_textbook"])
             confidence_value = float(heuristic["confidence"])
         if not include_non_textbook and not is_textbook:
@@ -640,9 +680,9 @@ async def get_progress_engine(
         ) if chapter_known else None
 
         m_chapter_ids = {c.id for c in m_chapters}
-        m_questions = [q for q in questions if q.chapter_id in m_chapter_ids]
+        m_questions = [q for chapter_id in m_chapter_ids for q in questions_by_chapter.get(chapter_id, [])]
         m_question_ids = {q.id for q in m_questions}
-        m_quiz = [r for r in quiz_records if r.question_id in m_question_ids]
+        m_quiz = [r for question_id in m_question_ids for r in quiz_by_qid.get(question_id, [])]
         correct_rate = 0.0
         if m_quiz:
             correct_rate = round(sum(1 for r in m_quiz if r.is_correct) / len(m_quiz) * 100, 1)
@@ -650,13 +690,9 @@ async def get_progress_engine(
         # 题型掌握覆盖：按章节题型计算掌握得分后取平均
         question_type_coverage = 0.0
         if m_questions:
-            quiz_by_qid: Dict[int, List[QuizRecord]] = {}
-            for r in m_quiz:
-                quiz_by_qid.setdefault(int(r.question_id), []).append(r)
-
             chapter_type_scores: List[float] = []
             for ch in m_chapters:
-                ch_questions = [q for q in m_questions if int(q.chapter_id) == int(ch.id)]
+                ch_questions = questions_by_chapter.get(ch.id, [])
                 if not ch_questions:
                     continue
                 types = sorted({str(q.question_type or "unknown") for q in ch_questions})
@@ -667,12 +703,7 @@ async def get_progress_engine(
                     attempts = len(recs)
                     accuracy = (sum(1 for rec in recs if rec.is_correct) / attempts) if attempts > 0 else 0.0
 
-                    type_wrongs = [
-                        w for w in wrongs
-                        if q_map.get(w.question_id)
-                        and int(q_map[w.question_id].chapter_id) == int(ch.id)
-                        and str(q_map[w.question_id].question_type or "unknown") == qt
-                    ]
+                    type_wrongs = wrongs_by_chapter_type.get((int(ch.id), qt), [])
                     if type_wrongs:
                         mastered_ratio = sum(1 for w in type_wrongs if w.mastery_status == "mastered") / len(type_wrongs)
                     else:
@@ -692,12 +723,12 @@ async def get_progress_engine(
             if chapter_type_scores:
                 question_type_coverage = round(sum(chapter_type_scores) / len(chapter_type_scores), 1)
 
-        m_wrongs = [w for w in wrongs if q_map.get(w.question_id) and q_map[w.question_id].chapter_id in m_chapter_ids]
+        m_wrongs = [w for chapter_id in m_chapter_ids for w in wrongs_by_chapter.get(chapter_id, [])]
         wrong_fix_rate = 100.0
         if m_wrongs:
             wrong_fix_rate = round(sum(1 for w in m_wrongs if w.mastery_status == "mastered") / len(m_wrongs) * 100, 1)
 
-        m_evals = [e for e in evaluations if int(e.material_id or -1) == m.id]
+        m_evals = evaluations_by_material.get(m.id, [])
         output_score = round(sum(int(e.score or 0) for e in m_evals) / len(m_evals), 1) if m_evals else 0.0
 
         m_tasks = tasks_by_material.get(m.id, [])

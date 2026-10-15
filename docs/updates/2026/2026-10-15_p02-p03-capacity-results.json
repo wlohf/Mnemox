@@ -1,0 +1,574 @@
+{
+  "baseline": {
+    "environment": {
+      "python": "3.12.3",
+      "platform": "Linux-6.8.0-41-generic-x86_64-with-glibc2.39",
+      "cpu_count": 8,
+      "database": "isolated temporary SQLite",
+      "transport": "direct async route/service; no HTTP/network/model",
+      "timing": "5 warm-cache samples; P95 nearest-rank max of five",
+      "memory": "one additional tracemalloc call; timing samples exclude tracing",
+      "rows": "actual ORM instances materialized, excluding scalar aggregates",
+      "learning_source_sha256": "3012fe13377fdd342152dfb119220df5e0e7cde7b218eddb034346fe785de1ff"
+    },
+    "p02": [
+      {
+        "fixture": {
+          "materials": 100,
+          "learning_records": 1000,
+          "turns": 100,
+          "messages": 200,
+          "summary_covers_messages": 180,
+          "material_body_bytes_each": 16384,
+          "chapter_body_bytes_each": 2048
+        },
+        "results": [
+          {
+            "endpoint": "progress_engine",
+            "repeats": 5,
+            "p50_ms": 46.33,
+            "p95_ms": 49.95,
+            "samples_ms": [
+              46.33,
+              45.02,
+              46.7,
+              45.95,
+              49.95
+            ],
+            "sql_statements": 12,
+            "orm_rows": 1901,
+            "orm_rows_by_type": {
+              "User": 1,
+              "Material": 100,
+              "MaterialProfile": 100,
+              "Chapter": 100,
+              "Question": 500,
+              "Goal": 100,
+              "Task": 300,
+              "QuizRecord": 400,
+              "WrongQuestion": 200,
+              "OutputEvaluation": 100
+            },
+            "response_bytes": 110995,
+            "response_sha256": "b605707c01065389cf50c9ec100dfee3485be846f7ae4154d609b44df5da41ff",
+            "python_peak_bytes": 4760412
+          },
+          {
+            "endpoint": "dashboard",
+            "repeats": 5,
+            "p50_ms": 6.18,
+            "p95_ms": 6.3,
+            "samples_ms": [
+              6.18,
+              6.07,
+              5.81,
+              6.3,
+              6.25
+            ],
+            "sql_statements": 7,
+            "orm_rows": 501,
+            "orm_rows_by_type": {
+              "User": 1,
+              "Task": 300,
+              "ReviewSchedule": 200
+            },
+            "response_bytes": 1282,
+            "response_sha256": "e1418ca74f617808fdcf6a96f7ec692ea589ec02ea49f25756995509f33a2922",
+            "python_peak_bytes": 725911
+          },
+          {
+            "endpoint": "coach_history",
+            "repeats": 5,
+            "p50_ms": 2.47,
+            "p95_ms": 2.59,
+            "samples_ms": [
+              2.59,
+              2.47,
+              2.4,
+              2.36,
+              2.5
+            ],
+            "sql_statements": 4,
+            "orm_rows": 202,
+            "orm_rows_by_type": {
+              "User": 1,
+              "ChatConversation": 1,
+              "ChatMessage": 200
+            },
+            "response_bytes": 213500,
+            "response_sha256": "82f516d883a2548a7ffcf01d8c2806b71e46b0d7116bb2ebae5d140c3ee8d7ad",
+            "python_peak_bytes": 460942
+          },
+          {
+            "endpoint": "coach_context",
+            "repeats": 5,
+            "p50_ms": 3.31,
+            "p95_ms": 3.49,
+            "samples_ms": [
+              3.49,
+              3.48,
+              3.31,
+              3.31,
+              3.22
+            ],
+            "sql_statements": 5,
+            "orm_rows": 203,
+            "orm_rows_by_type": {
+              "User": 1,
+              "ChatConversation": 1,
+              "ChatMessage": 200,
+              "ConversationSummary": 1
+            },
+            "response_bytes": 22076,
+            "response_sha256": "46bf53a227002232cbd27930a3cb7844d2ec871fac323e53bfdbb8a425567a58",
+            "python_peak_bytes": 460142
+          }
+        ]
+      },
+      {
+        "fixture": {
+          "materials": 1000,
+          "learning_records": 10000,
+          "turns": 1000,
+          "messages": 2000,
+          "summary_covers_messages": 1800,
+          "material_body_bytes_each": 16384,
+          "chapter_body_bytes_each": 2048
+        },
+        "results": [
+          {
+            "endpoint": "progress_engine",
+            "repeats": 5,
+            "p50_ms": 3201.94,
+            "p95_ms": 3244.69,
+            "samples_ms": [
+              3201.94,
+              3144.45,
+              3083.51,
+              3244.69,
+              3221.9
+            ],
+            "sql_statements": 12,
+            "orm_rows": 19001,
+            "orm_rows_by_type": {
+              "User": 1,
+              "Material": 1000,
+              "MaterialProfile": 1000,
+              "Chapter": 1000,
+              "Question": 5000,
+              "Goal": 1000,
+              "Task": 3000,
+              "QuizRecord": 4000,
+              "WrongQuestion": 2000,
+              "OutputEvaluation": 1000
+            },
+            "response_bytes": 1113601,
+            "response_sha256": "a00ad4fb7085005771b38aa4a8b62ac72fb12d15517c12a91e7ee15f39c1f66e",
+            "python_peak_bytes": 48565992
+          },
+          {
+            "endpoint": "dashboard",
+            "repeats": 5,
+            "p50_ms": 42.33,
+            "p95_ms": 274.39,
+            "samples_ms": [
+              39.94,
+              274.39,
+              46.11,
+              42.33,
+              40.76
+            ],
+            "sql_statements": 7,
+            "orm_rows": 5001,
+            "orm_rows_by_type": {
+              "User": 1,
+              "Task": 3000,
+              "ReviewSchedule": 2000
+            },
+            "response_bytes": 1283,
+            "response_sha256": "b07836305b9c97697626408739aae75cfd0237e9b4e87432ececc03c046cc665",
+            "python_peak_bytes": 7653878
+          },
+          {
+            "endpoint": "coach_history",
+            "repeats": 5,
+            "p50_ms": 15.34,
+            "p95_ms": 15.82,
+            "samples_ms": [
+              15.45,
+              15.17,
+              15.17,
+              15.34,
+              15.82
+            ],
+            "sql_statements": 4,
+            "orm_rows": 2002,
+            "orm_rows_by_type": {
+              "User": 1,
+              "ChatConversation": 1,
+              "ChatMessage": 2000
+            },
+            "response_bytes": 2135000,
+            "response_sha256": "e8d42b9d21ecc092fa1ddcdafe5be8b91e5b0f9c16df597e263fd3142bb13af2",
+            "python_peak_bytes": 4523337
+          },
+          {
+            "endpoint": "coach_context",
+            "repeats": 5,
+            "p50_ms": 23.22,
+            "p95_ms": 240.84,
+            "samples_ms": [
+              21.69,
+              240.84,
+              23.57,
+              21.95,
+              23.22
+            ],
+            "sql_statements": 5,
+            "orm_rows": 2003,
+            "orm_rows_by_type": {
+              "User": 1,
+              "ChatConversation": 1,
+              "ChatMessage": 2000,
+              "ConversationSummary": 1
+            },
+            "response_bytes": 214226,
+            "response_sha256": "a862b4e377185e7ef442d081c89ef045a76c54464654d35cb60231d6a83a8c82",
+            "python_peak_bytes": 4523193
+          }
+        ]
+      }
+    ],
+    "p03": [
+      {
+        "submitted": 100,
+        "same_key": false,
+        "concurrency_limit": 4,
+        "peak_running": 4,
+        "pending_at_gate": 100,
+        "completed": 100,
+        "pending_after_drain": 0,
+        "python_peak_bytes": 192830,
+        "start_wait_p50_ms": 22.56,
+        "start_wait_p95_ms": 22.74
+      },
+      {
+        "submitted": 1000,
+        "same_key": false,
+        "concurrency_limit": 4,
+        "peak_running": 4,
+        "pending_at_gate": 1000,
+        "completed": 1000,
+        "pending_after_drain": 0,
+        "python_peak_bytes": 1899206,
+        "start_wait_p50_ms": 36.38,
+        "start_wait_p95_ms": 38.22
+      },
+      {
+        "submitted": 1000,
+        "same_key": true,
+        "concurrency_limit": 4,
+        "peak_running": 1,
+        "pending_at_gate": 1000,
+        "completed": 1000,
+        "pending_after_drain": 0,
+        "python_peak_bytes": 1550024,
+        "start_wait_p50_ms": 31.08,
+        "start_wait_p95_ms": 33.3
+      }
+    ],
+    "shutdown": {
+      "submitted": 20,
+      "started_before_shutdown": 4,
+      "cancelled_on_shutdown": 20,
+      "new_runner_pending": 0,
+      "recovery_contract": "in-process work is not durable; SQL-backed recovery is caller-owned"
+    }
+  },
+  "after": {
+    "environment": {
+      "python": "3.12.3",
+      "platform": "Linux-6.8.0-41-generic-x86_64-with-glibc2.39",
+      "cpu_count": 8,
+      "database": "isolated temporary SQLite",
+      "transport": "direct async route/service; no HTTP/network/model",
+      "timing": "5 warm-cache samples; P95 nearest-rank max of five",
+      "memory": "one additional tracemalloc call; timing samples exclude tracing",
+      "rows": "actual ORM instances materialized, excluding scalar aggregates",
+      "learning_source_sha256": "391aa9590b066dcb4ae637b105afebc77dfcbe3e1e5537c65a66993cb61cad7b"
+    },
+    "p02": [
+      {
+        "fixture": {
+          "materials": 100,
+          "learning_records": 1000,
+          "turns": 100,
+          "messages": 200,
+          "summary_covers_messages": 180,
+          "material_body_bytes_each": 16384,
+          "chapter_body_bytes_each": 2048
+        },
+        "results": [
+          {
+            "endpoint": "progress_engine",
+            "repeats": 5,
+            "p50_ms": 20.66,
+            "p95_ms": 242.26,
+            "samples_ms": [
+              20.66,
+              23.0,
+              19.68,
+              242.26,
+              18.87
+            ],
+            "sql_statements": 12,
+            "orm_rows": 1901,
+            "orm_rows_by_type": {
+              "User": 1,
+              "Material": 100,
+              "MaterialProfile": 100,
+              "Chapter": 100,
+              "Question": 500,
+              "Goal": 100,
+              "Task": 300,
+              "QuizRecord": 400,
+              "WrongQuestion": 200,
+              "OutputEvaluation": 100
+            },
+            "response_bytes": 110995,
+            "response_sha256": "b605707c01065389cf50c9ec100dfee3485be846f7ae4154d609b44df5da41ff",
+            "python_peak_bytes": 2888644
+          },
+          {
+            "endpoint": "dashboard",
+            "repeats": 5,
+            "p50_ms": 4.28,
+            "p95_ms": 5.08,
+            "samples_ms": [
+              5.08,
+              4.28,
+              4.32,
+              4.09,
+              4.21
+            ],
+            "sql_statements": 8,
+            "orm_rows": 7,
+            "orm_rows_by_type": {
+              "User": 1,
+              "Task": 3,
+              "ReviewSchedule": 3
+            },
+            "response_bytes": 1282,
+            "response_sha256": "e1418ca74f617808fdcf6a96f7ec692ea589ec02ea49f25756995509f33a2922",
+            "python_peak_bytes": 137266
+          },
+          {
+            "endpoint": "coach_history",
+            "repeats": 5,
+            "p50_ms": 3.04,
+            "p95_ms": 3.88,
+            "samples_ms": [
+              3.88,
+              3.56,
+              2.69,
+              3.04,
+              2.56
+            ],
+            "sql_statements": 4,
+            "orm_rows": 202,
+            "orm_rows_by_type": {
+              "User": 1,
+              "ChatConversation": 1,
+              "ChatMessage": 200
+            },
+            "response_bytes": 213500,
+            "response_sha256": "82f516d883a2548a7ffcf01d8c2806b71e46b0d7116bb2ebae5d140c3ee8d7ad",
+            "python_peak_bytes": 463854
+          },
+          {
+            "endpoint": "coach_context",
+            "repeats": 5,
+            "p50_ms": 4.37,
+            "p95_ms": 4.69,
+            "samples_ms": [
+              4.69,
+              4.48,
+              4.37,
+              4.17,
+              4.18
+            ],
+            "sql_statements": 5,
+            "orm_rows": 203,
+            "orm_rows_by_type": {
+              "User": 1,
+              "ChatConversation": 1,
+              "ChatMessage": 200,
+              "ConversationSummary": 1
+            },
+            "response_bytes": 22076,
+            "response_sha256": "46bf53a227002232cbd27930a3cb7844d2ec871fac323e53bfdbb8a425567a58",
+            "python_peak_bytes": 461894
+          }
+        ]
+      },
+      {
+        "fixture": {
+          "materials": 1000,
+          "learning_records": 10000,
+          "turns": 1000,
+          "messages": 2000,
+          "summary_covers_messages": 1800,
+          "material_body_bytes_each": 16384,
+          "chapter_body_bytes_each": 2048
+        },
+        "results": [
+          {
+            "endpoint": "progress_engine",
+            "repeats": 5,
+            "p50_ms": 407.23,
+            "p95_ms": 651.02,
+            "samples_ms": [
+              651.02,
+              384.58,
+              397.15,
+              626.53,
+              407.23
+            ],
+            "sql_statements": 12,
+            "orm_rows": 19001,
+            "orm_rows_by_type": {
+              "User": 1,
+              "Material": 1000,
+              "MaterialProfile": 1000,
+              "Chapter": 1000,
+              "Question": 5000,
+              "Goal": 1000,
+              "Task": 3000,
+              "QuizRecord": 4000,
+              "WrongQuestion": 2000,
+              "OutputEvaluation": 1000
+            },
+            "response_bytes": 1113601,
+            "response_sha256": "a00ad4fb7085005771b38aa4a8b62ac72fb12d15517c12a91e7ee15f39c1f66e",
+            "python_peak_bytes": 30999304
+          },
+          {
+            "endpoint": "dashboard",
+            "repeats": 5,
+            "p50_ms": 4.8,
+            "p95_ms": 5.4,
+            "samples_ms": [
+              5.4,
+              4.8,
+              4.83,
+              4.59,
+              4.71
+            ],
+            "sql_statements": 8,
+            "orm_rows": 7,
+            "orm_rows_by_type": {
+              "User": 1,
+              "Task": 3,
+              "ReviewSchedule": 3
+            },
+            "response_bytes": 1283,
+            "response_sha256": "b07836305b9c97697626408739aae75cfd0237e9b4e87432ececc03c046cc665",
+            "python_peak_bytes": 135030
+          },
+          {
+            "endpoint": "coach_history",
+            "repeats": 5,
+            "p50_ms": 17.48,
+            "p95_ms": 235.92,
+            "samples_ms": [
+              235.92,
+              18.94,
+              17.48,
+              16.59,
+              17.08
+            ],
+            "sql_statements": 4,
+            "orm_rows": 2002,
+            "orm_rows_by_type": {
+              "User": 1,
+              "ChatConversation": 1,
+              "ChatMessage": 2000
+            },
+            "response_bytes": 2135000,
+            "response_sha256": "e8d42b9d21ecc092fa1ddcdafe5be8b91e5b0f9c16df597e263fd3142bb13af2",
+            "python_peak_bytes": 4539233
+          },
+          {
+            "endpoint": "coach_context",
+            "repeats": 5,
+            "p50_ms": 22.82,
+            "p95_ms": 238.19,
+            "samples_ms": [
+              22.82,
+              22.54,
+              23.8,
+              238.19,
+              22.69
+            ],
+            "sql_statements": 5,
+            "orm_rows": 2003,
+            "orm_rows_by_type": {
+              "User": 1,
+              "ChatConversation": 1,
+              "ChatMessage": 2000,
+              "ConversationSummary": 1
+            },
+            "response_bytes": 214226,
+            "response_sha256": "a862b4e377185e7ef442d081c89ef045a76c54464654d35cb60231d6a83a8c82",
+            "python_peak_bytes": 4539217
+          }
+        ]
+      }
+    ],
+    "p03": [
+      {
+        "submitted": 100,
+        "same_key": false,
+        "concurrency_limit": 4,
+        "peak_running": 4,
+        "pending_at_gate": 100,
+        "completed": 100,
+        "pending_after_drain": 0,
+        "python_peak_bytes": 192830,
+        "start_wait_p50_ms": 21.98,
+        "start_wait_p95_ms": 22.14
+      },
+      {
+        "submitted": 1000,
+        "same_key": false,
+        "concurrency_limit": 4,
+        "peak_running": 4,
+        "pending_at_gate": 1000,
+        "completed": 1000,
+        "pending_after_drain": 0,
+        "python_peak_bytes": 1899734,
+        "start_wait_p50_ms": 33.02,
+        "start_wait_p95_ms": 34.51
+      },
+      {
+        "submitted": 1000,
+        "same_key": true,
+        "concurrency_limit": 4,
+        "peak_running": 1,
+        "pending_at_gate": 1000,
+        "completed": 1000,
+        "pending_after_drain": 0,
+        "python_peak_bytes": 1549476,
+        "start_wait_p50_ms": 29.76,
+        "start_wait_p95_ms": 31.55
+      }
+    ],
+    "shutdown": {
+      "submitted": 20,
+      "started_before_shutdown": 4,
+      "cancelled_on_shutdown": 20,
+      "new_runner_pending": 0,
+      "recovery_contract": "in-process work is not durable; SQL-backed recovery is caller-owned"
+    }
+  }
+}
