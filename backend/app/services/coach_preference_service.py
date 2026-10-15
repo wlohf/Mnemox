@@ -25,6 +25,8 @@ def coach_preferences_to_dict(row: CoachPreference | None) -> dict[str, Any]:
         **base,
         "enabled": bool(row.enabled),
         "proactive_enabled": bool(row.proactive_enabled),
+        "review_reminder_enabled": bool(row.review_reminder_enabled),
+        "review_reminder_time": row.review_reminder_time,
         "desktop_notifications_enabled": bool(row.desktop_notifications_enabled),
         "time_zone": normalize_coach_time_zone(row.time_zone),
         "time_zone_auto": bool(row.time_zone_auto),
@@ -75,6 +77,15 @@ async def update_coach_preferences(db: AsyncSession, user_id: int, patch: dict[s
         row.enabled = bool(patch["enabled"])
     if "proactive_enabled" in patch:
         row.proactive_enabled = bool(patch["proactive_enabled"])
+    if "review_reminder_enabled" in patch:
+        row.review_reminder_enabled = bool(patch["review_reminder_enabled"])
+    if "review_reminder_time" in patch:
+        parsed = parse_quiet_hour(patch["review_reminder_time"])
+        if parsed is None:
+            raise ValueError("review_reminder_time must be HH:mm")
+        row.review_reminder_time = parsed.strftime("%H:%M")
+        row.review_snoozed_until_utc = None
+        row.review_snoozed_local_day = None
     if "desktop_notifications_enabled" in patch:
         row.desktop_notifications_enabled = bool(patch["desktop_notifications_enabled"])
     if "time_zone_auto" in patch:

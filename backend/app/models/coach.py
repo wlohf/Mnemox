@@ -1,7 +1,7 @@
 """Autonomous coach runtime models."""
 from __future__ import annotations
 
-from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Column, Date, DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.sql import func
 
 from app.database import Base
@@ -89,6 +89,10 @@ class CoachPreference(Base):
     user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
     enabled = Column(Boolean, nullable=False, default=True)
     proactive_enabled = Column(Boolean, nullable=False, default=False)
+    review_reminder_enabled = Column(Boolean, nullable=False, default=True, server_default="true")
+    review_reminder_time = Column(String(5), nullable=False, default="20:00", server_default="20:00")
+    review_snoozed_until_utc = Column(DateTime, nullable=True)
+    review_snoozed_local_day = Column(Date, nullable=True)
     cross_conversation_enabled = Column(Boolean, nullable=False, default=True, server_default='1')
     max_tool_rounds = Column(Integer, nullable=False, default=30, server_default='30')
     desktop_notifications_enabled = Column(Boolean, nullable=False, default=False)

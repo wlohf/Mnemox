@@ -17,6 +17,7 @@ from app.services.learning_event_service import record_learning_event
 from app.services.review_schedule_identity import ensure_review_schedule
 from app.services.user_today import user_today
 from app.utils.sync import flush_sync_mutation
+from app.utils.mutation_lock import lock_user_mutation
 from app.utils.utc import utc_now_db
 
 
@@ -39,12 +40,17 @@ async def complete_task(
 ) -> TaskCompletion:
     """Mark one owned task as done, idempotently, with review+event in the caller transaction."""
     user_id = int(user_id)
+    # Serialize different last-task completions too: both must not observe the
+    # other task as pending and lose the day's completion transition.
+    await lock_user_mutation(db, user_id)
     # Validate on every call: evaluated tasks and open sessions must never
     # be able to complete a cross-account task.
     owned = await db.scalar(select(Goal.id).where(
         Goal.id == task.goal_id, Goal.user_id == user_id))
     if owned is None:
         raise ValueError("task does not belong to this user")
+    # Callers may have read the task before waiting for the user lock.
+    await db.refresh(task, attribute_names=["status", "completed_at"])
 
     moment = completed_at or utc_now_db()
     newly_completed = task.status != "completed"
@@ -60,7 +66,7 @@ async def complete_task(
             },
             goal_id=int(task.goal_id), task_id=int(task.id),
             chapter_id=int(task.chapter_id) if task.chapter_id else None,
-            dedupe_key=f"task.completed:{task.id}:{moment.date().isoformat()}",
+            dedupe_key=f"task.completed:{task.id}:{moment.date().isoformat()}", occurred_at=moment,
         )
         if task.chapter_id is not None:
             await ensure_review_schedule(
@@ -80,11 +86,17 @@ async def complete_task(
         )
     )
     total, done = counts.one()
+    all_done_now = bool(newly_completed and task.planned_date == day and total and total == done)
+    if all_done_now:
+        await record_learning_event(
+            db, user_id, "day.tasks_all_completed", source=source,
+            payload={"local_day": day.isoformat(), "tasks_done": int(done), "tasks_total": int(total)},
+            dedupe_key=f"day.tasks_all_completed:{day.isoformat()}", occurred_at=moment,
+        )
     return TaskCompletion(
         task=task,
         newly_completed=newly_completed,
         day_done=int(done or 0),
         day_total=int(total or 0),
-        day_all_done_now=bool(newly_completed and task.planned_date == day
-                              and total and total == done),
+        day_all_done_now=all_done_now,
     )

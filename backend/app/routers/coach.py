@@ -77,6 +77,8 @@ class CoachFeedbackRequest(BaseModel):
 class CoachPreferencePatch(BaseModel):
     enabled: bool | None = None
     proactive_enabled: bool | None = None
+    review_reminder_enabled: bool | None = None
+    review_reminder_time: str | None = Field(None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     desktop_notifications_enabled: bool | None = None
     time_zone: str | None = Field(None, max_length=64)
     time_zone_auto: bool | None = None
@@ -86,6 +88,13 @@ class CoachPreferencePatch(BaseModel):
     min_minutes_between_nudges: int | None = None
     allowed_channels: list[str] | None = None
     disabled_skill_ids: list[str] | None = None
+
+    @field_validator("review_reminder_time")
+    @classmethod
+    def validate_review_reminder_time(cls, value: str | None) -> str:
+        if value is None:
+            raise ValueError("review_reminder_time must be HH:mm")
+        return value
 
     @field_validator("time_zone")
     @classmethod

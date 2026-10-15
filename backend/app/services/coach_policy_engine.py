@@ -21,6 +21,8 @@ def default_coach_preferences() -> dict[str, Any]:
     return {
         "enabled": True,
         "proactive_enabled": False,
+        "review_reminder_enabled": True,
+        "review_reminder_time": "20:00",
         "desktop_notifications_enabled": False,
         "time_zone": "UTC",
         "time_zone_auto": True,
