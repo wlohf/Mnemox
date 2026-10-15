@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { qk } from '../../app/queryClient'
+import { getCurrentStudySession } from '../../services/studySessionApi'
+import { getLocale } from '../../i18n'
 import { useNavigate } from 'react-router-dom'
 import { ArrowUp, Maximize2, Square, X } from 'lucide-react'
 import { Button, IconButton } from '../../ui'
@@ -42,6 +46,12 @@ export function QuickChat({ userId, style, onBusy, onClose }: {
 }) {
   const navigate = useNavigate()
   const [conversationId, setConversationId] = useState<number | null>(() => readToday(userId))
+  const activeStudy = useQuery({ queryKey: qk.currentStudySession, queryFn: getCurrentStudySession, refetchOnWindowFocus: true, refetchInterval: 60_000 })
+  const sessionId = activeStudy.data?.session?.id
+  const detachKey = sessionId ? `mnemox.study-detach:${userId}:${sessionId}:${conversationId ?? 'quick-new'}` : null
+  const [detachedKey, setDetachedKey] = useState<string | null>(null)
+  const detached = !!detachKey && (detachedKey === detachKey || (conversationId !== null && sessionStorage.getItem(detachKey) === '1'))
+  const en = getLocale() === 'en-US'
   // Another device may already have started today's quick chat: find it by its title before the first send.
   const [resolving, setResolving] = useState(conversationId === null)
   const context = useCompanion(st => st.context)
@@ -82,7 +92,7 @@ export function QuickChat({ userId, style, onBusy, onClose }: {
     const question = text.trim()
     if (!question || chat.busy || resolving) return
     // The chip is consumed by the question it was attached to.
-    const sent = await chat.send(context ? `关于「${context}」：${question}` : question)
+    const sent = await chat.send(context ? `关于「${context}」：${question}` : question, { excludeStudySession: detached })
     if (sent) {
       setText('')
       if (input.current) input.current.style.height = 'auto'
@@ -149,6 +159,16 @@ export function QuickChat({ userId, style, onBusy, onClose }: {
       </div>
 
       <footer className={s.panelFoot}>
+        {sessionId && !detached && <span className={s.chip} role="status">
+          <span>{en
+            ? `Studying: ${activeStudy.data?.task?.title ?? ''} · ${Math.floor((activeStudy.data?.elapsed_seconds ?? 0) / 60)} min`
+            : `正在学：${activeStudy.data?.task?.title ?? ''} · ${Math.floor((activeStudy.data?.elapsed_seconds ?? 0) / 60)} 分钟`}</span>
+          <button type="button" aria-label={en ? "Don't count this chat toward the session" : '这次对话不计入这段学习'} onClick={() => {
+            if (!detachKey) return
+            if (conversationId !== null) sessionStorage.setItem(detachKey, '1')
+            setDetachedKey(detachKey)
+          }}><X /></button>
+        </span>}
         {context && (
           <span className={s.chip}>
             <span>@{context}</span>

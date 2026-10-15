@@ -230,7 +230,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
         }).then(() => { if (current()) void qc.invalidateQueries({ queryKey: qk.coachNudges }) })
       }
       let activeSessionId: number | undefined
-      if (!opts.excludeStudySession) {
+      {
         try {
           const currentSession = await qc.fetchQuery({
             queryKey: qk.currentStudySession,
@@ -240,7 +240,11 @@ export function useChatController(conversationId: number | null, options: ChatCo
           if (currentSession.session?.id) {
             const userId = captureApiSession().userId
             const detachKey = `mnemox.study-detach:${userId}:${currentSession.session.id}:${convId}`
-            if (sessionStorage.getItem(detachKey) !== '1') activeSessionId = currentSession.session.id
+            // Persist a first-message opt-out against the newly created conversation.
+            if (opts.excludeStudySession) sessionStorage.setItem(detachKey, '1')
+            if (!opts.excludeStudySession && sessionStorage.getItem(detachKey) !== '1') {
+              activeSessionId = currentSession.session.id
+            }
           }
         } catch {
           // Do not block chat when the learning-session status is unavailable.

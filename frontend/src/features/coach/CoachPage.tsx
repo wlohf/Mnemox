@@ -65,7 +65,7 @@ export function CoachPage() {
     ? `mnemox.study-detach:${user.id}:${sessionId}:${routeId ?? 'new'}` : null
   const [detachedKey, setDetachedKey] = useState<string | null>(null)
   const detached = !!detachKey && (detachedKey === detachKey
-    || sessionStorage.getItem(detachKey) === '1')
+    || (routeId !== null && sessionStorage.getItem(detachKey) === '1'))
 
   useEffect(() => {
     if (params.conversationId !== undefined && routeId === null) navigate('/', { replace: true })
@@ -240,7 +240,7 @@ export function CoachPage() {
                 ? "Don't count this chat toward the session" : '这次对话不计入这段学习'}
               onClick={() => {
                 if (!detachKey) return
-                sessionStorage.setItem(detachKey, '1')
+                if (routeId !== null) sessionStorage.setItem(detachKey, '1')
                 setDetachedKey(detachKey)
               }} style={{ marginLeft: 'auto' }}>
               <span aria-hidden>×</span>
