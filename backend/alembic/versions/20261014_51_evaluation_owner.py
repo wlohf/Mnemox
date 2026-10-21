@@ -50,4 +50,11 @@ def upgrade():
 
 def downgrade():
     op.drop_index("ix_output_evaluations_user_id", table_name="output_evaluations")
-    op.drop_column("output_evaluations", "user_id")
+    if op.get_bind().dialect.name == "sqlite":
+        with op.batch_alter_table("output_evaluations", naming_convention={
+            "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s"
+        }) as batch:
+            batch.drop_constraint("fk_output_evaluations_user_id_users", type_="foreignkey")
+            batch.drop_column("user_id")
+    else:
+        op.drop_column("output_evaluations", "user_id")

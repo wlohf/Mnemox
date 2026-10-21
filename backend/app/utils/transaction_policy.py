@@ -26,6 +26,46 @@ class TransactionOwner:
 
 
 TRANSACTION_OWNERS: dict[str, TransactionOwner] = {
+    'app.services.account_deletion.start_deletion': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Owns an independent session that durably disables an account and records deletion intent before the recoverable cleanup workflow starts.',
+    ),
+    'app.services.account_deletion.resume_deletion': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Resumes an independently owned deletion workflow and commits verified SQL removal checkpoints before external cleanup or completion.',
+    ),
+    'app.services.account_export.run_export_job': TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        'Owns independent export job sessions that commit running, completed or failed states around filesystem artifact generation.',
+    ),
+    'app.services.account_export.cleanup_exports': TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        'Owns a periodic cleanup transaction that persists expired export states after their private artifacts are removed.',
+    ),
+    'app.services.chapter_quiz_service._provider': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Quiz workflow checkpoint persists any provider credential upgrade before releasing the transaction for external model I/O.',
+    ),
+    'app.services.chapter_quiz_service._failure': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Quiz workflow failure checkpoint durably records the retryable attempt state after a failed provider call.',
+    ),
+    'app.services.chapter_quiz_service.start_quiz': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Owns quiz generation checkpoints: reserves an account-scoped attempt before model I/O and saves validated questions afterward.',
+    ),
+    'app.services.chapter_quiz_service.submit_quiz': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Owns grading checkpoints: commits the reserved submission before model I/O and atomically saves feedback and evidence afterward.',
+    ),
+    'app.services.coach_answer_feedback.execute_coach_practice_tool': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Uses an independent owned session to persist conversation practice feedback and deduplicated learning evidence before returning the tool receipt.',
+    ),
+    'app.services.study_session_service.expire_inactive_sessions': TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        'Periodic worker locks and rechecks each learner independently, then commits one stale-session closure before processing the next account.',
+    ),
     "app.services.coach_remember.remember_direct_statement": TransactionOwner(
         TransactionOwnerKind.DURABLE_WORKFLOW,
         "Uses an independent owned conversation session to atomically save an explicitly requested evidence-backed memory and its review audit before returning a tool result.",

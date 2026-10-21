@@ -3,7 +3,7 @@
 Revision ID: 20261014_49
 Revises: 20261013_48
 """
-from alembic import op
+from alembic import op, context
 import sqlalchemy as sa
 
 revision = "20261014_49"
@@ -13,6 +13,8 @@ depends_on = None
 
 
 def upgrade():
+    if context.is_offline_mode():
+        raise RuntimeError("U1 requires an online migration connection for Unicode username normalization and conflict checks; offline SQL generation must stop at 20261013_48")
     conn = op.get_bind()
     rows = conn.execute(sa.text("SELECT id, username, email FROM users ORDER BY id")).mappings().all()
     keys = {}
@@ -102,8 +104,17 @@ def upgrade():
 def downgrade():
     op.drop_index("uq_users_email_lower", table_name="users")
     op.drop_index("ix_users_username_key", table_name="users")
-    for name in ("invite_code_id", "password_changed_at", "last_login_at", "is_admin", "username_key"):
-        op.drop_column("users", name)
+    columns = ("invite_code_id", "password_changed_at", "last_login_at", "is_admin", "username_key")
+    if op.get_bind().dialect.name == "sqlite":
+        with op.batch_alter_table("users", naming_convention={
+            "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s"
+        }) as batch:
+            batch.drop_constraint("fk_users_invite_code_id_invite_codes", type_="foreignkey")
+            for name in columns:
+                batch.drop_column(name)
+    else:
+        for name in columns:
+            op.drop_column("users", name)
     op.drop_table("account_events")
     op.drop_index("ix_account_tokens_user_id", table_name="account_tokens")
     op.drop_table("account_tokens")
