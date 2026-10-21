@@ -64,6 +64,20 @@ it('preserves a draft through close/reopen instead of replacing it with old serv
   await render()
   expect(document.querySelector<HTMLTextAreaElement>('#eval-output')?.value).toBe('An unfinished explanation')
 })
+it('history retry preserves an unsaved answer when browser storage is unavailable', async () => {
+  vi.mocked(getTaskEvaluations).mockRejectedValueOnce(new Error('offline'))
+  await render()
+  const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {throw new Error('quota')})
+  try {
+    await answer('Keep this answer')
+    vi.mocked(getTaskEvaluations).mockResolvedValueOnce([result])
+    await click('重试')
+    expect(document.querySelector<HTMLTextAreaElement>('#eval-output')?.value).toBe('Keep this answer')
+    await click('开始评估')
+    const calls = vi.mocked(submitEvaluationAttempt).mock.calls
+    expect(calls[calls.length - 1][0].task_version).toBe(2)
+  } finally { storage.mockRestore() }
+})
 it('a revised answer uses the returned task version and does not reuse the ended study session', async () => {
   await render(); await answer('First attempt'); await click('开始评估')
   expect(vi.mocked(submitEvaluationAttempt).mock.calls[0][0].study_session_id).toBe(9)

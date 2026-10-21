@@ -163,7 +163,7 @@ export function ChapterQuizDialog({ open, onOpenChange, chapterId, studySessionI
     {quiz?.status === 'ready' && question && <div className={s.qItem}>
       <p>{index + 1} / 3</p>
       <h3>{question.question}</h3>
-      <Textarea autoGrow maxHeight={250} maxLength={500} value={answers[String(index)] ?? ''}
+      <Textarea disabled={busy} autoGrow maxHeight={250} maxLength={500} value={answers[String(index)] ?? ''}
         aria-label={en ? 'Your answer' : '你的回答'} onChange={e => updateAnswer(e.target.value)}
         placeholder={en ? 'Answer in your own words' : '用自己的话回答'} />
       <div className={s.actions}>

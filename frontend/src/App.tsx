@@ -103,8 +103,8 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <TooltipProvider>
-        <PomodoroTicker />
         <BrowserRouter>
+          <PomodoroTicker />
           <ScrollReset />
           <Routes key={userId ?? 'guest'}>
             <Route path="/login" element={<LoginPage />} />

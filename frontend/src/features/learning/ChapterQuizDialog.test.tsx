@@ -111,3 +111,12 @@ it('does not restore another account quiz or draft', async () => {
   expect(host.textContent).not.toContain('private')
   expect(host.querySelector('textarea')?.value).toBe('')
 })
+
+
+it('recovers the latest server result on a new device with no local attempt cache', async () => {
+  vi.mocked(api.getLatestChapterQuiz).mockResolvedValue(completed)
+  await render()
+  expect(host.textContent).toContain('章节小测结果')
+  expect(api.startChapterQuiz).not.toHaveBeenCalled()
+  expect(api.submitChapterQuiz).not.toHaveBeenCalled()
+})

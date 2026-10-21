@@ -296,6 +296,17 @@ class EvaluationAttemptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.post(body)).json(), second.json())
         history = (await self.client.get(f"/api/learning/evaluations?task_id={self.task}")).json()
         self.assertEqual(history["evaluations"][0]["comparison"], comparison)
+        self.assertEqual(history["evaluations"][0]["task"]["sync_version"], second.json()["task"]["sync_version"])
+        from app.models.question import ReviewSchedule
+        from datetime import timedelta
+        from app.utils.utc import to_utc_iso
+        async with self.factory.begin() as db:
+            schedule = await db.scalar(select(ReviewSchedule).where(ReviewSchedule.user_id == self.uid, ReviewSchedule.item_id == self.chapter))
+            schedule.scheduled_date += timedelta(days=2)
+            current_date = to_utc_iso(schedule.scheduled_date)
+        current = (await self.client.get(f"/api/learning/evaluations?task_id={self.task}")).json()["evaluations"][0]
+        self.assertEqual(current["next_step"]["review_at"], current_date)
+        self.assertEqual(current["comparison"], comparison)
         self.assertIsNone(second.json()["mastery_after"])
         self.uid = self.other
         self.assertEqual((await self.client.get(f"/api/learning/evaluations?task_id={self.task}")).status_code, 404)

@@ -1171,11 +1171,18 @@ async def evaluation_history(
 ):
     from app.services.evaluation_service import owned_task, evaluation_item
     uid = int(current_user.id)
-    await owned_task(db, uid, task_id)
+    task, _goal = await owned_task(db, uid, task_id)
     rows = (await db.scalars(select(OutputEvaluation).where(
         OutputEvaluation.user_id == uid, OutputEvaluation.task_id == task_id,
     ).order_by(OutputEvaluation.created_at.desc(), OutputEvaluation.id.desc()).limit(20))).all()
-    return {"evaluations": [evaluation_item(row) for row in rows]}
+    items = [evaluation_item(row) for row in rows]
+    if items:
+        # Historical evidence stays immutable; navigation uses the current schedule.
+        from app.services.feedback_continuity import evaluation_next_step
+        from app.routers.goals import _task_item
+        items[0]["next_step"] = await evaluation_next_step(db, uid, rows[0])
+        items[0]["task"] = _task_item(task)
+    return {"evaluations": items}
 
 
 @router.get("/chapters/{chapter_id}/mastery")

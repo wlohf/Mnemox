@@ -31,7 +31,7 @@ export function OnboardingDialog() {
   const done = new Set(status.data?.completed_steps ?? [])
   const counts = status.data?.counts ?? {}
 
-  const close = () => setOpen(false)
+  const close = () => { setConnectingAI(false); setOpen(false) }
   const go = (path: string) => {
     close()
     navigate(path)
@@ -61,7 +61,7 @@ export function OnboardingDialog() {
       title={<span className="mx-serif">先跑通一个学习闭环</span>}
       description="启问不是一个聊天框。它把资料、计划、专注和复盘连起来，每条建议都能追溯到你自己的学习记录。"
     >
-      {!hasAI && connectingAI ? (
+      {connectingAI ? (
         <ConnectAIPanel onSkip={() => setConnectingAI(false)}
           onConnected={() => go('/?draft=' + encodeURIComponent(learningGoal.trim()))} />
       ) : <>

@@ -47,7 +47,6 @@ export function EvalDialog({
   const version = useRef(task?._serverVersion)
   const sessionId = useRef(studySessionId)
   const [draftWarning, setDraftWarning] = useState(false)
-  const [historyRetry, setHistoryRetry] = useState(0)
   const [output, setOutput] = useState('')
   const [rubric, setRubric] = useState(DEFAULT_RUBRIC)
   const [result, setResult] = useState<OutputEvalResult | null>(null)
@@ -78,6 +77,7 @@ export function EvalDialog({
         if (!cancelled && identity === request.current) {
           const latest = rows[0] ?? null
           setHistory(latest)
+          version.current = latest?.task?.sync_version ?? version.current
           if (!edited.current && latest) {
             setResult(latest)
             setOutput(latest.output_text ?? '')
@@ -87,7 +87,27 @@ export function EvalDialog({
       }).catch(() => { if (!cancelled) setHistoryFailed(true) })
     }
     return () => { cancelled = true; request.current++ }
-  }, [open, task?._localId, task?._serverId, uid, historyRetry])
+  }, [open, task?._localId, task?._serverId, uid])
+
+  const retryHistory = async () => {
+    if (!task?._serverId) return
+    const identity = request.current
+    try {
+      const rows = await getTaskEvaluations(task._serverId)
+      if (identity !== request.current) return
+      const latest = rows[0] ?? null
+      setHistory(latest)
+      version.current = latest?.task?.sync_version ?? version.current
+      setHistoryFailed(false)
+      if (!edited.current && latest) {
+        setResult(latest)
+        setOutput(latest.output_text ?? '')
+        setRubric(latest.rubric ?? DEFAULT_RUBRIC)
+      }
+    } catch {
+      if (identity === request.current) setHistoryFailed(true)
+    }
+  }
 
   const updateDraft = (answer: string, criteria: string) => {
     edited.current = true
@@ -217,7 +237,7 @@ export function EvalDialog({
         updateDraft(answer, previousRubric ?? rubric)
       }} />}
       {!result && historyFailed && <Notice tone="warning" title={tr('暂时无法读取上次评估，请稍后重试')}
-        actions={<Button onClick={() => setHistoryRetry(n => n + 1)}>{tr('重试')}</Button>} />}
+        actions={<Button onClick={() => void retryHistory()}>{tr('重试')}</Button>} />}
       {draftWarning && <p role="alert">{tr('浏览器未能保存草稿，请暂时不要关闭页面。')}</p>}
       {result ? (
         <div aria-live="polite">

@@ -70,6 +70,18 @@ it('rechecks the final completion arriving while the first progress request is p
   expect(api.claimDayCompletion).toHaveBeenCalledTimes(1)
   expect(host.querySelector('[data-testid="completion"]')).not.toBeNull()
 })
+it('waits for the active learning feedback dialog to close before showing the day summary', async () => {
+  const feedback = document.createElement('div')
+  feedback.setAttribute('role', 'dialog')
+  document.body.append(feedback)
+  try {
+    await act(async () => { completed(); await tick() })
+    expect(api.claimDayCompletion).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('[data-testid="completion"]')).toBeNull()
+    await act(async () => { feedback.remove(); await tick() })
+    expect(host.querySelector('[data-testid="completion"]')).not.toBeNull()
+  } finally { feedback.remove() }
+})
 it('does not display a late result after account change', async () => {
   let resolve!: (value: unknown) => void
   api.claimDayCompletion.mockReturnValue(new Promise(r => { resolve = r }))

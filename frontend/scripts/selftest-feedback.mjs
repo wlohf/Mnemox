@@ -80,7 +80,7 @@ async function installMock(context, state, origin) {
         task: state.task, day_progress: { done: pass ? 1 : 0, total: 1 }, concepts: [],
         mastery_before: null, mastery_after: null, mastery_reason: 'evidence_insufficient' })
     }
-    if (path === '/api/quiz/chapters/11/latest') return reply({ attempt: state.quiz ?? null })
+    if (path === '/api/quiz/chapters/11/latest') return reply({ attempt: state.quizStarts > 0 ? state.quiz : null })
     if (path === '/api/quiz/chapters/11/start') {
       state.quizStarts++; state.quiz.attempt_id = body.attempt_id
       if (state.quizStarts === 1) return reply(state.quiz, 503)

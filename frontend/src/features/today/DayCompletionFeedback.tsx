@@ -11,7 +11,21 @@ export function DayCompletionFeedback() {
   const userId = useAuthStore(state => state.user?.id)
   const qc = useQueryClient()
   const [progress, setProgress] = useState<DayProgress | null>(null)
-  useEffect(() => { setProgress(null) }, [userId])
+  const [visible, setVisible] = useState(false)
+  useEffect(() => { setProgress(null); setVisible(false) }, [userId])
+  useEffect(() => {
+    if (!progress) { setVisible(false); return }
+    // Let learners finish reading or acting on their current feedback first.
+    const observer = new MutationObserver(() => showWhenReady())
+    const showWhenReady = () => {
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+      observer.disconnect()
+      setVisible(true)
+    }
+    observer.observe(document.body, { childList: true, subtree: true })
+    showWhenReady()
+    return () => observer.disconnect()
+  }, [progress])
   useEffect(() => {
     let busy = false
     let requested = false
@@ -45,5 +59,5 @@ export function DayCompletionFeedback() {
     window.addEventListener(TASK_COMPLETED_EVENT, completed)
     return () => { active = false; window.removeEventListener(TASK_COMPLETED_EVENT, completed) }
   }, [userId, qc])
-  return <><ReviewReminderDelivery /><DayCompleteDialog progress={progress} onClose={() => setProgress(null)} /></>
+  return <><ReviewReminderDelivery /><DayCompleteDialog progress={visible ? progress : null} onClose={() => setProgress(null)} /></>
 }

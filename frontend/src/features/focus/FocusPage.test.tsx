@@ -64,8 +64,11 @@ it('starts the URL task and daily task with their real task IDs', async () => {
   const start = vi.fn()
   usePomodoroStore.setState({ startTimer: start })
   await render('/pomodoro?task_id=42')
-  await act(async () => { await Promise.resolve() })
-  expect(host.textContent).toContain('关联任务：章节任务')
+  await vi.waitFor(async () => {
+    await act(async () => { await Promise.resolve() })
+    expect(host.textContent).toContain('关联任务：章节任务')
+    expect(host.textContent).toContain('今日练习')
+  })
   const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('开始专注'))!
   await act(async () => button.click())
   expect(start).toHaveBeenLastCalledWith('章节任务', 25, 42, null)
