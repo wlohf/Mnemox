@@ -1,4 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { useAuthStore } from '../../stores/authStore'
+import { shortDate } from '../../lib/dates'
+import { FeedbackComparison } from './FeedbackComparison'
+import { clearEvaluationDraft, readEvaluationDraft, saveEvaluationDraft } from './evaluationDraft'
 import { CircleCheck, CircleDashed, ClipboardCheck, Lightbulb } from 'lucide-react'
 import { Button, Dialog, Field, Input, Notice, Textarea, toast } from '../../ui'
 import type { OfflineGoalTaskItem } from '../../hooks/useOfflineGoalTasks'
@@ -35,6 +40,14 @@ export function EvalDialog({
   onSkip: () => Promise<void> | void
   studySessionId?: number
 }) {
+  const uid = useAuthStore(state => state.user?.id)
+  const navigate = useNavigate()
+  const request = useRef(0)
+  const edited = useRef(false)
+  const version = useRef(task?._serverVersion)
+  const sessionId = useRef(studySessionId)
+  const [draftWarning, setDraftWarning] = useState(false)
+  const [historyRetry, setHistoryRetry] = useState(0)
   const [output, setOutput] = useState('')
   const [rubric, setRubric] = useState(DEFAULT_RUBRIC)
   const [result, setResult] = useState<OutputEvalResult | null>(null)
@@ -46,8 +59,15 @@ export function EvalDialog({
 
   useEffect(() => {
     if (!open) return
-    setOutput('')
-    setRubric(DEFAULT_RUBRIC)
+    const identity = ++request.current
+    const draft = task?._serverId ? readEvaluationDraft(task._serverId) : null
+    edited.current = !!draft
+    version.current = task?._serverVersion
+    sessionId.current = draft?.study_session_id ?? studySessionId
+    setOutput(draft?.output_text ?? '')
+    setRubric(draft?.rubric ?? DEFAULT_RUBRIC)
+    setDraftWarning(false)
+    setBusy(false)
     setResult(null)
     setHistory(null)
     setHistoryFailed(false)
@@ -55,11 +75,31 @@ export function EvalDialog({
     let cancelled = false
     if (task?._serverId) {
       void getTaskEvaluations(task._serverId).then(rows => {
-        if (!cancelled) setHistory(rows[0] ?? null)
+        if (!cancelled && identity === request.current) {
+          const latest = rows[0] ?? null
+          setHistory(latest)
+          if (!edited.current && latest) {
+            setResult(latest)
+            setOutput(latest.output_text ?? '')
+            setRubric(latest.rubric ?? DEFAULT_RUBRIC)
+          }
+        }
       }).catch(() => { if (!cancelled) setHistoryFailed(true) })
     }
-    return () => { cancelled = true }
-  }, [open, task?._localId, task?._serverId])
+    return () => { cancelled = true; request.current++ }
+  }, [open, task?._localId, task?._serverId, uid, historyRetry])
+
+  const updateDraft = (answer: string, criteria: string) => {
+    edited.current = true
+    setOutput(answer); setRubric(criteria)
+    if (task?._serverId) setDraftWarning(!saveEvaluationDraft(task._serverId,
+      {output_text: answer, rubric: criteria, study_session_id: sessionId.current}))
+  }
+  const revise = (answer = output) => {
+    sessionId.current = undefined
+    setResult(null)
+    updateDraft(answer, rubric)
+  }
 
   const canEvaluate = task?._serverId != null
   const submit = async () => {
@@ -68,16 +108,21 @@ export function EvalDialog({
       toast.warning('先写下这次的学习产出')
       return
     }
+    const identity = request.current
     setBusy(true)
     try {
       const r = await submitEvaluationAttempt({
         task_id: task._serverId,
-        task_version: task._serverVersion,
+        task_version: version.current ?? task._serverVersion,
         output_text: output,
         rubric: rubric.trim() || DEFAULT_RUBRIC,
         mark_task_completed: true,
-        study_session_id: studySessionId,
+        study_session_id: sessionId.current,
       })
+      if (identity !== request.current) return
+      sessionId.current = undefined
+      version.current = r.task?.sync_version ?? version.current
+      clearEvaluationDraft(task._serverId)
       if (r.task) {
         // The evaluation has ALREADY written the task and incremented its
         // version. Adopt it; never queue a second stale If-Match update.
@@ -89,11 +134,11 @@ export function EvalDialog({
       setResult(r)
       setHistory(r)
       if (r.passed ?? r.score >= PASS_SCORE) notifyTaskCompleted()
-      await onEvaluated(r, r.score >= PASS_SCORE)
+      await onEvaluated(r, r.passed ?? r.score >= PASS_SCORE)
     } catch (error) {
-      toast.error(getApiErrorMessage(error, '评估失败，请稍后重试'))
+      if (identity === request.current) toast.error(getApiErrorMessage(error, '评估失败，请稍后重试'))
     } finally {
-      setBusy(false)
+      if (identity === request.current) setBusy(false)
     }
   }
 
@@ -107,7 +152,7 @@ export function EvalDialog({
     }
   }
 
-  const passed = result ? result.score >= PASS_SCORE : false
+  const passed = result ? result.passed ?? result.score >= PASS_SCORE : false
 
   return (
     <>
@@ -130,15 +175,16 @@ export function EvalDialog({
       }
       footer={
         result ? (
-          <div data-feedback="next" style={{ display: 'flex', gap: '0.5rem' }}>
-            {!passed && task?.chapter_id != null && (
+          <div data-feedback="next" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+            {task?.chapter_id != null && (
               <Button variant="secondary" onClick={() => setQuizChapterId(task.chapter_id)}>出 3 道题考我</Button>
             )}
-            {!passed && (
-              <Button variant="ghost" onClick={() => setResult(null)}>
-                改一改再评
-              </Button>
-            )}
+            <Button variant="ghost" onClick={() => revise()}>
+              {tr(passed ? '再讲一次，检验理解' : '改一改再评')}
+            </Button>
+            {result.next_step?.review_at && <Button variant="ghost" onClick={() => {
+              onOpenChange(false); navigate('/review')
+            }}>{tr('查看复习安排')}</Button>}
             <Button variant="primary" onClick={() => onOpenChange(false)}>
               {passed ? '好' : '先继续学'}
             </Button>
@@ -167,10 +213,12 @@ export function EvalDialog({
         </Notice>
       )}
       {!result && history && <EvaluationHistory latest={history} onRevise={(answer, previousRubric) => {
-        setOutput(answer)
-        if (previousRubric) setRubric(previousRubric)
+        sessionId.current = undefined
+        updateDraft(answer, previousRubric ?? rubric)
       }} />}
-      {!result && historyFailed && <p role="status">{tr('暂时无法读取上次评估，请稍后重试')}</p>}
+      {!result && historyFailed && <Notice tone="warning" title={tr('暂时无法读取上次评估，请稍后重试')}
+        actions={<Button onClick={() => setHistoryRetry(n => n + 1)}>{tr('重试')}</Button>} />}
+      {draftWarning && <p role="alert">{tr('浏览器未能保存草稿，请暂时不要关闭页面。')}</p>}
       {result ? (
         <div aria-live="polite">
           <div className={s.grade} data-feedback="result">
@@ -190,6 +238,9 @@ export function EvalDialog({
             </span>
           </div>
           <div data-feedback="change">
+            <p role="status">{tr('本次反馈已保存，下次进入可以继续查看。')}</p>
+            <FeedbackComparison value={result.comparison} />
+            {result.next_step?.review_at && <p>{trf('下次复习：{0}', [shortDate(result.next_step.review_at)])}</p>}
             <EvaluationGrounding result={result} />
             {result.day_progress && <p>{trf('今天已完成 {0}/{1} 项任务', [result.day_progress.done, result.day_progress.total])}</p>}
             {result.progress_after
@@ -221,11 +272,11 @@ export function EvalDialog({
               value={output}
               disabled={!canEvaluate}
               placeholder="例如：费曼复盘的关键是用初学者能懂的话讲一遍。讲不顺的地方，就是理解的缺口……"
-              onChange={e => setOutput(e.target.value)}
+              onChange={e => updateDraft(e.target.value, rubric)}
             />
           </Field>
           <Field label="评估标准" htmlFor="eval-rubric" hint="用逗号分隔几个维度">
-            <Input id="eval-rubric" maxLength={1000} value={rubric} disabled={!canEvaluate} onChange={e => setRubric(e.target.value)} />
+            <Input id="eval-rubric" maxLength={1000} value={rubric} disabled={!canEvaluate} onChange={e => updateDraft(output, e.target.value)} />
           </Field>
         </div>
       )}

@@ -121,7 +121,20 @@ export interface EvaluationConcept {
   verdict: 'covered' | 'partial' | 'missing' | 'wrong'
 }
 
+export interface FeedbackComparison {
+  comparable: boolean
+  reason: string | null
+  previous_id?: number
+  previous_at?: string
+  kind?: 'evaluation' | 'quiz'
+  changes: Array<{ concept_id: number; name: string; before: string; after: string;
+    change: 'improved' | 'needs_attention' | 'unchanged' }>
+}
+
 export interface OutputEvalResult {
+  comparison?: FeedbackComparison | null
+  next_step?: { kind: 'quiz' | 'revise'; chapter_id: number | null; material_id: number | null;
+    focus_concepts: Array<{ id: number; name: string }>; review_at: string | null } | null
   evaluation_id?: number
   attempt_id?: string | null
   output_text?: string | null

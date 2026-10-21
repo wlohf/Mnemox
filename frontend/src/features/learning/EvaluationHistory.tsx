@@ -1,4 +1,5 @@
 import { parseServerTime } from '../../lib/dates'
+import { FeedbackComparison } from './FeedbackComparison'
 import { Button } from '../../ui'
 import { localeTag, tr, trf } from '../../i18n'
 import type { OutputEvalResult } from '../../services/learningApi'
@@ -12,7 +13,13 @@ export function EvaluationGrounding({ result }: { result: OutputEvalResult }) {
       : result.grounding === 'task_only'
         ? tr('没有对照资料原文，只看表达是否清楚、完整')
         : tr('这次评估没有保存对照范围')
-  return <p>{message}</p>
+  const materialId = result.source_ref?.material_id
+  const chapterId = result.source_ref?.chapter_id
+  return <div><p>{message}</p>
+    {typeof materialId === 'number' && <a href={`/materials?id=${materialId}${typeof chapterId === 'number' ? '&chapter=' + chapterId : ''}`}>
+      {tr('查看对照资料')}
+    </a>}
+  </div>
 }
 
 export function EvaluationHistory({ latest, onRevise }: {
@@ -36,6 +43,7 @@ export function EvaluationHistory({ latest, onRevise }: {
         </section>
       ))}
       <EvaluationGrounding result={latest} />
+      <FeedbackComparison value={latest.comparison} />
       {latest.output_text && (
         <Button variant="ghost" onClick={() => onRevise(latest.output_text!, latest.rubric)}>
           在上次的基础上改

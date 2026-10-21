@@ -1,5 +1,5 @@
 import { apiFetch, ApiRequestError } from './apiClient'
-import type { ChapterProgressSnapshot } from './learningApi'
+import type { ChapterProgressSnapshot, FeedbackComparison } from './learningApi'
 
 export interface ChapterQuizItem {
   index: number
@@ -24,7 +24,9 @@ export interface ChapterQuiz {
   error_code: string | null
   wrong_question_ids: Record<string, number>
   next_review_at: string | null
+  focus_concepts?: Array<{id: number; name: string}>
   result: null | {
+    comparison?: FeedbackComparison | null
     score: number
     feedback: string
     items: ChapterQuizItem[]
@@ -59,3 +61,8 @@ export const submitChapterQuiz = (id: number, answers: Record<string, string>) =
   send(`/api/quiz/attempts/${id}/submit`, {answers})
 export const addChapterQuizMistakes = (id: number, indexes: number[]) =>
   send(`/api/quiz/attempts/${id}/wrong-questions`, {indexes})
+
+export async function getLatestChapterQuiz(chapterId: number): Promise<ChapterQuiz | null> {
+  const result = await apiFetch<{attempt: ChapterQuiz | null}>(`/api/quiz/chapters/${chapterId}/latest`)
+  return result.attempt
+}

@@ -1,3 +1,4 @@
+import { FeedbackComparison } from './FeedbackComparison'
 import { MasteryDelta } from '../../ui/MasteryDelta'
 import { ConceptProgress } from '../../ui/ConceptProgress'
 import { useEffect, useRef, useState } from 'react'
@@ -10,7 +11,7 @@ import { useAuthStore } from '../../stores/authStore'
 import { getApiErrorMessage } from '../../services/apiClient'
 import { qk, invalidateToday } from '../../app/queryClient'
 import {
-  addChapterQuizMistakes, getChapterQuiz, saveChapterQuizAnswers, startChapterQuiz, submitChapterQuiz,
+  addChapterQuizMistakes, getLatestChapterQuiz, getChapterQuiz, saveChapterQuizAnswers, startChapterQuiz, submitChapterQuiz,
   type ChapterQuiz,
 } from '../../services/chapterQuizApi'
 import s from '../review/review.module.css'
@@ -62,10 +63,12 @@ export function ChapterQuizDialog({ open, onOpenChange, chapterId, studySessionI
     identity.current = stored ?? {requestId: crypto.randomUUID()}
     storage.write(key, identity.current)
     try {
-      const value = identity.current.id && !fresh
+      const recovered = !fresh && !stored?.id ? await getLatestChapterQuiz(chapterId) : null
+      if (version !== request.current) return
+      const value = recovered ?? (identity.current.id && !fresh
         ? await getChapterQuiz(identity.current.id)
-        : await startChapterQuiz(chapterId, identity.current.requestId, studySessionId)
-      if (version === request.current) accept(value, stored?.draft)
+        : await startChapterQuiz(chapterId, identity.current.requestId, studySessionId))
+      if (version === request.current) accept(value, !recovered || recovered.attempt_id === stored?.requestId ? stored?.draft : undefined)
     } catch (err) {
       if (version === request.current) setError(getApiErrorMessage(err, en ? 'Could not load the quiz. Retry to recover this attempt.' : '小测加载失败，重试会恢复同一次练习。'))
     } finally { if (version === request.current) setBusy(false) }
@@ -149,6 +152,8 @@ export function ChapterQuizDialog({ open, onOpenChange, chapterId, studySessionI
   return <Dialog open={open} onOpenChange={close} width={42}
     title={result ? (en ? 'Chapter quiz results' : '章节小测结果') : (en ? 'Chapter quiz · 3 questions' : '章节小测 · 3 道题')}
     description={quiz?.chapter_title}>
+    {!result && quiz?.focus_concepts?.length ? <p role="status">{en ? 'Practising your previous gaps: ' : '本次针对上次的薄弱点：'}{quiz.focus_concepts.map(c => c.name).join('、')}</p> : null}
+    {result && <FeedbackComparison value={result.comparison} />}
     {error && <Notice tone="danger" title={en ? 'Please retry' : '请重试'} actions={<Button disabled={busy} onClick={retry}>{en ? 'Retry' : '重试'}</Button>}>{error}</Notice>}
     {(busy && !quiz) && <p role="status">{en ? 'Preparing three questions…' : '正在准备 3 道题…'}</p>}
     {(failed || pending) && <Notice tone={failed ? 'warning' : 'ink'} title={failed ? (en ? 'Quiz unavailable for now' : '小测暂时不可用') : (en ? 'Processing this attempt' : '正在处理这次练习')}

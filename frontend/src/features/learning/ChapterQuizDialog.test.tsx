@@ -10,7 +10,7 @@ import { useAuthStore } from '../../stores/authStore'
 import { useLocaleStore } from '../../i18n'
 
 vi.mock('../../services/chapterQuizApi', () => ({
-  startChapterQuiz: vi.fn(), getChapterQuiz: vi.fn(), saveChapterQuizAnswers: vi.fn(),
+  getLatestChapterQuiz: vi.fn(), startChapterQuiz: vi.fn(), getChapterQuiz: vi.fn(), saveChapterQuizAnswers: vi.fn(),
   submitChapterQuiz: vi.fn(), addChapterQuizMistakes: vi.fn(),
 }))
 vi.mock('../../ui', () => ({
@@ -38,6 +38,7 @@ beforeEach(() => {
   useAuthStore.setState({user: {id: 7} as any})
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   client = new QueryClient({defaultOptions:{queries:{retry:false}}})
+  vi.mocked(api.getLatestChapterQuiz).mockResolvedValue(null)
   vi.mocked(api.startChapterQuiz).mockResolvedValue(ready)
   vi.mocked(api.submitChapterQuiz).mockResolvedValue(completed)
   vi.mocked(api.saveChapterQuizAnswers).mockImplementation(async (_id, answers) => ({...ready, answers}))

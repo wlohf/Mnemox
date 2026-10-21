@@ -3093,5 +3093,19 @@
   "已记录一次练习": "Practice recorded",
   "已记录一次练习 · 掌握情况待更多练习验证": "Practice recorded · More practice will help check your mastery",
   "未拆出知识点": "No concepts yet",
-  "新进展 {0}": "{0} updated"
+  "新进展 {0}": "{0} updated",
+  "再讲一次，检验理解": "Explain again to check your understanding",
+  "查看复习安排": "View review schedule",
+  "浏览器未能保存草稿，请暂时不要关闭页面。": "Your browser could not save the draft. Please keep this page open.",
+  "本次反馈已保存，下次进入可以继续查看。": "Your feedback is saved. You can return to it later.",
+  "下次复习：{0}": "Next review: {0}",
+  "查看对照资料": "View reference material",
+  "这次想学会什么？": "What would you like to learn?",
+  "写下自己的目标，教练会先了解你的基础，再与你讨论学习方案。": "Enter your goal. Your coach will check your starting point and discuss a plan with you.",
+  "例如：能独立解释数据库索引，并回答面试中的应用题": "For example: explain database indexes and solve practical interview questions",
+  "从这个目标开始": "Start with this goal",
+  "还没准备好模型 Key？可以先用下面的示例体验。": "No model key yet? Try the example below first.",
+  "本次针对上次的薄弱点：": "Practising your previous gaps: ",
+  "与上次作答相比": "Compared with your previous attempt",
+  "这里只比较两次作答表现，是否长期记住还需要后续复习验证。": "This compares these answers only. Later practice is still needed to check retention."
 }
