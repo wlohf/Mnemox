@@ -1,3 +1,4 @@
+import { parseServerTime } from '../../lib/dates'
 import { Button } from '../../ui'
 import { localeTag, tr, trf } from '../../i18n'
 import type { OutputEvalResult } from '../../services/learningApi'
@@ -19,7 +20,7 @@ export function EvaluationHistory({ latest, onRevise }: {
   onRevise: (answer: string, rubric?: string | null) => void
 }) {
   const time = latest.created_at
-    ? new Date(latest.created_at).toLocaleString(localeTag(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    ? parseServerTime(latest.created_at)?.toLocaleString(localeTag(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) ?? ''
     : ''
   return (
     <details>

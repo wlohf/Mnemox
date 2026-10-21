@@ -12,6 +12,7 @@ from app.models.material import Chapter
 from app.models.progress import OutputEvaluation
 from app.models.question import ReviewSchedule
 from app.services.behavior_evidence_service import read_focus_evidence, resolve_analysis_time_zone, summarize_focus
+from app.services.chapter_mastery_service import concepts_lit_between
 from app.services.coach_time_service import local_day_utc_bounds
 from app.services.review_due_count import count_due_reviews
 from app.services.review_stats import review_activity
@@ -99,6 +100,7 @@ async def get_day_progress(db: AsyncSession, user_id: int, *, day: str = "today"
     next_task = (await db.execute(select(Task.id, Task.title).join(Goal).where(
         Goal.user_id == user_id, Task.planned_date == tomorrow, Task.status != "completed",
     ).order_by(Task.id).limit(1))).first()
+    concepts_lit = await concepts_lit_between(db, user_id, start, end)
     activity_events = (await db.scalars(select(LearningEvent).where(
         LearningEvent.user_id == user_id, LearningEvent.timestamp >= start, LearningEvent.timestamp < end,
         LearningEvent.event_type.in_(("task.completed", "practice.answered", "study.completed")),
@@ -111,7 +113,8 @@ async def get_day_progress(db: AsyncSession, user_id: int, *, day: str = "today"
         "pomodoros": metrics["completed_count"], "reviews": reviews,
         "evaluations": evaluations, "quizzes": quizzes,
         # D5: a score or study duration is not a calibrated mastery delta.
-        "mastery_changes": [], "tasks_done": done, "tasks_total": total,
+        "mastery_changes": [], "concepts_lit": concepts_lit,
+        "tasks_done": done, "tasks_total": total,
         "has_activity": bool(metrics["finished_count"] or reviews["done"] or evaluations or quizzes or has_activity_event),
         "due_reviews": await count_due_reviews(db, user_id, now),
         "tomorrow_reviews": tomorrow_reviews, "goal_changes": goal_changes[:1], "streak": streak,

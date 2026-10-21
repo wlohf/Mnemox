@@ -7,6 +7,7 @@ import { addDays } from '../../lib/dates'
 import { snoozeReviewReminder, type DayProgress } from '../../services/dailyFeedbackApi'
 import { getApiErrorMessage } from '../../services/apiClient'
 import { ProgressChanges, ProgressTags } from './DayProgressCard'
+import { DayConstellation } from './DayConstellation'
 import s from './dailyFeedback.module.css'
 
 export function DayCompleteDialog({ progress, onClose }: { progress: DayProgress | null; onClose: () => void }) {
@@ -29,7 +30,9 @@ export function DayCompleteDialog({ progress, onClose }: { progress: DayProgress
   return <Dialog open onOpenChange={open => { if (!open) onClose() }}
     title={trf('今天的 {0} 件事都完成了', [progress.tasks_total])} width={36}>
     <div data-feedback="result">
-      <CheckCircle2 className={s.check} aria-hidden />
+      {progress.concepts_lit?.length
+        ? <DayConstellation progress={progress} />
+        : <CheckCircle2 className={s.check} aria-hidden />}
       <ProgressTags progress={progress} />
     </div>
     <div data-feedback="change">

@@ -1123,7 +1123,7 @@ async def evaluate_output(
         "task_title": snapshot["task_title"], "chapter_title": snapshot["chapter_title"],
         "mastery_reason": (after["reason"] if after else "no_chapter"),
         "mastery_model_version": after["model_version"] if after else None,
-        "projection": after, "evidence_count": evidence_count,
+        "projection": after, "projection_before": before, "evidence_count": evidence_count,
     }
     if evidence_count and before and after and (
             before["model_version"] == after["model_version"]

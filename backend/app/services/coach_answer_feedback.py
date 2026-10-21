@@ -73,6 +73,11 @@ async def _mastery(db: AsyncSession, user_id: int, chapter_id: int | None) -> di
     return await get_chapter_mastery(db, user_id, chapter_id)
 
 
+def _compact(projection: dict | None) -> dict | None:
+    from app.services.chapter_mastery_service import compact_progress
+    return compact_progress(projection)
+
+
 def _feedback(event: LearningEvent) -> dict[str, Any]:
     data = event.event_data or {}
     return {
@@ -83,6 +88,7 @@ def _feedback(event: LearningEvent) -> dict[str, Any]:
         "mastery_before": data.get("mastery_before"), "mastery_after": data.get("mastery_after"),
         "mastery_reason": data.get("mastery_reason", "evidence_insufficient"),
         "mastery_model_version": data.get("mastery_model_version"),
+        "progress_before": data.get("progress_before"), "progress_after": data.get("progress_after"),
         "assessment_source": "coach_ai",
     }
 
@@ -190,6 +196,8 @@ async def record_coach_practice_result(
             payload={**payload, "reference_chapter_id": body.chapter_id})
         payload["evidence_id"] = result["evidence"]["id"]
     after = await _mastery(db, user_id, body.chapter_id)
+    if eligible:
+        payload.update(progress_before=_compact(before), progress_after=_compact(after))
     if (eligible and before.get("estimate") is not None and after.get("estimate") is not None
             and before.get("model_version") == after.get("model_version")):
         payload.update(mastery_before=before["estimate"], mastery_after=after["estimate"],
@@ -260,7 +268,12 @@ async def undo_coach_practice(
     await db.flush()
     for concept_id in concept_ids:
         await recompute_concept_state(db, user_id, concept_id)
-    await _mastery(db, user_id, event.chapter_id)
+    after = await _mastery(db, user_id, event.chapter_id)
+    if data.get("progress_after") is not None:
+        # Undo plays the recorded change backwards: recorded state -> current.
+        event.event_data = {**data, "progress_before": data["progress_after"],
+                            "progress_after": _compact(after)}
+        await db.flush()
     # Audit includes identifiers only, never the answer, question or quotation.
     await record_learning_event(db, user_id, "practice.revoked", source="coach_chat",
         payload={"event_id": event.id, "evidence_id": data.get("evidence_id")},

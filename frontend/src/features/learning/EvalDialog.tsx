@@ -7,6 +7,7 @@ import { submitEvaluationAttempt } from './evalAttempt'
 import { EvaluationHistory, EvaluationGrounding } from './EvaluationHistory'
 import { ChapterQuizDialog } from './ChapterQuizDialog'
 import { tr, trf } from '../../i18n'
+import { ConceptProgress } from '../../ui/ConceptProgress'
 import { notifyTaskCompleted } from '../../services/dailyFeedbackApi'
 import { adoptServerTask } from '../../sync/adoptServerTask'
 import { syncEngine } from '../../sync/SyncEngine'
@@ -191,7 +192,10 @@ export function EvalDialog({
           <div data-feedback="change">
             <EvaluationGrounding result={result} />
             {result.day_progress && <p>{trf('今天已完成 {0}/{1} 项任务', [result.day_progress.done, result.day_progress.total])}</p>}
-            <p>{tr('章节掌握情况仍待更多练习与复习验证')}</p>
+            {result.progress_after
+              ? <ConceptProgress before={result.progress_before} after={result.progress_after}
+                title={result.chapter_title ?? undefined} playKey={result.attempt_id ?? `eval-${result.task_id}-${result.created_at}`} />
+              : <p>{tr('章节掌握情况仍待更多练习与复习验证')}</p>}
             {result.concepts && result.concepts.length > 0 && <ul>
               {result.concepts.map(concept => <li key={concept.concept_id}>
                 {concept.name} · {tr(({ covered: '讲清了', partial: '部分讲到', missing: '没讲到', wrong: '有错误' })[concept.verdict])}

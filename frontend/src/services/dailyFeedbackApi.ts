@@ -9,6 +9,8 @@ export interface DayProgress {
   evaluations: { id: number; task_title: string | null; score: number; verdict: string | null }[]
   quizzes: { id: number; chapter_title: string | null; score: number }[]
   mastery_changes: { name: string; before: number; after: number }[]
+  /** Concepts with direct evidence today, grouped by chapter; `new` = first time ever. */
+  concepts_lit?: { chapter_id: number; chapter_title: string; concepts: { id: number; name: string; new: boolean }[] }[]
   tasks_done: number
   tasks_total: number
   has_activity: boolean

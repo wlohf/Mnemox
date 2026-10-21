@@ -312,6 +312,7 @@ async def complete_review_task(
             chapter_mastery_level=mastery_after["estimate"],
             mastery_before=mastery_before["estimate"],
             mastery_after=mastery_after["estimate"],
+            progress_before=mastery_before, progress_after=mastery_after,
         )
         return await finish_review_attempt(db, operation, response)
 
@@ -777,6 +778,7 @@ async def submit_review_answers(
         "chapter_mastery": mastery_after,
         "mastery_before": mastery_before["estimate"],
         "mastery_after": mastery_after["estimate"],
+        "progress_before": mastery_before, "progress_after": mastery_after,
         "score": score,
         "quality": quality,
         "feedback": feedback,

@@ -179,6 +179,10 @@ def evaluation_item(row):
         "mastery_reason": meta.get("mastery_reason", "legacy"),
         "mastery_model_version": meta.get("mastery_model_version"),
         "mastery_projection": meta.get("projection"),
+        # Same-chapter snapshots taken just before and after this attempt's
+        # evidence was written; the UI animates their per-concept difference.
+        "progress_before": meta.get("projection_before"),
+        "progress_after": meta.get("projection"),
         "created_at": to_utc_iso(row.created_at),
     }
 

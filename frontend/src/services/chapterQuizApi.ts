@@ -1,4 +1,5 @@
 import { apiFetch, ApiRequestError } from './apiClient'
+import type { ChapterProgressSnapshot } from './learningApi'
 
 export interface ChapterQuizItem {
   index: number
@@ -32,6 +33,8 @@ export interface ChapterQuiz {
     mastery_reason: string | null
     mastery: {coverage: number; confidence: number; observed_concepts: number; total_concepts: number; model_version: string}
     next_steps: Array<{index: number; concept_id: number | null; question: string; reference_answer: string}>
+    progress_before?: ChapterProgressSnapshot | null
+    progress_after?: ChapterProgressSnapshot | null
   }
 }
 async function send(path: string, body: unknown, method = 'POST') {

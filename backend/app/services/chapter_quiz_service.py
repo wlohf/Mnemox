@@ -209,6 +209,7 @@ async def submit_quiz(db, uid, row_id, answers):
     grade.update({"mastery_before": before["estimate"] if comparable else None,
                   "mastery_after": after["estimate"] if comparable else None,
                   "mastery_reason": after.get("reason"), "mastery": after,
+                  "progress_before": before, "progress_after": after,
                   "chapter_title": source["chapter_title"],
                   "next_steps": [{"index": i["index"], "concept_id": i.get("concept_id"),
                                   "question": i["question"], "reference_answer": i["reference_answer"]}

@@ -18,6 +18,8 @@ export interface ReviewTaskItem {
   chapter_mastery_level?: number | null
   mastery_status_before?: string | null
   mastery_status_after?: string | null
+  progress_before?: import('./learningApi').ChapterProgressSnapshot | null
+  progress_after?: import('./learningApi').ChapterProgressSnapshot | null
   last_wrong_at?: string | null
   next_review_at?: string | null
 }

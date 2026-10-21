@@ -1,4 +1,5 @@
 import { MasteryDelta } from '../../ui/MasteryDelta'
+import { ConceptProgress } from '../../ui/ConceptProgress'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -184,12 +185,14 @@ export function ChapterQuizDialog({ open, onOpenChange, chapterId, studySessionI
       </div>
       <div data-feedback="change">
         <p>{en ? 'Recorded 3 practice answers.' : '已记录 3 道练习答案。'}</p>
-        <MasteryDelta label={en ? 'Estimated chapter mastery' : '估计章节掌握度'}
+        {result.progress_after
+          ? <ConceptProgress before={result.progress_before} after={result.progress_after} playKey={quiz.attempt_id} />
+          : <MasteryDelta label={en ? 'Estimated chapter mastery' : '估计章节掌握度'}
           before={result.mastery_before} after={result.mastery_after} modelVersion={result.mastery.model_version}
           reason={result.mastery_reason} coverage={result.mastery.coverage} confidence={result.mastery.confidence}
           observedConcepts={result.mastery.observed_concepts} totalConcepts={result.mastery.total_concepts}
           source={en ? 'This chapter quiz' : '本次章节小测'}
-          fallback={en ? 'More practice will help verify chapter mastery.' : '本章掌握情况待更多练习验证。'} />
+          fallback={en ? 'More practice will help verify chapter mastery.' : '本章掌握情况待更多练习验证。'} />}
         <p>{quiz.next_review_at ? (en ? 'Next review: ' : '下次复习：') + shortDate(quiz.next_review_at)
           : (en ? 'Complete this chapter first to schedule a review.' : '先完成这一章，系统会安排复习。')}</p>
       </div>

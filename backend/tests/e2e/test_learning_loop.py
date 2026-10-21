@@ -141,6 +141,9 @@ async def _learning_loop(tmp_path, monkeypatch):
         assert scored["score"] == 50
         assert scored["result"]["mastery_after"] is None
         assert len(scored["result"]["items"]) == 3
+        # F6: the dots animate from the pre-answer snapshot to the post-answer one.
+        assert scored["result"]["progress_before"]["concepts"][0]["ways"] == []
+        assert scored["result"]["progress_after"]["concepts"][0]["ways"] == ["quiz"]
         assert await post(f"/api/quiz/attempts/{quiz['id']}/submit", {"answers": answers}) == scored
         assert (await get("/api/review/due-count"))["due_count"] == 0
         async with factory() as db:
@@ -165,6 +168,8 @@ async def _learning_loop(tmp_path, monkeypatch):
         assert progress["reviews"]["done"] == 0
         assert progress["tomorrow_reviews"] == 1
         assert progress["mastery_changes"] == []
+        assert [c["name"] for c in progress["concepts_lit"][0]["concepts"]] == ["Vector"]
+        assert progress["concepts_lit"][0]["concepts"][0]["new"] is True
         async with factory() as db:
             schedule = await db.scalar(select(ReviewSchedule).where(ReviewSchedule.user_id == uid))
             review_id, scheduled_date = schedule.id, schedule.scheduled_date

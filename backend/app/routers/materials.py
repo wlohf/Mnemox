@@ -593,7 +593,8 @@ async def list_material_chapters(
     )
     chapters = list(result.scalars().all())
     from app.services.chapter_mastery_service import get_chapter_masteries
-    projections = await get_chapter_masteries(db, int(current_user.id), [chapter.id for chapter in chapters])
+    projections = await get_chapter_masteries(
+        db, int(current_user.id), [chapter.id for chapter in chapters], include_concepts=True)
     # Do not mutate ORM legacy columns while serializing a pure read endpoint.
     return [{
         "id": chapter.id, "title": chapter.title, "parent_id": chapter.parent_id,

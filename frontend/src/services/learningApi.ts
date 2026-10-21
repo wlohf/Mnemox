@@ -27,7 +27,28 @@ export interface DashboardData {
   today_tasks: Array<{ id: number; title: string; task_type?: string; status: string }>
 }
 
-export interface ChapterMasteryProjection {
+export type PracticeWay = 'explanation' | 'quiz' | 'review' | 'application'
+
+/** Facts behind one concept dot; no estimate is derived from them (D5). */
+export interface ConceptFact {
+  id: number
+  name: string
+  ways: PracticeWay[]
+  attention: 'due' | 'missed' | null
+  last_evidence_at: string | null
+}
+
+/** The dot-level part of a chapter projection, as stored on action results. */
+export interface ChapterProgressSnapshot {
+  chapter_id: number
+  observed_concepts: number
+  total_concepts: number
+  source_counts: Record<PracticeWay, number>
+  reason: string
+  concepts?: ConceptFact[]
+}
+
+export interface ChapterMasteryProjection extends Partial<ChapterProgressSnapshot> {
   estimate: number | null
   reason: string
   coverage: number
@@ -118,6 +139,8 @@ export interface OutputEvalResult {
   mastery_reason?: string
   mastery_model_version?: string | null
   mastery_projection?: { coverage: number; confidence: number; observed_concepts: number; total_concepts: number } | null
+  progress_before?: ChapterProgressSnapshot | null
+  progress_after?: ChapterProgressSnapshot | null
   created_at?: string
   task?: import('../sync/syncProtocol').ServerEntity
   day_progress?: { done: number; total: number; all_done_now: boolean } | null

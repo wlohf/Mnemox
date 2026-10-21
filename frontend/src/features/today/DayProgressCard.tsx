@@ -1,5 +1,6 @@
+import { useState, type CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Button, Notice } from '../../ui'
+import { Button, Notice, Tooltip, TooltipProvider } from '../../ui'
 import { tr, trf } from '../../i18n'
 import { dayProgressKey, getDayProgress, type DayProgress } from '../../services/dailyFeedbackApi'
 import s from './dailyFeedback.module.css'
@@ -24,6 +25,34 @@ export function ProgressChanges({ progress, max = 3 }: { progress: DayProgress; 
   )}</>
 }
 
+/** "今天点亮 N 个知识点" with one dot per concept; new dots pop once per change. */
+export function LitConcepts({ progress, max = 12 }: { progress: DayProgress; max?: number }) {
+  const concepts = (progress.concepts_lit ?? []).flatMap(group =>
+    group.concepts.map(concept => ({ ...concept, chapter: group.chapter_title })))
+  const fresh = concepts.filter(concept => concept.new).length
+  const key = `mx-lit-row:${progress.day}:${concepts.length}`
+  const [play] = useState(() => {
+    try {
+      if (localStorage.getItem(key)) return false
+      localStorage.setItem(key, '1')
+      return true
+    } catch { return false }
+  })
+  if (!concepts.length) return null
+  return <TooltipProvider><div className={s.lit} data-play={String(play)}>
+    <span className={s.litDots} aria-hidden>
+      {concepts.slice(0, max).map((concept, i) => <Tooltip key={concept.id} label={<>
+        <strong>{concept.name}</strong> · {concept.chapter}
+      </>}>
+        <i data-new={String(concept.new)} style={{ '--i': i } as CSSProperties} />
+      </Tooltip>)}
+      {concepts.length > max && <em>+{concepts.length - max}</em>}
+    </span>
+    <span>{trf('今天点亮 {0} 个知识点', [concepts.length])}
+      {fresh > 0 && <span className={s.litFresh}>{' · '}{trf('{0} 个第一次练到', [fresh])}</span>}</span>
+  </div></TooltipProvider>
+}
+
 export function DayProgressCard({ nextTitle }: { nextTitle?: string }) {
   const today = useDayProgress()
   const yesterday = useDayProgress('yesterday', today.isSuccess && !today.data.has_activity)
@@ -38,6 +67,7 @@ export function DayProgressCard({ nextTitle }: { nextTitle?: string }) {
     <ProgressTags progress={progress} />
     <div data-feedback="change">
       <p>{trf('完成 {0} / {1} 件任务', [progress.tasks_done, progress.tasks_total])}</p>
+      <LitConcepts progress={progress} />
       <ProgressChanges progress={progress} />
     </div>
     <p data-feedback="next">{isToday ? tr('继续下面的下一件事') : nextTitle

@@ -92,6 +92,10 @@ class CoachAnswerFeedbackTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(evidence.source_event_id, first["event_id"])
             self.assertIsNone(first["mastery_before"])
             self.assertIsNone(first["mastery_after"])
+            # F6: the recorded answer lights its concept's dot (no percentage).
+            dot = lambda progress: {c["id"]: c["ways"] for c in progress["concepts"]}[self.cid]
+            self.assertEqual(dot(first["progress_before"]), [])
+            self.assertEqual(dot(first["progress_after"]), ["quiz"])
             self.assertEqual((await db.get(Chapter, self.chapter_id)).mastery_level, 17)
             self.assertEqual(len(await list_coach_practice_feedback(db, self.uid, self.conv)), 1)
 
@@ -214,6 +218,9 @@ class CoachAnswerFeedbackTests(unittest.IsolatedAsyncioTestCase):
             repeated = await undo_coach_practice(db, self.uid, evidence_id=result["evidence_id"])
             self.assertTrue(undone["revoked"])
             self.assertEqual(undone, repeated)
+            # Undo plays the change backwards: the recorded state becomes "before".
+            self.assertEqual(undone["progress_before"], result["progress_after"])
+            self.assertEqual(undone["progress_after"]["observed_concepts"], 0)
             self.assertEqual(await db.scalar(select(func.count()).select_from(LearnerEvidence)), 0)
             state = await db.get(UserConceptState, (self.uid, self.cid))
             self.assertEqual(state.attempt_count, 0)

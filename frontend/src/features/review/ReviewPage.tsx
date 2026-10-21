@@ -36,9 +36,28 @@ import { Page, PageHeader } from '../../ui'
 import { AnswerReveal, RecallGrades, gradeForKey, recallStyles } from './Recall'
 import s from './review.module.css'
 import { nextReviewLabel, reviewSummary } from './reviewFeedback'
-import { trf } from '../../i18n'
+import { ConceptProgress } from '../../ui/ConceptProgress'
+import type { ChapterProgressSnapshot } from '../../services/learningApi'
+import { tr, trf } from '../../i18n'
 
-interface SessionResult { quality: number; title: string; next?: string | null; before?: string | null; after?: string | null }
+interface SessionResult {
+  quality: number; title: string; next?: string | null; before?: string | null; after?: string | null
+  key?: number; chapterTitle?: string; progressBefore?: ChapterProgressSnapshot | null; progressAfter?: ChapterProgressSnapshot | null
+}
+
+/** One panel per reviewed chapter: first snapshot before, last snapshot after. */
+function chapterChanges(results: SessionResult[]) {
+  const byChapter = new Map<number, { title?: string; key: string; before?: ChapterProgressSnapshot | null; after: ChapterProgressSnapshot }>()
+  for (const result of results) {
+    const after = result.progressAfter
+    if (!after) continue
+    const existing = byChapter.get(after.chapter_id)
+    byChapter.set(after.chapter_id, existing
+      ? { ...existing, after }
+      : { title: result.chapterTitle, key: `review-${after.chapter_id}-${result.key}`, before: result.progressBefore, after })
+  }
+  return [...byChapter.values()]
+}
 
 type Scope = 'due' | 'all'
 type Kind = 'all' | 'question' | 'chapter'
@@ -266,7 +285,12 @@ function ReviewSession({
   const finished = index >= queue.length
 
   const advance = (quality?: number, saved?: ReviewTaskItem | null) => {
-    if (quality !== undefined) setResults(r => [...r, { quality, title: current.content, next: saved?.next_review_at ?? saved?.scheduled_date, before: saved?.mastery_status_before, after: saved?.mastery_status_after }])
+    if (quality !== undefined) setResults(r => [...r, {
+      quality, title: current.content, next: saved?.next_review_at ?? saved?.scheduled_date,
+      before: saved?.mastery_status_before, after: saved?.mastery_status_after,
+      key: current.task_id, chapterTitle: current.chapter_title,
+      progressBefore: saved?.progress_before, progressAfter: saved?.progress_after,
+    }])
     setIndex(i => i + 1)
   }
 
@@ -284,7 +308,9 @@ function ReviewSession({
               ? reviewSummary(results.map(r => r.quality))
               : '复习结果已经记录，下一次复习时间已按你的表现调整。'}
           </p>
-          <ul data-feedback="change">{results.map((r, i) => <li key={i}>{r.title.slice(0, 80)} · {r.quality}/5 · {nextReviewLabel(r.next)}{r.before && r.after && r.before !== r.after ? ` · ${MASTERY[r.before]?.label ?? r.before} → ${MASTERY[r.after]?.label ?? r.after}` : null}</li>)}</ul>
+          <ul data-feedback="change">{results.map((r, i) => <li key={i}>{r.title.slice(0, 80)} · {r.quality}/5 · {nextReviewLabel(r.next)}{r.before && r.after && r.before !== r.after ? ` · ${tr(MASTERY[r.before]?.label ?? r.before)} → ${tr(MASTERY[r.after]?.label ?? r.after)}` : null}</li>)}</ul>
+          {chapterChanges(results).map(change => <ConceptProgress key={change.key} className={s.doneProgress}
+            title={change.title} before={change.before} after={change.after} playKey={change.key} />)}
           <Button data-feedback="next" variant="primary" onClick={onExit}>
             返回复习列表
           </Button>

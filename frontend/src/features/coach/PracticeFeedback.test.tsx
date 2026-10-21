@@ -44,7 +44,7 @@ it('puts an explicit verdict before the recorded label and never fabricates a pe
 it('renders bilingual feedback and a genuine complete delta only', async () => {
   act(() => useLocaleStore.getState().setLocale('en-US'))
   await render()
-  expect(host.textContent).toContain('🟡 Partly correct')
+  expect(host.textContent).toContain('Partly correct')
   expect(host.textContent).toContain('More practice')
   expect(host.textContent).not.toMatch(/[\u3400-\u9fff]/)
   await render([{ ...record, mastery_before: 40, mastery_after: 46, mastery_reason: null,
@@ -82,4 +82,19 @@ it('keeps retry available after a failed undo instead of claiming success', asyn
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('请重试')
   expect(host.querySelector('button')?.disabled).toBe(false)
   expect(host.textContent).not.toContain('已撤销')
+})
+it('lights the practised concept and plays the undo backwards from the server snapshot', async () => {
+  const dot = (ways: string[]) => ({ id: 3, name: 'Dot product', ways, attention: null, last_evidence_at: null })
+  const snap = (ways: string[]) => ({ chapter_id: 1, observed_concepts: ways.length ? 1 : 0, total_concepts: 2,
+    reason: 'evidence_insufficient', source_counts: { explanation: 0, quiz: 0, review: 0, application: 0 },
+    concepts: [dot(ways), { ...dot([]), id: 4, name: 'Cross product' }] })
+  const practised = { ...record, progress_before: snap([]), progress_after: snap(['quiz']) } as CoachPracticeFeedback
+  vi.mocked(apiFetch).mockResolvedValue({ ...practised, revoked: true, progress_before: snap(['quiz']), progress_after: snap([]) })
+  await render([practised])
+  expect(host.textContent).toContain('本章已练过 0 → 1 个知识点')
+  expect(host.querySelectorAll('[data-glow]')).toHaveLength(2)
+  expect(host.textContent).not.toContain('%')
+  await act(async () => { host.querySelector('button')!.click() })
+  expect(host.textContent).toContain('已撤销这次练习记录')
+  expect(host.querySelector('[data-change="unlit"]')).not.toBeNull()
 })

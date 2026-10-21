@@ -212,6 +212,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
       refreshLists()
       void qc.invalidateQueries({ queryKey: ['coach', 'practice-feedback'] })
       void qc.invalidateQueries({ queryKey: ['learning'] })
+      void qc.invalidateQueries({ queryKey: ['day-progress'] })
       void qc.invalidateQueries({ queryKey: ['learner'] })
       if (error && !needsAI) {
         const title = controller.signal.aborted ? '已停止生成' : '回复未完成'

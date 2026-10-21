@@ -1,4 +1,4 @@
-import { tr } from '../../i18n'
+import { tr, trf } from '../../i18n'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { qk } from '../../app/queryClient'
@@ -26,7 +26,9 @@ import { Prose } from '../../ui/Prose'
 import type { MaterialChapter, MaterialItem } from '../../services/materialApi'
 import type { ChatProject } from '../../services/conversationApi'
 import { getApiErrorMessage } from '../../services/apiClient'
-import type { LearningAnalysisResponse } from '../../services/learningApi'
+import type { ChapterProgressSnapshot, LearningAnalysisResponse } from '../../services/learningApi'
+import { ConceptDotsMini, useSinceLastVisit } from '../../ui/ConceptProgress'
+import { useAuthStore } from '../../stores/authStore'
 import { PlanProposalSheet } from '../learning/PlanProposalSheet'
 import { StudyBar } from './StudyBar'
 import { getLocale } from '../../i18n'
@@ -478,6 +480,11 @@ function Outline({
   }
 
   const withMastery = chapters ?? []
+  const userId = useAuthStore(state => state.user?.id ?? null)
+  const snapshots = useMemo(() => withMastery
+    .filter(c => c.mastery_projection?.concepts)
+    .map(c => ({ chapter_id: c.id, concepts: c.mastery_projection!.concepts })), [withMastery])
+  const glow = useSinceLastVisit(userId == null ? null : String(userId), snapshots)
 
   return (
     <nav className={s.outline} aria-label="目录">
@@ -500,15 +507,22 @@ function Outline({
       {withMastery.length > 0 && (
         <>
           <p className={s.outlineTitle} style={{ marginTop: '1.5rem' }}>
-            章节掌握度
+            知识点进展
           </p>
           <ul className={s.chapters}>
-            {withMastery.map(c => (
-              <li key={c.id} className={s.chapter}>
-                <span title={c.title}>{c.title}</span>
-                <span>{c.mastery_level == null ? tr('待验证') : <MasteryPips level={Math.round((c.mastery_level / 100) * 5)} />}</span>
+            {withMastery.map(c => {
+              const projection = c.mastery_projection
+              const concepts = projection?.concepts
+              const fresh = glow.get(c.id)
+              return <li key={c.id} className={s.chapter} data-has-dots={String(!!concepts?.length)}>
+                <span title={c.title}>{c.title}{fresh && <span className={s.chapterFresh}>{trf('新进展 {0}', [fresh.size])}</span>}</span>
+                {concepts?.length
+                  ? <ConceptDotsMini after={projection as ChapterProgressSnapshot} glowIds={fresh} className={s.chapterDots} />
+                  : <span>{c.mastery_level != null
+                    ? <MasteryPips level={Math.round((c.mastery_level / 100) * 5)} />
+                    : projection?.reason === 'no_concepts' ? tr('未拆出知识点') : tr('待验证')}</span>}
               </li>
-            ))}
+            })}
           </ul>
         </>
       )}

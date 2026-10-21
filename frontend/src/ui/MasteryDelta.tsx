@@ -1,3 +1,4 @@
+import { parseServerTime } from '../lib/dates'
 import type { ReactNode } from 'react'
 import { getLocale } from '../i18n'
 
@@ -29,7 +30,7 @@ export function MasteryDelta({ label, before, after, modelVersion, reason, scope
   }
   const en = getLocale() === 'en-US'
   const direction = after > before ? (en ? 'increased' : '上升') : after < before ? (en ? 'decreased' : '下降') : (en ? 'unchanged' : '持平')
-  const date = observedAt ? new Date(observedAt) : null
+  const date = parseServerTime(observedAt)
   return <div role="status" aria-label={`${label} ${Math.round(before)}% → ${Math.round(after)}% · ${direction}`}>
     <strong>{label} {Math.round(before)}% → {Math.round(after)}%</strong>
     <span> · {direction}</span>
