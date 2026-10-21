@@ -78,6 +78,20 @@ it('history retry preserves an unsaved answer when browser storage is unavailabl
     expect(calls[calls.length - 1][0].task_version).toBe(2)
   } finally { storage.mockRestore() }
 })
+it('a restored older result preserves the new active study session for revision', async () => {
+  vi.mocked(getTaskEvaluations).mockResolvedValue([{...result, study_session_id:8}])
+  await render()
+  await click('改一改再评'); await answer('Explain in my new session'); await click('开始评估')
+  const calls = vi.mocked(submitEvaluationAttempt).mock.calls
+  expect(calls[calls.length - 1][0].study_session_id).toBe(9)
+})
+it('a restored result never resubmits its already-ended study session', async () => {
+  vi.mocked(getTaskEvaluations).mockResolvedValue([{...result, study_session_id:9}])
+  await render()
+  await click('改一改再评'); await answer('Revise an ended session'); await click('开始评估')
+  const calls = vi.mocked(submitEvaluationAttempt).mock.calls
+  expect(calls[calls.length - 1][0].study_session_id).toBeUndefined()
+})
 it('a revised answer uses the returned task version and does not reuse the ended study session', async () => {
   await render(); await answer('First attempt'); await click('开始评估')
   expect(vi.mocked(submitEvaluationAttempt).mock.calls[0][0].study_session_id).toBe(9)

@@ -19,7 +19,7 @@ const env=Object.fromEntries(['PATH','HOME','LANG'].filter(k=>process.env[k]).ma
 Object.assign(env,{PYTHONPATH:join(root,'backend'),ENVIRONMENT:'test',DEBUG:'false',
  DATABASE_URL:`sqlite+aiosqlite:///${join(out,'acceptance.db')}`,MNEMOX_DATA_DIR:join(out,'data'),
  SECRET_KEY:'isolated-feedback-acceptance-secret-never-production',MNEMOX_FEEDBACK_ACCEPTANCE:'1',
- RATE_LIMIT_ENABLED:'false',RAG_ENABLED:'false',MCP_ENABLED:'false',COACH_IDLE_DIGEST_ENABLED:'false',
+ APP_UPDATE_MANIFEST_URL:'',RATE_LIMIT_ENABLED:'false',RAG_ENABLED:'false',MCP_ENABLED:'false',COACH_IDLE_DIGEST_ENABLED:'false',
  OUTBOX_WORKER_ENABLED:'false',AGENT_RUNTIME_SCHEDULER_ENABLED:'false',KNOWLEDGE_V2_ENABLED:'false',
  KNOWLEDGE_LLM_EXTRACTION_ENABLED:'false',GRAPH_BACKEND:'sql',NEO4J_GRAPH_ENABLED:'false',
  CORS_ORIGINS:JSON.stringify([base]),MNEMOX_API_PROXY_TARGET:`http://127.0.0.1:${apiPort}`,
@@ -66,6 +66,11 @@ try {
  })
  page=await context.newPage();page.setDefaultTimeout(20000)
  page.on('pageerror',e=>errors.push(e.message))
+ page.on('response',response=>{
+  const url=new URL(response.url())
+  if(url.origin===base&&url.pathname.startsWith('/api/')&&response.status()>=500)
+   errors.push(`${response.status()} ${url.pathname}`)
+ })
  await page.goto(base+'/login')
  const username=await page.evaluate(async()=>{
   const {register}=await import('/src/services/authApi.ts')
@@ -106,6 +111,7 @@ try {
  assert.equal(history.evaluations.length,2)
  assert.equal(history.evaluations[0].comparison.comparable,true)
  assert(history.evaluations[0].next_step.review_at)
+ assert.equal((await api('/api/study-sessions/current')).session, null, 'Passing revision must close the active study session')
  await page.screenshot({path:join(out,'evaluation-comparison-desktop.png')})
  record('revision-uses-new-version-and-shows-comparison-and-review')
  await page.setViewportSize({width:390,height:844})

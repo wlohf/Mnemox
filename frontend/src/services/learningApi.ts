@@ -132,6 +132,7 @@ export interface FeedbackComparison {
 }
 
 export interface OutputEvalResult {
+  study_session_id?: number | null
   comparison?: FeedbackComparison | null
   next_step?: { kind: 'quiz' | 'revise'; chapter_id: number | null; material_id: number | null;
     focus_concepts: Array<{ id: number; name: string }>; review_at: string | null } | null

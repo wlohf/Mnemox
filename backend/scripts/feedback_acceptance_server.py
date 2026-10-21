@@ -59,6 +59,10 @@ async def initialize():
 
 def serve(port):
     guard()
+    from app.config import settings
+    # The production validator substitutes a default for blank environment values.
+    # Disable only the update checker after the disposable-test guard has passed.
+    settings.APP_UPDATE_MANIFEST_URL = ""
     from sqlalchemy import select
     from app.ai.factory import AIProviderFactory
     from app.models.concept import Concept

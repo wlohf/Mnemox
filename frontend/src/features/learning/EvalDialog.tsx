@@ -116,7 +116,8 @@ export function EvalDialog({
       {output_text: answer, rubric: criteria, study_session_id: sessionId.current}))
   }
   const revise = (answer = output) => {
-    sessionId.current = undefined
+    // A restored result may precede the currently active study session.
+    if (result?.study_session_id === sessionId.current) sessionId.current = undefined
     setResult(null)
     updateDraft(answer, rubric)
   }
@@ -233,7 +234,7 @@ export function EvalDialog({
         </Notice>
       )}
       {!result && history && <EvaluationHistory latest={history} onRevise={(answer, previousRubric) => {
-        sessionId.current = undefined
+        if (history?.study_session_id === sessionId.current) sessionId.current = undefined
         updateDraft(answer, previousRubric ?? rubric)
       }} />}
       {!result && historyFailed && <Notice tone="warning" title={tr('暂时无法读取上次评估，请稍后重试')}
