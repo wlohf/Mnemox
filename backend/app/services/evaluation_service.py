@@ -98,7 +98,8 @@ async def evaluation_snapshot(db, user_id, body):
             "chapter_title": chapter.title if chapter else None,
             "output_text": output, "rubric": rubric, "grounding": grounding,
             "source_ref": source_ref, "reference_text": text, "concepts": concepts,
-            "answer_hash": answer_hash}
+            "answer_hash": answer_hash,
+            "chapter_content_hash": hashlib.sha256((chapter.content or "").encode()).hexdigest() if chapter else None}
 
 
 def matched_concepts(raw, allowed):
@@ -183,6 +184,7 @@ def evaluation_item(row):
         # evidence was written; the UI animates their per-concept difference.
         "progress_before": meta.get("projection_before"),
         "progress_after": meta.get("projection"),
+        "comparison": meta.get("comparison"), "next_step": meta.get("next_step"),
         "created_at": to_utc_iso(row.created_at),
     }
 

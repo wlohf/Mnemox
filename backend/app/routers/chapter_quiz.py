@@ -54,3 +54,15 @@ async def submit(attempt_id: int, body: QuizAnswers, db: AsyncSession = Depends(
 @router.post("/attempts/{attempt_id}/wrong-questions")
 async def wrong_questions(attempt_id: int, body: QuizMistakes, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     return await service.add_wrong_answers(db, int(user.id), attempt_id, body.indexes)
+
+
+@router.get("/chapters/{chapter_id}/latest")
+async def latest(chapter_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    from sqlalchemy import select
+    from app.models.chapter_quiz import ChapterQuizAttempt
+    uid = int(user.id)
+    await service.owned_chapter(db, uid, chapter_id)
+    row = await db.scalar(select(ChapterQuizAttempt).where(
+        ChapterQuizAttempt.user_id == uid, ChapterQuizAttempt.chapter_id == chapter_id,
+    ).order_by(ChapterQuizAttempt.id.desc()).limit(1))
+    return {"attempt": await service.serialize(db, uid, row) if row else None}

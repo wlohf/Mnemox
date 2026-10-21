@@ -277,3 +277,49 @@ class EvaluationAttemptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(progress.status_code, 200, progress.text)
         item = next(item for item in progress.json()["materials"] if item["material_id"] == self.material)
         self.assertEqual(item["output_quality"], 45)
+
+
+    async def test_feedback_comparison_survives_replay_and_history(self):
+        self.response.update(score=45, concepts=[{"name": "Vector", "verdict": "wrong"}])
+        first = await self.post(self.body(output_text="Only a number"))
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()["next_step"]["focus_concepts"][0]["id"], self.concept)
+        self.response.update(score=85, concepts=[{"name": "Vector", "verdict": "covered"}])
+        body = self.body(task_version=first.json()["task"]["sync_version"])
+        second = await self.post(body)
+        self.assertEqual(second.status_code, 200, second.text)
+        comparison = second.json()["comparison"]
+        self.assertTrue(comparison["comparable"])
+        self.assertEqual(comparison["changes"][0]["change"], "improved")
+        self.assertEqual(comparison["previous_id"], first.json()["evaluation_id"])
+        self.assertIsNotNone(second.json()["next_step"]["review_at"])
+        self.assertEqual((await self.post(body)).json(), second.json())
+        history = (await self.client.get(f"/api/learning/evaluations?task_id={self.task}")).json()
+        self.assertEqual(history["evaluations"][0]["comparison"], comparison)
+        self.assertIsNone(second.json()["mastery_after"])
+        self.uid = self.other
+        self.assertEqual((await self.client.get(f"/api/learning/evaluations?task_id={self.task}")).status_code, 404)
+
+    async def test_changed_reference_or_identical_answer_cannot_claim_improvement(self):
+        first = await self.post(self.body())
+        version = first.json()["task"]["sync_version"]
+        same = await self.post(self.body(task_version=version))
+        self.assertEqual(same.json()["comparison"]["reason"], "same_answer")
+        self.assertFalse(same.json()["comparison"]["comparable"])
+        changed = await self.post(self.body(output_text="New explanation", rubric="Different rubric",
+            task_version=same.json()["task"]["sync_version"]))
+        self.assertEqual(changed.json()["comparison"]["reason"], "reference_changed")
+        self.assertEqual(changed.json()["comparison"]["changes"], [])
+
+    async def test_next_quiz_targets_the_last_explanation_gap(self):
+        from app.services.feedback_continuity import quiz_followup
+        self.response.update(score=45, concepts=[{"name": "Vector", "verdict": "partial"}])
+        result = await self.post(self.body())
+        self.assertEqual(result.status_code, 200, result.text)
+        async with self.factory() as db:
+            chapter = await db.get(Chapter, self.chapter)
+            followup = await quiz_followup(db, self.uid, chapter, [{"id": self.concept, "name": "Vector"}])
+            self.assertEqual(followup["kind"], "evaluation")
+            self.assertEqual(followup["focus_concepts"], [{"id": self.concept, "name": "Vector"}])
+            chapter.content = "Changed source"
+            self.assertIsNone(await quiz_followup(db, self.uid, chapter, [{"id": self.concept, "name": "Vector"}]))

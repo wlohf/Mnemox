@@ -206,3 +206,40 @@ class ChapterQuizTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(failed["status"], "generation_failed")
         self.assertEqual(failed["questions"], [])
         self.assertIsNone(failed["score"])
+
+
+    async def test_followup_tests_weak_point_and_comparison_is_durable(self):
+        first = (await self.start()).json()
+        self.assertEqual((await self.submit(first["id"])).status_code, 200)
+        questions = [{**q, "question": "New application " + str(q["index"])} for q in self.questions]
+        grade = {"feedback": "Explained independently.", "items": [
+            {**item, "verdict": "correct", "score": 100} for item in self.grade["items"]]}
+        self.provider.chat.side_effect = [json.dumps({"questions": questions}), json.dumps(grade)]
+        next_quiz = await self.start()
+        self.assertEqual(next_quiz.status_code, 200, next_quiz.text)
+        self.assertEqual(next_quiz.json()["focus_concepts"], [{"id": self.concept, "name": "Energy"}])
+        current = await self.submit(next_quiz.json()["id"])
+        self.assertEqual(current.status_code, 200, current.text)
+        comparison = current.json()["result"]["comparison"]
+        self.assertTrue(comparison["comparable"])
+        self.assertEqual(comparison["changes"][0]["change"], "improved")
+        self.assertEqual(comparison["previous_id"], first["id"])
+        latest = await self.client.get(f"/api/quiz/chapters/{self.chapter}/latest", headers=self.headers)
+        self.assertEqual(latest.json()["attempt"]["result"]["comparison"], comparison)
+        foreign = await self.client.get(f"/api/quiz/chapters/{self.chapter}/latest", headers={"x-user": str(self.other)})
+        self.assertEqual(foreign.status_code, 404)
+        async with self.factory() as db:
+            self.assertEqual(await db.scalar(select(func.count(ReviewSchedule.id))), 0)
+        # Grading does not see previous verdicts, avoiding an anchored assessor.
+        grading_prompt = self.provider.chat.call_args.args[0][0]["content"]
+        self.assertNotIn("avoid_questions", grading_prompt)
+
+    async def test_followup_rejects_repeated_questions_without_fake_result(self):
+        first = (await self.start()).json()
+        await self.submit(first["id"])
+        self.provider.chat.side_effect = [json.dumps({"questions": self.questions})]
+        result = await self.start()
+        self.assertEqual(result.status_code, 503, result.text)
+        self.assertEqual(result.json()["status"], "generation_failed")
+        self.assertIsNone(result.json()["result"])
+        self.assertEqual(result.json()["questions"], [])

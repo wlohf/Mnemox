@@ -54,6 +54,7 @@ async def serialize(db, uid, row):
         "result": row.grade_json, "score": row.score, "error_code": row.error_code,
         "wrong_question_ids": row.wrong_question_ids_json,
         "next_review_at": to_utc_iso(schedule.scheduled_date) if schedule and schedule.scheduled_date else None,
+        "focus_concepts": (row.source_json.get("followup") or {}).get("focus_concepts", []),
         "created_at": to_utc_iso(row.created_at), "submitted_at": to_utc_iso(row.submitted_at) if row.submitted_at else None,
     }
 
@@ -106,13 +107,16 @@ async def start_quiz(db, uid, chapter_id, attempt_id, session_id=None):
             Concept.user_id == uid, ConceptLink.user_id == uid,
             ConceptLink.target_type == "chapter", ConceptLink.target_id == chapter_id,
             Concept.review_status == "confirmed"))).all()
+        from app.services.feedback_continuity import quiz_followup
+        linked = [{"id": c.id, "name": c.name} for c in concepts]
+        followup = await quiz_followup(db, uid, chapter, linked)
         excerpt = chapter.content[:16000]
         row = ChapterQuizAttempt(user_id=uid, chapter_id=chapter_id, study_session_id=session_id,
             attempt_id=attempt_id, questions_json=[], answers_json={}, wrong_question_ids_json={},
             source_json={"chapter_id": chapter_id, "chapter_title": chapter.title, "content": excerpt,
                          "source_hash": hashlib.sha256(chapter.content.encode()).hexdigest(),
                          "source_excerpt_only": len(chapter.content) > len(excerpt),
-                         "concepts": [{"id": c.id, "name": c.name} for c in concepts],
+                         "concepts": linked, "followup": followup,
                          "rubric_version": "chapter-quiz-v1"})
         db.add(row)
     row.status, row.error_code, row.lease_token, row.updated_at = "generating", None, str(uuid4()), utc_now_db()
@@ -206,6 +210,8 @@ async def submit_quiz(db, uid, row_id, answers):
                          "rubric_version": source["rubric_version"], "source_hash": source["source_hash"]})
     after = await get_chapter_mastery(db, uid, row.chapter_id)
     comparable = before["model_version"] == after["model_version"] and before["estimate"] is not None and after["estimate"] is not None
+    from app.services.feedback_continuity import quiz_comparison
+    grade["comparison"] = quiz_comparison(source, grade, model)
     grade.update({"mastery_before": before["estimate"] if comparable else None,
                   "mastery_after": after["estimate"] if comparable else None,
                   "mastery_reason": after.get("reason"), "mastery": after,

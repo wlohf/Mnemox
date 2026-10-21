@@ -1119,7 +1119,11 @@ async def evaluate_output(
     await db.flush()
     evidence_count = await record_evaluation_evidence(db, uid, row, snapshot)
     after = await get_chapter_mastery(db, uid, snapshot["chapter_id"]) if snapshot["chapter_id"] else None
+    from app.services.feedback_continuity import evaluation_comparison, evaluation_next_step, reference_signature
+    comparison = await evaluation_comparison(db, uid, row, snapshot)
     row.assessment_meta = {
+        "comparison": comparison, "reference_signature": reference_signature(snapshot),
+        "chapter_content_hash": snapshot["chapter_content_hash"],
         "task_title": snapshot["task_title"], "chapter_title": snapshot["chapter_title"],
         "mastery_reason": (after["reason"] if after else "no_chapter"),
         "mastery_model_version": after["model_version"] if after else None,
@@ -1142,6 +1146,8 @@ async def evaluate_output(
         await close_active_session(db, uid, session, "evaluated")
     await db.flush()
     await db.refresh(task)
+    row.assessment_meta = {**row.assessment_meta, "next_step": await evaluation_next_step(db, uid, row)}
+    await db.flush()
     await db.refresh(row)
     from app.routers.goals import _task_item
     response = {
