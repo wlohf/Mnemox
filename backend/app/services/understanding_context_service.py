@@ -9,17 +9,30 @@ from app.services.context_policy import request_for_user
 from app.utils.prompt_safety import wrap_untrusted_context
 
 
-async def understanding_context(db, user_id, query='上次学习的卡点、尝试与结果、近期变化', *, request=None):
+async def understanding_context(db, user_id, query='上次学习的卡点、尝试与结果、近期变化', *, request=None, use_graph=None):
     pref = await db.get(UnderstandingPreference, user_id)
     if not settings.UNDERSTANDING_ENABLED or not pref or not pref.consume_enabled:
         return {}
     preference_revision = pref.revision
-    memory = await search_episode_memory(db, user_id, query)
+    from app.services.memory_retrieval_service import needs_associative_recall
+    if use_graph is None:
+        use_graph = not settings.MEMORY_GRAPH_ON_DEMAND or needs_associative_recall(query)
+    memory = await search_episode_memory(db, user_id, query, use_graph=use_graph)
     pref = await db.get(UnderstandingPreference, user_id, populate_existing=True)
     if not pref or not pref.consume_enabled or pref.revision != preference_revision:
         return {}
     if request is None:
         request = await request_for_user(db, user_id, query)
+    if settings.MEMORY_SEMANTIC_ENABLED:
+        from app.services.memory_retrieval_service import semantic_candidates
+        semantic, semantic_status = await semantic_candidates(db, user_id, request,
+            kinds=("experience",), limit=12)
+        existing = {str(row.get("id")) for row in memory.get("experiences", [])}
+        additions = [{**hit.document.content, "retrieved_by": "semantic",
+                      "source_version": hit.document.version}
+                     for hit in semantic if str(hit.document.content.get("id")) not in existing]
+        memory["experiences"] = (memory.get("experiences", []) + additions)[:12]
+        memory["semantic"] = semantic_status
     live, incomplete = await live_experiences(db, user_id, now=request.now)
     hypotheses, corrections = [], []
     diagnostics = {}

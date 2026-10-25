@@ -368,7 +368,7 @@ class RetrievalRouter:
         return [RetrievalHit(source_type="memory", source_id=row["id"], title=row["key"],
             excerpt=row["value"][:400], score=row["score"], metadata={
                 **{key: value for key, value in row.items() if key not in {"value", "evidence"}},
-                "retrieval_backend": "confirmed_memory_sql",
+                "retrieval_backend": "confirmed_memory_hybrid" if row.get("source_version") else "confirmed_memory_sql",
             }) for row in rows]
 
     async def _search_concepts(self, query: str, user_id: int, limit: int) -> list[RetrievalHit]:

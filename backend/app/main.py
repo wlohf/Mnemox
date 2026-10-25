@@ -223,6 +223,8 @@ async def lifespan(app: FastAPI):
     knowledge_extraction_worker = None
     knowledge_projection_worker = None
     coach_idle_digest_worker = None
+    memory_index_worker = None
+    app.state.memory_index_worker = None
     app.state.coach_idle_digest_worker = None
     app.state.projection_outbox_worker = None
     app.state.agent_runtime_worker = None
@@ -381,6 +383,11 @@ async def lifespan(app: FastAPI):
         agent_job_recovery_worker = create_agent_job_recovery_worker(async_session_maker)
         app.state.agent_job_recovery_worker = agent_job_recovery_worker
         agent_job_recovery_worker.start()
+        if settings.MEMORY_SEMANTIC_ENABLED and settings.ENVIRONMENT.lower() not in {"test", "testing"}:
+            from app.services.memory_index_worker import MemoryIndexWorker
+            memory_index_worker = MemoryIndexWorker(async_session_maker)
+            app.state.memory_index_worker = memory_index_worker
+            memory_index_worker.start()
         if _coach_idle_digest_worker_allowed():
             from app.services.coach_idle_digest_worker import CoachIdleDigestWorker
             coach_idle_digest_worker = CoachIdleDigestWorker(
@@ -428,6 +435,8 @@ async def lifespan(app: FastAPI):
         else:
             yield
     finally:
+        if memory_index_worker is not None:
+            await memory_index_worker.stop()
         deletion_retry_task.cancel()
         export_cleanup_task.cancel()
         await asyncio.gather(deletion_retry_task, export_cleanup_task, return_exceptions=True)

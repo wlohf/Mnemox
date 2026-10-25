@@ -148,6 +148,28 @@ class Settings(BaseSettings):
     NEO4J_DATABASE: str = Field(default="neo4j", min_length=1, max_length=120)
     NEO4J_GRAPH_SHADOW_TIMEOUT_SECONDS: float = Field(default=2.0, ge=0.1, le=30.0)
     # Separate opt-ins: SQL understanding is available without Neo4j.
+    # Memory projections are disposable. Existing SQL records remain authoritative.
+    MEMORY_MULTIGRAIN_ENABLED: bool = True
+    MEMORY_CONTEXT_IO_BUDGET_SECONDS: float = Field(default=2.5, ge=0.05, le=30)
+    MEMORY_SEMANTIC_ENABLED: bool = False
+    MEMORY_RETRIEVAL_TIMEOUT_SECONDS: float = Field(default=1.5, ge=0.05, le=15)
+    MEMORY_SEMANTIC_MIN_SCORE: float = Field(default=0.55, ge=0, le=1)
+    MEMORY_INDEX_POLL_SECONDS: int = Field(default=60, ge=5, le=3600)
+    MEMORY_INDEX_TIMEOUT_SECONDS: float = Field(default=20, ge=1, le=120)
+    MEMORY_INDEX_MAX_UPSERTS_PER_CYCLE: int = Field(default=32, ge=1, le=500)
+    MEMORY_INDEX_MAX_SOURCE_CHARS: int = Field(default=6000, ge=512, le=20000)
+    MEMORY_GRAPH_ON_DEMAND: bool = True
+    MEMORY_GRAPH_TIMEOUT_SECONDS: float = Field(default=0.8, ge=0.05, le=10)
+    MEMORY_DECISION_MODE: Literal["off", "shadow", "active"] = "off"
+    MEMORY_DECISION_TIMEOUT_SECONDS: float = Field(default=0.8, ge=0.05, le=10)
+    MEMORY_DECISION_MAX_CANDIDATES: int = Field(default=12, ge=1, le=30)
+    MEMORY_DECISION_MAX_CANDIDATE_CHARS: int = Field(default=1200, ge=200, le=4000)
+    MEMORY_DECISION_EXCLUDE_MAX: float = Field(default=0.1, ge=0, le=0.49)
+    MEMORY_DECISION_INCLUDE_MIN: float = Field(default=0.75, ge=0.5, le=1)
+    TYPESAFE_API_KEY: str = Field(default="", repr=False)
+    TYPESAFE_BASE_URL: str = "https://api.typesafe.ai/v1"
+    TYPESAFE_MODEL: str = "jev-latest"
+
     UNDERSTANDING_ENABLED: bool = True
     GRAPHITI_EPISODES_ENABLED: bool = False
     UNDERSTANDING_DAILY_MODEL_CALLS: int = Field(default=40, ge=1, le=500)

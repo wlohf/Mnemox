@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 
 from app.config import settings
@@ -23,6 +24,10 @@ def _clear_chroma_sync(user_id: int) -> dict:
     allowed = {settings.RAG_COLLECTION_NAME, settings.KNOWLEDGE_CHROMA_COLLECTION_NAME}
     collections = client.list_collections()
     names = [item if isinstance(item, str) else item.name for item in collections]
+    # All provider-versioned memory collections must be erased even when
+    # semantic retrieval is currently disabled or its model has changed.
+    memory_names = {name for name in names if re.fullmatch(r"maieutor_memory_[0-9a-f]{20}", name)}
+    allowed.update(memory_names)
     unexpected = set(names) - allowed
     if unexpected:
         raise ProjectionCleanupError("unknown_chroma_collection")
