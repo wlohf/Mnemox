@@ -150,6 +150,12 @@ class Settings(BaseSettings):
     # Separate opt-ins: SQL understanding is available without Neo4j.
     # Memory projections are disposable. Existing SQL records remain authoritative.
     MEMORY_MULTIGRAIN_ENABLED: bool = True
+    MEMORY_TIERS_ENABLED: bool = False
+    MEMORY_HOT_DAYS: int = Field(default=7, ge=1, le=365)
+    MEMORY_COLD_DAYS: int = Field(default=90, ge=1, le=3650)
+    MEMORY_CONSOLIDATION_ENABLED: bool = False
+    MEMORY_CONSOLIDATION_IDLE_SECONDS: int = Field(default=1800, ge=60, le=86400)
+    MEMORY_CONSOLIDATION_INTERVAL_SECONDS: int = Field(default=43200, ge=300, le=604800)
     MEMORY_CONTEXT_IO_BUDGET_SECONDS: float = Field(default=2.5, ge=0.05, le=30)
     MEMORY_SEMANTIC_ENABLED: bool = False
     MEMORY_RETRIEVAL_TIMEOUT_SECONDS: float = Field(default=1.5, ge=0.05, le=15)

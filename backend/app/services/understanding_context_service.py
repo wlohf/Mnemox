@@ -41,6 +41,22 @@ async def understanding_context(db, user_id, query='上次学习的卡点、尝�
     pref = await db.get(UnderstandingPreference, user_id, populate_existing=True)
     if not pref or not pref.consume_enabled or pref.revision != preference_revision:
         return {}
+    if settings.MEMORY_TIERS_ENABLED:
+        from app.services.memory_retention_service import project_experience
+        cores = {}
+        protected = set()
+        for h in hypotheses:
+            details = h.get('details') or {}
+            rule = details.get('experience_rule') or {}
+            core = rule.get('core') or {}
+            if core.get('id'):
+                cores.setdefault(core['id'], []).append(core['quote'])
+            # Counterexamples retain full display detail; rule limitations
+            # and pending validation stay in the separate hypothesis context.
+            protected.update(r['id'] for r in details.get('counter', []))
+        memory['experiences'] = [project_experience(row, now=request.now, query=query,
+            protected=row.get('id') in protected, core_quotes=cores.get(row.get('id'), ()))
+            for row in memory.get('experiences', [])]
     return {'hypotheses': hypotheses, 'user_corrections': corrections, 'continuous_memory': memory,
         'selection': diagnostics, 'incomplete_sources': sorted(incomplete),
         'instruction': '仅作阶段性估计；引用来源并区分事实、用户自述和猜测。反例、缺失和已尝试结果须保留。reference_only 或未知条件的判断仅供回顾，不能直接用于当前安排。图不可用时说明当前为 SQL 记录回退。不得自动改变任务、确认事实或更新掌握度。'}
