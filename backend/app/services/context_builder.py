@@ -38,15 +38,17 @@ class ContextItem:
     content: Any
     version: str | int | None = None
     priority: int = 50
-    # Only plain source text (content["text"]) may be shortened; structured
-    # items such as hypotheses stay atomic.
+    # Only source prose may be shortened; hypotheses and their evidence stay atomic.
     truncatable: bool = False
+    truncation_query: str = ""
 
     def cost(self) -> int:
         return estimate_tokens(self.render())
 
     def fit(self, max_tokens: int) -> "ContextItem | None":
         """Return the longest text prefix that fits, or None if too little fits."""
+        if self.kind == "experience" and self.truncatable and isinstance(self.content, dict):
+            return self._fit_experience(max_tokens)
         text = self.content.get("text") if isinstance(self.content, dict) else None
         if not self.truncatable or not isinstance(text, str) or max_tokens < MIN_TRUNCATED_TOKENS:
             return None
@@ -65,6 +67,35 @@ class ContextItem:
             else:
                 high = middle - 1
         return cut(low) if low else None
+
+    def _fit_experience(self, max_tokens):
+        from app.services.context_excerpt import source_excerpt
+        keys = [key for key in ("note", "text", "title", "suggestion", "suggested_action", "outcome_reason")
+                if isinstance(self.content.get(key), str) and self.content[key]]
+        if max_tokens < MIN_TRUNCATED_TOKENS or not keys:
+            return None
+        total = sum(len(self.content[key]) for key in keys)
+
+        def cut(length):
+            content = dict(self.content)
+            spans = {}
+            for key in keys:
+                cap = int(length * len(self.content[key]) / total)
+                content[key], offsets = source_excerpt(self.content[key], self.truncation_query, cap)
+                if len(self.content[key]) > cap:
+                    spans[key] = offsets
+            content.update(truncated=True, excerpt_spans=spans)
+            return replace(self, content=content)
+
+        low, high = 0, total
+        while low < high:
+            mid = (low + high + 1) // 2
+            if cut(mid).cost() <= max_tokens:
+                low = mid
+            else:
+                high = mid - 1
+        fitted = cut(low)
+        return fitted if low >= 40 and fitted.cost() <= max_tokens else None
 
     def render(self):
         data = json.dumps({"source": self.source, "version": self.version,
@@ -93,9 +124,9 @@ class ContextBuilder:
         self.items: list[ContextItem] = []
         self.source_diagnostics: dict[str, Any] = {}
 
-    def add(self, source, kind, content, *, version=None, priority=50, truncatable=False):
+    def add(self, source, kind, content, *, version=None, priority=50, truncatable=False, truncation_query=""):
         if content:
-            self.items.append(ContextItem(source, kind, content, version, priority, truncatable))
+            self.items.append(ContextItem(source, kind, content, version, priority, truncatable, truncation_query))
 
     def _share_truncatable(self, items):
         """Split each kind's budget evenly across its truncatable items.
@@ -230,7 +261,8 @@ async def _add_personal_context(builder, db, user_id, request: ContextRequest, *
             continuous = context.get("continuous_memory") or {}
             for item in continuous.get("experiences", []):
                 builder.add("experience:" + item["id"], "experience", item,
-                            version=item.get("version"), priority=55)
+                            version=item.get("version"), priority=55, truncatable=True,
+                            truncation_query=request.query)
             builder.source_diagnostics["continuous_memory"] = {
                 "backend": continuous.get("backend"), "incomplete_sources": context.get("incomplete_sources", [])}
             builder.add("understanding:availability", "state", {
