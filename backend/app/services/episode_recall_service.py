@@ -84,7 +84,9 @@ async def recall_episodes(db, user_id, query, *, limit=8, use_graph=True):
             status['graph_attempted'] = True
             try:
                 graph = create_episode_graph()
-                seeds, linked, connections = await asyncio.wait_for(graph_recall(graph, query, projections, limit), timeout=4)
+                from app.services.memory_io_budget import remaining_timeout
+                timeout = remaining_timeout(settings.MEMORY_GRAPH_TIMEOUT_SECONDS)
+                seeds, linked, connections = await asyncio.wait_for(graph_recall(graph, query, projections, limit), timeout=timeout)
                 status['reason'] = 'entity_linked_recall' if seeds or linked else 'graphiti_no_matching_edges'
             except Exception:
                 seeds, linked, connections = set(), set(), []

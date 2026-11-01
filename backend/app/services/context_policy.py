@@ -48,6 +48,7 @@ class ContextRequest:
     material_ids: tuple[int, ...] = ()
     target_scope: dict[str, Any] = field(default_factory=dict)
     mode: str = "current"
+    conversation_id: int | None = None
 
     @classmethod
     def from_query(cls, query: str, *, now=None, time_zone="UTC", material_ids=(), target_scope=None):

@@ -615,6 +615,8 @@ async def _resolve_materials_and_build_prompt(
 
     try:
         request = await request_for_user(db, user_id, message, material_ids=all_ids)
+        from dataclasses import replace
+        request = replace(request, conversation_id=conversation_id)
         await add_personal_context(context_builder, db, user_id, request)
     except Exception as exc:
         logger.warning("阶段性理解上下文暂不可用: %s", safe_exception_summary(exc))

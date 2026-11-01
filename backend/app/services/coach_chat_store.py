@@ -39,11 +39,21 @@ async def load_coach_history(db: AsyncSession, user_id: int, conversation_id: in
         ChatConversation.id == conversation_id, ChatConversation.user_id == user_id))
     if conv is None:
         raise HTTPException(status_code=404, detail='对话不存在')
-    rows = (await db.scalars(select(ChatMessage).where(
-        ChatMessage.conversation_id == conversation_id).order_by(ChatMessage.id))).all()
-    rows = [m for m in rows if m.role in ('user', 'assistant') and (m.content or '').strip()
-            and m.status in ('completed', 'interrupted')
-            and (exclude_turn_id is None or m.turn_id != str(exclude_turn_id))]
+    # Covered originals remain in SQL, but are not loaded again on every turn.
+    # Unsummarized messages are never silently dropped.
+    covered = await db.scalar(select(ConversationSummary.covers_until_message_id).where(
+        ConversationSummary.conversation_id == conversation_id,
+        ConversationSummary.user_id == user_id,
+        ConversationSummary.summary.is_not(None), ConversationSummary.summary != ''))
+    stmt = select(ChatMessage).where(
+        ChatMessage.conversation_id == conversation_id,
+        ChatMessage.id > (covered or 0),
+        ChatMessage.role.in_(('user', 'assistant')),
+        ChatMessage.status.in_(('completed', 'interrupted')))
+    if exclude_turn_id is not None:
+        stmt = stmt.where(ChatMessage.turn_id.is_(None) | (ChatMessage.turn_id != str(exclude_turn_id)))
+    rows = (await db.scalars(stmt.order_by(ChatMessage.id))).all()
+    rows = [m for m in rows if (m.content or '').strip()]
     # The last five assistant messages carry compact tool receipts; a detailed
     # result is recovered through get_tool_result by owner and record ID.
     assistants = [m.id for m in rows if m.role == 'assistant'][-5:]
