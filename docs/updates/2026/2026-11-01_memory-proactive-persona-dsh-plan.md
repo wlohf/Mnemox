@@ -328,7 +328,7 @@
 
 | 步骤 | 内容 | 完成标准 |
 | --- | --- | --- |
-| 0 | ✅ **11-01 已完成**：`main` 快进到 `feat/feedback-loop-20261021`（`170d71b`），再合并 `feat/memory-v2-20261025`（合并提交 `ef7265c`）。`main` 工作区原有的未提交代码改动都已包含在反馈闭环分支里（分支版本更新），原样备份在 `git stash`「premerge-20261101」中。`mnemox-wt-concept-progress` 工作区里 37 个未提交文件没有动，归属待用户确认。合并后的测试结果见实施记录 | 前端 build、lint、vitest，后端 pytest 全部通过 |
+| 0 | ✅ **11-01 已完成**：`main` 快进到 `feat/feedback-loop-20261021`（`170d71b`），再合并 `feat/memory-v2-20261025`（合并提交 `ef7265c`）。`main` 工作区原有的未提交代码改动都已包含在反馈闭环分支里（分支版本更新），原样备份在 `git stash`「premerge-20261101」中。`mnemox-wt-concept-progress` 工作区里 37 个未提交文件没有动，归属待用户确认。合并后验证（11-01）：前端 build、lint、i18n audit 通过，vitest 96 个文件、579 个测试全部通过；后端 pytest 在一个先跑过 `run_migrations.py` 的独立临时 SQLite 库上运行，1554 passed、55 skipped。注意：用空库直接跑，生命周期测试会报 `no such table: users`，所以要先初始化 | 前端 build、lint、vitest，后端 pytest 全部通过 |
 | 1 | **M0 基线评测** | 基线报告提交；A 组数据可以复现 |
 | 2 | M1 开关默认值，加 M4 相对时间 | 测试通过；M0 中 B 组数据更新 |
 | 3 | M2 四段注入加零命中不注入 | 单元测试通过；闲聊场景 Token 下降 |
