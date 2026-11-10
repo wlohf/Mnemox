@@ -1,4 +1,4 @@
-"""Ranking-only decay and citation-grounded reinforcement after a later user turn."""
+"""Ranking-only decay and reply-grounded reinforcement after a later user turn."""
 from __future__ import annotations
 
 import json
@@ -9,11 +9,11 @@ from sqlalchemy import select, update
 from app.config import settings
 from app.models.chat import ChatMessage, ChatTurn
 from app.models.memory import UserMemory
+from app.services.context_policy import ContextRequest, query_terms, relevance
 from app.utils.utc import to_db_utc
 
-CORRECTION = re.compile(r"纠正|更正|不对|不是|记错|记反|记混|错了|没说|没有|不要|不希望|不喜欢|并非|改成|换成|更喜欢|别这样|其实|但是|不过|"
-                        r"\b(?:wrong|incorrect|correction|actually|not|never|but|however)\b", re.I)
-CITATION = re.compile(r"(?<![\w:])memory:(\d+)(?!\d)")
+CORRECTION = re.compile(r"不对|不是这样|记错|记反|记混|搞错|纠正|更正|我没说过|不是我说的|"
+                        r"\b(?:wrong|incorrect|that's not right)\b", re.I)
 
 
 def half_life_days(row):
@@ -79,16 +79,19 @@ async def reinforce_previous_recall(db, user_id, conversation_id, next_turn_id, 
         reply = await db.scalar(select(ChatMessage).where(
             ChatMessage.conversation_id == conversation_id, ChatMessage.turn_id == previous.id,
             ChatMessage.role == "assistant", ChatMessage.status == "completed"))
-        cited = {f"memory:{value}" for value in CITATION.findall(reply.content or "")} if reply else set()
+        reply_text = (reply.content or "") if reply else ""
         expected = {item["source"]: item.get("version") for item in diagnostics.get("decisions", [])
-                    if item.get("reason") in ("selected", "truncated") and item.get("source") in cited}
-        if expected:
-            from app.services.context_policy import ContextRequest
+                    if item.get("reason") in ("selected", "truncated")
+                    and str(item.get("source", "")).startswith("memory:")}
+        if expected and reply_text:
             from app.services.memory_source_service import source_documents
             request = ContextRequest.from_query("", now=now)
             docs = await source_documents(db, user_id, request, sources=list(expected), limit=30)
             for doc in docs:
                 if doc.kind != "memory" or doc.version != expected.get(doc.source):
+                    continue
+                memory_value = doc.content.get("value") or ""
+                if len(query_terms(memory_value)) < 2 or relevance(memory_value, reply_text) < 0.5:
                     continue
                 memory_id = int(doc.source.split(":")[1])
                 await db.execute(update(UserMemory).where(
