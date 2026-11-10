@@ -19,7 +19,7 @@ def chat_request_hash(body) -> str:
 
 
 async def save_chat_progress(*, body, user_id: int, content=None, status="streaming", sessionmaker=None,
-                             request_hash: str | None = None):
+                             request_hash: str | None = None, context_diagnostics=None):
     if not (body.conversation_id or body.study_session_id):
         return None
     if sessionmaker is None:
@@ -68,6 +68,8 @@ async def save_chat_progress(*, body, user_id: int, content=None, status="stream
                 db.add(model(**{parent: parent_id}, turn_id=turn_id, role="assistant", content="",
                              status="streaming"))
             await db.flush()
+        if context_diagnostics is not None and turn.status == "streaming" and not existed:
+            turn.context_diagnostics = json.dumps(context_diagnostics, ensure_ascii=False)
         reply = ""
         for model, parent, parent_id in parents:
             message = await db.scalar(select(model).where(

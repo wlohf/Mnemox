@@ -129,6 +129,7 @@ class ChatTurn(Base):
     conversation_id = Column(Integer, ForeignKey("chat_conversations.id", ondelete="CASCADE"))
     study_session_id = Column(Integer, ForeignKey("study_sessions.id", ondelete="CASCADE"))
     request_hash = Column(String(64), nullable=False)
+    context_diagnostics = Column(Text, nullable=False, default="{}", server_default="{}")
     status = Column(String(20), nullable=False)
     stop_reason = Column(String(24), nullable=True)
     updated_at = Column(DateTime, nullable=False)

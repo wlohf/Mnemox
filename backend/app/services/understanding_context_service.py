@@ -7,6 +7,7 @@ from app.services.graphiti_episode_service import search_episode_memory
 from app.services.hypothesis_context_service import select_hypothesis_context
 from app.services.context_policy import request_for_user
 from app.utils.prompt_safety import wrap_untrusted_context
+from app.services.context_presentation import learner_context_view
 
 
 async def understanding_context(db, user_id, query='上次学习的卡点、尝试与结果、近期变化', *, request=None, use_graph=None):
@@ -28,7 +29,7 @@ async def understanding_context(db, user_id, query='上次学习的卡点、尝�
         semantic, semantic_status = await semantic_candidates(db, user_id, request,
             kinds=("experience",), limit=12)
         existing = {str(row.get("id")) for row in memory.get("experiences", [])}
-        additions = [{**hit.document.content, "retrieved_by": "semantic",
+        additions = [{**hit.document.content, "retrieved_by": "semantic", "selected_by_relevance": True,
                       "source_version": hit.document.version}
                      for hit in semantic if str(hit.document.content.get("id")) not in existing]
         memory["experiences"] = (memory.get("experiences", []) + additions)[:12]
@@ -57,9 +58,12 @@ async def understanding_context(db, user_id, query='上次学习的卡点、尝�
         memory['experiences'] = [project_experience(row, now=request.now, query=query,
             protected=row.get('id') in protected, core_quotes=cores.get(row.get('id'), ()))
             for row in memory.get('experiences', [])]
-    return {'hypotheses': hypotheses, 'user_corrections': corrections, 'continuous_memory': memory,
+    relevance_selected = bool(hypotheses or corrections or any(
+        row.get('selected_by_relevance') for row in memory.get('experiences', [])))
+    return {'relevance_selected': relevance_selected,
+        'hypotheses': hypotheses, 'user_corrections': corrections, 'continuous_memory': memory,
         'selection': diagnostics, 'incomplete_sources': sorted(incomplete),
-        'instruction': '仅作阶段性估计；引用来源并区分事实、用户自述和猜测。反例、缺失和已尝试结果须保留。reference_only 或未知条件的判断仅供回顾，不能直接用于当前安排。图不可用时说明当前为 SQL 记录回退。不得自动改变任务、确认事实或更新掌握度。'}
+        'instruction': '仅作阶段性估计；引用来源并区分事实、用户自述和猜测。反例、缺失和已尝试结果须保留。仅供回顾或条件未知的判断不能直接用于当前安排。这部分记录可能不完整。不得自动改变任务、确认事实或更新掌握度。'}
 
 
 async def understanding_prompt(db, user_id, query='上次学习的卡点、尝试与结果、近期变化'):
@@ -67,4 +71,5 @@ async def understanding_prompt(db, user_id, query='上次学习的卡点、尝�
     if not context:
         return ''
     return '\n\n' + wrap_untrusted_context('阶段性理解与连续经历（估计，不是永久特性）',
-        json.dumps(context, ensure_ascii=False), source='understanding_sql_validated', max_chars=12000)
+        json.dumps(learner_context_view(context),
+                   ensure_ascii=False), source='understanding_records', max_chars=12000)

@@ -132,7 +132,9 @@ async def recall_episodes(db, user_id, query, *, limit=8, use_graph=True):
             seen.add(key)
             connection_dtos.append({'from_id': left, 'to_id': right, 'entity': item['entity'], 'kind': 'shared_entity_index_hint'})
     def dto(row):
-        return {**public_experience(row), 'retrieved_by': 'graphiti_episode' if row.id in graph_ids else 'sql_record',
+        return {**public_experience(row),
+                'selected_by_relevance': bool(row.id in seeds | linked or wanted & set(terms(json.dumps(row.payload, ensure_ascii=False)))),
+                'retrieved_by': 'graphiti_episode' if row.id in graph_ids else 'sql_record',
                 'match_kind': 'entity_neighbor' if row.id in linked - seeds else 'direct_match' if row.id in seeds else 'sql_lexical_or_recent'}
     return {**status, 'experiences': [dto(r) for r in selected], 'connections': connection_dtos,
         'timeline': [{'id': r.id, 'version': r.source_version,

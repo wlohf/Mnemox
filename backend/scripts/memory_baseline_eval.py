@@ -37,11 +37,12 @@ AS_OF = datetime(2026, 11, 2, 12)
 ARMS = {
     "A": {"MEMORY_MULTIGRAIN_ENABLED": False, "MEMORY_TIERS_ENABLED": False,
           "MEMORY_CONSOLIDATION_ENABLED": False, "MEMORY_SEMANTIC_ENABLED": False,
-          "MEMORY_RELATIVE_TIME_ENABLED": False},
+          "MEMORY_RELATIVE_TIME_ENABLED": False, "MEMORY_CONTEXT_SEGMENTS_ENABLED": False},
     "B": {"MEMORY_MULTIGRAIN_ENABLED": True, "MEMORY_TIERS_ENABLED": True,
           "MEMORY_CONSOLIDATION_ENABLED": True, "MEMORY_SEMANTIC_ENABLED": False,
-          "MEMORY_RELATIVE_TIME_ENABLED": True},
+          "MEMORY_RELATIVE_TIME_ENABLED": True, "MEMORY_CONTEXT_SEGMENTS_ENABLED": False},
 }
+ARMS["C"] = {**ARMS["B"], "MEMORY_CONTEXT_SEGMENTS_ENABLED": True}
 NEW_QUERIES = {
     "cross_conversation": ("我们上次说到哪了？", "接着上次继续，下一步是什么？",
                            "新开一个对话，之前学到哪一步了？", "还记得我们上回留下的待办吗？"),
@@ -409,7 +410,7 @@ async def run_m0(args, legacy):
                   "live_cases": getattr(args, "live_case", None),
                   "answer_prompt_sha256": hashlib.sha256(ANSWER_PROMPT.encode()).hexdigest(),
                   "judge_prompt_sha256": hashlib.sha256(JUDGE_PROMPT.encode()).hexdigest()},
-              "arms": ARMS, "C": {"status": "not_implemented", "reason": "requires M2--M5"},
+              "arms": ARMS, "C": {"status": "partial_M2", "reason": "M3 and M5 pending"},
               "limitations": [
                   "B uses SQL fallback; no embedding config or third-party decision/graph service.",
                   "Consolidation uses validated controlled fixture rules, not live model extraction.",

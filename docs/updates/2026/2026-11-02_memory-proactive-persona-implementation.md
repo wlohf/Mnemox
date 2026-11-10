@@ -54,3 +54,14 @@
 - A 关闭相对时间，逐类 Token/召回与 M0 完全一致；B 更新数据见 2026-11-10_memory-m1-offline.json：43/48，平均估算 Token 2129.3。原 M0 真实回答保持其历史上下文，第 6 步统一重测。
 - 验证：新时间/默认值及 M0/恢复测试 27 passed；上下文/整理同意闸门 31 passed、10 subtests passed；离线 A/B 工程检查各 168/168，召回不变。
 - 本步提交哈希见 git log；未 push、部署或操作现有运行容器/线上数据库。
+
+## 第 3 步：M2 四段注入、整轮零命中与用语（11-10）
+
+- 四段按置顶 4、近期 3、话题 6、轮换 2 选择，合计仍受 memory 2400 Token 预算约束；显式传入的条数上限继续生效。置顶独立查询已锁定事实和当前学习目标，轮换只从前 30 名中选最近 10 轮没有实际注入的来源，已选择来源去重。
+- 代码核对发现 source_diagnostics 原来没有持久化：按主方案允许的轻量字段方案，在现有 ChatTurn 增加 context_diagnostics JSON 文本（迁移 61），不新增表。流式会话保存最终预算实际选择清单；重试不覆盖首次上下文。只读取同一用户、同一会话最近 10 个完成轮次，预算淘汰项不算注入。原本无持久化的普通 /chat 接口仍保持其原有无存储语义。
+- 理解层原 match_kind=sql_lexical_or_recent 无法区分相关与兜底；新增 selected_by_relevance/relevance_selected，来自原关键词/语义/图及假设选择，不另建闲聊分类器。四条件同时满足才零命中；整轮跳过经历、假设及纠正、availability、coverage、画像/Agent 简报和独立近期对话块，只留置顶事实。相关纠正继续保留，优先级 100。
+- 给模型的 availability 去掉 backend；backend 仍可在 source_diagnostics 排查。instruction/incomplete_sources 改为学习者能理解的说明，投影去掉 backend、机器 prompt_version 并翻译 candidate/reference_only 元数据。不会改掉用户自己学习 SQL 时的原文，原始来源与诊断也保留。
+- 逐题离线结果见 2026-11-10_memory-m2-offline.json：C 47/48，B 43/48；旧事实 C 4/4，A/B 0/4；闲聊个人上下文 C 0 Token（B 2808）。其余 13 类逐题证据命中均不低于 B；三组工程检查各 168/168。A/B 共同应用用语修复，Token 因此比 11-02 原值略低，未把共同修复冒充四段注入的收益。
+- 验证：M2/上下文/基线 30 passed；新增持久化重试测试及相关流式测试 14 passed；memory-v2/理解/流式会话回归 68 passed。首次回归发现显式 memory_limit 和语义诊断兼容问题，修复后通过；长组合批次被 60 秒工具时限截断，拆组重跑完成，未把截断当通过。
+- SQLite 和隔离 PostgreSQL 60→61→60→61 通过。SQLite 演练起点来自 M1 提交代码，采用 sqlite3.backup 纳入 WAL；直接文件复制曾漏掉 WAL，已改正，失败仅发生在临时副本。PostgreSQL 来自缓存官方镜像导出的临时 rootfs 进程，只监听 127.0.0.1:55479，没有操作任何原有运行容器或线上数据库。
+- 提交哈希见 git log；未 push、部署。M3/M5 未完成，C 仍明确标记 partial_M2，不提前宣告 M 验收。

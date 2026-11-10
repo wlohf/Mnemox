@@ -1452,7 +1452,8 @@ async def chat_send(
                                             exclude_turn_id=str(body.turn_id))
     messages = [entry.wire() for entry in history_rows]
     from app.services.coach_conversation_search import recent_conversations_block
-    recent = await recent_conversations_block(db, user_id, body.conversation_id)
+    recent = ("" if context_builder.source_diagnostics.get("zero_hit") else
+              await recent_conversations_block(db, user_id, body.conversation_id))
     if recent:
         system_prompt += '\n[最近其他学习对话]\n' + wrap_untrusted_context(
             '近期对话线索', recent, source='recent_conversations') + '\n[/最近其他学习对话]'
@@ -1569,7 +1570,8 @@ async def chat_send(
 
     request_hash = chat_request_hash(body)
     runtime_records: list[dict] = []
-    progress = await save_chat_progress(body=body, user_id=user_id, request_hash=request_hash)
+    progress = await save_chat_progress(body=body, user_id=user_id, request_hash=request_hash,
+                                        context_diagnostics=context_bundle.diagnostics)
 
     async def durable_chunks(source):
         # Each chunk is committed before it is yielded. The first chunk is
@@ -1912,7 +1914,8 @@ async def chat_send_sync(
                                             exclude_turn_id=str(body.turn_id))
     messages = [entry.wire() for entry in history_rows]
     from app.services.coach_conversation_search import recent_conversations_block
-    recent = await recent_conversations_block(db, user_id, body.conversation_id)
+    recent = ("" if context_builder.source_diagnostics.get("zero_hit") else
+              await recent_conversations_block(db, user_id, body.conversation_id))
     if recent:
         system_prompt += '\n[最近其他学习对话]\n' + wrap_untrusted_context(
             '近期对话线索', recent, source='recent_conversations')
