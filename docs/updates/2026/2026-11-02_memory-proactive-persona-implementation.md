@@ -153,3 +153,26 @@
 - 仅在 `memory_segment_service.select_memory_segments` 增加空词集分支：`query_terms(request.query)` 为空时不调用话题检索，话题段、轮换段均为空，`topic_hits=0`。未修改 `_select_memory_context` 或其公开包装函数。
 - 四种输入“嗯”“好”“👍”“？”逐项验证 `zero_hit=True`，整轮只注入置顶记忆；同时放入近期和较旧的非置顶记忆，证明不会泄漏到上下文。直接调用原有记忆选择器仍返回全部有效记忆，保留其他调用方的空查询语义。
 - 新增 4 项回归；`tests/test_memory_segments.py` 共 10 项，已在三个相关模块的 72 项合跑中通过。后端全量和离线基准结果见本节末。
+
+### §10 第 10 条：新对话首轮零命中也注入接续卡
+
+- 请求中的两个选项未明确勾选，本轮按该条所列 Claude 建议采用第一项：新对话首轮即使零命中也装配接续卡，其余个人上下文仍只保留置顶。仅移除接续卡装配处的 `not zero_hit` 门槛，保留首轮限制、账户归属、来源版本、跨对话开关及 600 字上限，不改提示词。
+- 新增真实 SQLite 集成测试：放入已有摘要、置顶/非置顶记忆、经历、行为假设与允许理解分析的偏好；新会话第一句“你好”仍为 `zero_hit=True`，只出现接续卡和置顶记忆，且卡片有摘要的真实来源。存入第一轮用户消息后，再次闲聊只留置顶，不重复接续卡。
+- 接续卡模块共 2 项，通过本轮三个相关模块的 72 项合跑。离线旧数据集的四条闲聊没有新会话 ID；其 Token 对照与真实新会话首轮接续规则分别由离线三轮和本集成测试验证。
+
+### 本轮最终验证与停止点
+
+- 先在新建独立临时 SQLite `/tmp/m-memory-review-20261110-v9svyemq/test.sqlite` 上运行 `backend/venv/bin/python run_migrations.py`，升级 head 成功（1.50 秒）；随后同一隔离测试配置运行 `python -m pytest tests -q`：**1667 passed、56 skipped、0 failed、223 subtests passed**，pytest 耗时 789.61 秒。未连接线上数据库。
+- 全量完成后运行 `python scripts/evaluate_memory_architecture.py --suite m0 --repeats 3 --output /tmp/m-memory-review-20261110-v9svyemq/offline.json`，退出码 0，16.22 秒；没有 `--live`，未重跑真实模型 A/B/C。
+- 新报告为 `2026-11-10_memory-m-review-fixes-offline.json`，附本轮迁移/全量/离线退出状态及对照摘要。数据集哈希与 `2026-11-10_memory-m-acceptance-offline.json` 一致；56 题 × A/B/C 共 168 组逐题的证据命中、期望证据、估算 Token、选中来源及检查结果一致。重建夹具产生的 16 个随机 UUID 经全局一致、双向唯一映射核对；非 UUID 来源 ID 与来源顺序保持一致，不将随机 ID 当作召回差异。
+
+| 离线指标 | A | B | C |
+| --- | ---: | ---: | ---: |
+| 证据召回 | 40/48 | 43/48 | 48/48 |
+| 跨对话接续 | 0/4 | 3/4 | 4/4 |
+| 旧事实 | 0/4 | 0/4 | 4/4 |
+| 四条闲聊各自估算 Token | 2808 | 2808 | 422 |
+| 工程检查 | 168/168 | 168/168 | 168/168 |
+
+- 上述召回与闲聊 Token 均与 11-10 最终报告一致；72 项相关测试及 `git diff --check` 通过。修复按问题独立提交，仅暂存本轮对应文件；提交哈希见 git log。
+- **完成后停在第 7 步（R1、R2、R5）之前。** §11.3 配 embedding 账号的新会话“你好”补测留给第 7 步；本轮未 push、部署，也未操作正在运行的容器或线上数据库。

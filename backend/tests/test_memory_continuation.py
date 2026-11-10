@@ -10,14 +10,69 @@ from app.database import Base
 from app.models.chat import ChatConversation, ChatMessage
 from app.models.coach import CoachPreference
 from app.models.goal import Goal, Task
-from app.models.memory import ConversationSummary
+from app.models.memory import ConversationSummary, UserMemory
+from app.models.understanding import BehavioralHypothesis, Experience, UnderstandingPreference
 from app.models.progress import OutputEvaluation
 from app.models.question import ReviewSchedule
 from app.models.user import User
+from app.services.context_builder import build_personal_context
 from app.services.context_policy import ContextRequest
 from app.services.memory_continuation_service import build_continuation_card
 
 NOW = datetime(2026, 11, 2, 17)  # Shanghai: Nov 3 01:00
+
+
+@pytest.mark.asyncio
+async def test_first_turn_greeting_keeps_continuation_and_pinned_only(monkeypatch):
+    monkeypatch.setattr(settings, "MEMORY_CONTINUATION_ENABLED", True)
+    monkeypatch.setattr(settings, "MEMORY_CONTEXT_SEGMENTS_ENABLED", True)
+    monkeypatch.setattr(settings, "MEMORY_SEMANTIC_ENABLED", False)
+    monkeypatch.setattr(settings, "MEMORY_DECISION_MODE", "off")
+    monkeypatch.setattr(settings, "UNDERSTANDING_ENABLED", True)
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with sessions() as db:
+        owner = User(username="greeting", email="greeting@eval.invalid", hashed_password="x")
+        db.add(owner)
+        await db.flush()
+        current = ChatConversation(user_id=owner.id, title="new", updated_at=NOW)
+        previous = ChatConversation(user_id=owner.id, title="recursion", updated_at=NOW-timedelta(days=1))
+        db.add_all([current, previous])
+        await db.flush()
+        pinned = UserMemory(user_id=owner.id, memory_key="解释偏好", memory_value="先给一个简短例子",
+            status="active", review_status="confirmed", is_locked=True)
+        ordinary = UserMemory(user_id=owner.id, memory_key="复习偏好", memory_value="用紫杉卡片复习",
+            status="active", review_status="confirmed", created_at=NOW, updated_at=NOW)
+        summary = ConversationSummary(user_id=owner.id, conversation_id=previous.id,
+            summary="上次讲到递归终止条件，下次独立写阶乘。")
+        db.add_all([pinned, ordinary, summary,
+            CoachPreference(user_id=owner.id, cross_conversation_enabled=True),
+            UnderstandingPreference(user_id=owner.id, analysis_enabled=True, consume_enabled=True),
+            Experience(id="greeting-experience", user_id=owner.id, source_key="chat:old",
+                source_version="1", evidence_group="chat:old", kind="chat", occurred_at=NOW,
+                payload={"text": "练习矩阵乘法的经历"}),
+            BehavioralHypothesis(id="greeting-hypothesis", user_id=owner.id, fingerprint="greeting",
+                statement="画图可能帮助理解矩阵乘法", discovery_cutoff=NOW)])
+        await db.commit()
+        request = replace(ContextRequest.from_query("你好", now=NOW), conversation_id=current.id)
+        bundle = await build_personal_context(db, owner.id, "你好", request=request)
+        assert bundle.diagnostics["sources"]["zero_hit"] is True
+        cards = [item for item in bundle.items if item.kind == "continuation"]
+        assert len(cards) == 1
+        assert len(cards[0].content["text"]) <= 600
+        assert "递归终止条件" in cards[0].content["text"]
+        assert f"summary:{summary.id}" in {ref["source"] for ref in cards[0].content["source_refs"]}
+        assert {item.source for item in bundle.items} == {f"memory:{pinned.id}", cards[0].source}
+        assert not any(item.source.startswith(("experience:", "hypothesis:", "understanding:"))
+                       for item in bundle.items)
+        db.add(ChatMessage(conversation_id=current.id, role="user", content="你好", status="completed"))
+        await db.flush()
+        later = await build_personal_context(db, owner.id, "你好", request=request)
+        assert later.diagnostics["sources"]["zero_hit"] is True
+        assert {item.source for item in later.items} == {f"memory:{pinned.id}"}
+    await engine.dispose()
 
 
 @pytest.mark.asyncio

@@ -325,7 +325,7 @@ async def _add_personal_context(builder, db, user_id, request: ContextRequest, *
                         priority=item.priority, truncatable=item.truncatable)
     except Exception as exc:
         builder.source_diagnostics["memory_validation"] = {"degraded": True, "error_type": type(exc).__name__}
-    if settings.MEMORY_CONTINUATION_ENABLED and not zero_hit:
+    if settings.MEMORY_CONTINUATION_ENABLED:
         try:
             from app.services.memory_continuation_service import build_continuation_card
             card = await build_continuation_card(db, user_id, request)
