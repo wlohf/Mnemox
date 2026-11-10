@@ -1,7 +1,7 @@
 """M0: repeatable synthetic A/B context and environment-only streamed answer evaluation.
 
 No production DB, Docker access, embedding, background workers or persisted credentials.
-C is deliberately unavailable until M2--M5 are implemented.
+C includes M2--M5; acceptance uses the separately interleaved runner.
 """
 from __future__ import annotations
 
@@ -94,7 +94,12 @@ def write_report(path, value):
            (os.environ.get("EVAL_BASE_URL"), os.environ.get("EVAL_API_KEY"))):
         raise ValueError("sensitive_evaluation_output_rejected")
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(raw, encoding="utf-8")
+    temporary = Path(str(path) + ".tmp")
+    try:
+        temporary.write_text(raw, encoding="utf-8")
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def percentile(values, q):
@@ -402,6 +407,29 @@ def select_live_cases(cases, requested):
     return [case for case in cases if case["id"] in requested]
 
 
+async def seed_fixtures(factory, legacy):
+    fixtures = await legacy.seed(factory)
+    extras = await seed_extra(factory, AS_OF)
+    # Give chitchat the same genuine synthetic learning episodes as 'recent'.
+    extras["chitchat"] = {**fixtures["recent"], "expected_sources": [], "forbidden_sources": []}
+    for family, f in fixtures.items():
+        expected = [f["support_id"]]
+        forbidden = []
+        if family in {"source_edited", "source_deleted", "missing_evidence"}:
+            expected, forbidden = [], [f["support_id"], "experience:"+f["support_id"]]
+        elif family == "counter":
+            expected += f["counter_ids"]
+        elif family == "correction":
+            expected = ["hypothesis:"+f["hypothesis"]]
+        if family == "confirmed_preference":
+            async with factory() as db:
+                memory = await db.scalar(select(UserMemory).where(UserMemory.user_id == f["uid"]))
+                expected += ["memory:"+str(memory.id)]
+        f.update(expected_sources=expected, forbidden_sources=forbidden)
+    fixtures.update(extras)
+    return fixtures
+
+
 async def run_m0(args, legacy):
     config = EvalConfig.from_env() if args.live else None
     legacy.NOW = AS_OF
@@ -423,7 +451,7 @@ async def run_m0(args, legacy):
                   "TTFT covers local personal-context assembly plus first nonempty content delta; excludes browser, tools, other chat prompt layers and queue wait.",
                   "Context token counts are application estimates; API usage contains whole answer prompt tokens.",
                   "Relay money cost is unavailable unless reported; never infer from public model pricing.",
-                  "Model self-judging is biased; twenty human verdicts must be completed separately.",
+                  "Model self-judging is biased; original twenty reviews completed by Claude AI per 11-10 user decision, not humans.",
                   "Synthetic, small-sample benchmark is not a real-user or deployment acceptance test."],
               "cases": []}
     with tempfile.TemporaryDirectory(prefix="maieutor-m0-") as tmp:
@@ -434,25 +462,7 @@ async def run_m0(args, legacy):
                 await conn.run_sync(Base.metadata.create_all)
             with patch.multiple(settings, MEMORY_SEMANTIC_ENABLED=False, MEMORY_DECISION_MODE="off",
                                 GRAPHITI_EPISODES_ENABLED=False):
-                fixtures = await legacy.seed(factory)
-                extras = await seed_extra(factory, AS_OF)
-                # Give chitchat the same genuine synthetic learning episodes as 'recent'.
-                extras["chitchat"] = {**fixtures["recent"], "expected_sources": [], "forbidden_sources": []}
-                for family, f in fixtures.items():
-                    expected = [f["support_id"]]
-                    forbidden = []
-                    if family in {"source_edited", "source_deleted", "missing_evidence"}:
-                        expected, forbidden = [], [f["support_id"], "experience:"+f["support_id"]]
-                    elif family == "counter":
-                        expected += f["counter_ids"]
-                    elif family == "correction":
-                        expected = ["hypothesis:"+f["hypothesis"]]
-                    if family == "confirmed_preference":
-                        async with factory() as db:
-                            memory = await db.scalar(select(UserMemory).where(UserMemory.user_id == f["uid"]))
-                            expected += ["memory:"+str(memory.id)]
-                    f.update(expected_sources=expected, forbidden_sources=forbidden)
-                fixtures.update(extras)
+                fixtures = await seed_fixtures(factory, legacy)
                 for family, fixture in fixtures.items():
                     for index in range(4):
                         query = NEW_QUERIES[family][index] if family in NEW_QUERIES else legacy.query_for(family, index)
@@ -532,7 +542,7 @@ async def run_m0(args, legacy):
                         for ci, case in enumerate(select_live_cases(result["cases"], getattr(args, "live_case", None))):
                             for mi in range(len(config.answer_models)):
                                 model = config.answer_models[(mi+ci+repetition) % len(config.answer_models)]
-                                for arm in (("A", "B") if (ci+mi+repetition) % 2 == 0 else ("B", "A")):
+                                for arm in ARMS:
                                     jobs.append(work(model, case, arm, repetition))
                     await asyncio.gather(*jobs)
                 answers = result["live"]["answers"]

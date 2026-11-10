@@ -22,6 +22,8 @@ from app.models.account_export import AccountExport
 from app.models.material import Material
 from app.models.note import Note
 from app.models.user import User
+from app.models.memory import UserMemory
+from app.models.chat import ChatConversation, ChatTurn
 from app.services.account_export import run_export_job, cleanup_exports, safe_upload_path
 from app.services.account_data_graph import OwnershipError
 from app.utils.utc import utc_now_db
@@ -58,6 +60,15 @@ class ExportTests(unittest.IsolatedAsyncioTestCase):
             db.add_all([u1,u2])
             await db.flush()
             self.ids = [int(u1.id), int(u2.id)]
+            for user, marker, count in ((u1, "owner-context", 5), (u2, "foreign-context", 9)):
+                conv = ChatConversation(user_id=user.id, title=marker)
+                db.add(conv)
+                await db.flush()
+                db.add(UserMemory(user_id=user.id, memory_key=marker, memory_value=marker,
+                    recall_count=count, last_recalled_at=utc_now_db()))
+                db.add(ChatTurn(id=marker, user_id=user.id, conversation_id=conv.id,
+                    request_hash="x", status="completed", updated_at=utc_now_db(),
+                    context_diagnostics=json.dumps({"marker": marker})))
             db.add_all([
                 Note(user_id=u1.id, title="A:/?<>", content="secret learning explanation", tags='["AI"]'),
                 Note(user_id=u1.id, title="A:/?<>", content="another note", tags='["B"]'),
@@ -110,6 +121,14 @@ class ExportTests(unittest.IsolatedAsyncioTestCase):
             user_row = json.loads(archive.read('data/users.jsonl').splitlines()[0])
             self.assertEqual(user_row['hashed_password'], '***')
             self.assertEqual(user_row['token_version'], '***')
+            memories = [json.loads(line) for line in archive.read('data/user_memories.jsonl').splitlines()]
+            self.assertEqual(len(memories), 1)
+            self.assertEqual(memories[0]['recall_count'], 5)
+            self.assertIsNotNone(memories[0]['last_recalled_at'])
+            turns = [json.loads(line) for line in archive.read('data/chat_turns.jsonl').splitlines()]
+            self.assertEqual(len(turns), 1)
+            self.assertIn('owner-context', turns[0]['context_diagnostics'])
+            self.assertNotIn('foreign-context', turns[0]['context_diagnostics'])
             self.assertTrue(any(x.startswith('files/materials/') for x in members))
             self.assertIn('files/images/diagram.png', members)
             markdown_names = [x for x in members if x.startswith('notes/')]

@@ -47,6 +47,16 @@ def memory_document(row: UserMemory) -> MemoryDocument:
         f"{row.memory_key}\n{row.memory_value}", content)
 
 
+def goal_document(row) -> MemoryDocument:
+    content = {"id": row.id, "key": "当前学习目标", "value": row.title,
+        "category": "goal", "source": f"goal:{row.id}", "source_type": "learning_goal",
+        "version": str(row.sync_version), "review_status": "confirmed",
+        "material_id": row.material_id, "locked": False,
+        "created_at": to_utc_iso(row.created_at), "updated_at": to_utc_iso(row.updated_at)}
+    return MemoryDocument.create(content["source"], "memory",
+        content["key"]+"\n"+content["value"], content)
+
+
 def summary_document(row: ConversationSummary) -> MemoryDocument:
     content = {"conversation_id": row.conversation_id, "text": row.summary or "",
         "key_points": row.key_points, "open_questions": row.open_questions,
@@ -120,6 +130,14 @@ async def source_documents(db, user_id: int, request: ContextRequest, *,
             UserMemory, UserMemory.memory_key + " " + UserMemory.memory_value)
             .execution_options(populate_existing=True))).all()
         docs.extend(memory_document(row) for row in rows)
+    if (kinds is None or "memory" in kinds) and index_kind is None and wanted is not None and ids("goal"):
+        from app.models.goal import Goal
+        statement = select(Goal).where(Goal.user_id == user_id, Goal.status == "active",
+                                       Goal.id.in_(ids("goal")))
+        if request.material_ids:
+            statement = statement.where(or_(Goal.material_id.is_(None), Goal.material_id.in_(request.material_ids)))
+        rows = (await db.scalars(statement.execution_options(populate_existing=True))).all()
+        docs.extend(goal_document(row) for row in rows)
     if (kinds is None or "history" in kinds) and index_kind in (None, "history") and (wanted is None or ids("summary")):
         stmt = select(ConversationSummary).where(ConversationSummary.user_id == user_id,
             ConversationSummary.conversation_id.in_(convs),

@@ -229,7 +229,7 @@ async def test_live_pipeline_checkpoints_every_completed_paid_result(tmp_path, m
                    live_case=["chitchat:0"],output=tmp_path/"live.json")
     report=await m0.run_m0(args,architecture)
     assert report["live"]["status"] == "completed"
-    assert len(report["live"]["answers"]) == 4
-    assert all(count in sizes for count in (1,2,3,4))
+    assert len(report["live"]["answers"]) == 6
+    assert all(count in sizes for count in (1,2,3,4,5,6))
     persisted=json.loads(args.output.read_text())
-    assert len(persisted["live"]["answers"]) == 4
+    assert len(persisted["live"]["answers"]) == 6

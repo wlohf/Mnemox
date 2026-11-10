@@ -470,6 +470,7 @@ async def _resolve_materials_and_build_prompt(
     user_id: int,
     chat_mode: str = "normal",
     context_builder: ContextBuilder | None = None,
+    browser_time_zone: str | None = None,
 ) -> tuple[str, List[dict], List[dict]]:
     """解析资料 ID 并构建系统提示词
 
@@ -614,7 +615,8 @@ async def _resolve_materials_and_build_prompt(
         logger.warning("自主 Agent 简报注入失败: %s", safe_exception_summary(_ae))
 
     try:
-        request = await request_for_user(db, user_id, message, material_ids=all_ids)
+        request = await request_for_user(db, user_id, message, material_ids=all_ids,
+                                         browser_time_zone=browser_time_zone)
         from dataclasses import replace
         request = replace(request, conversation_id=conversation_id)
         await add_personal_context(context_builder, db, user_id, request)
@@ -1423,6 +1425,7 @@ async def chat_send(
         user_id=user_id,
         chat_mode=body.chat_mode or "normal",
         context_builder=context_builder,
+        browser_time_zone=(request.headers.get("X-Mnemox-Time-Zone") if request else None),
     )
 
     note_context_hits = []
@@ -1892,6 +1895,7 @@ async def chat_send_sync(
         user_id=user_id,
         chat_mode=body.chat_mode or "normal",
         context_builder=context_builder,
+        browser_time_zone=(request.headers.get("X-Mnemox-Time-Zone") if request else None),
     )
 
     note_context_hits = []

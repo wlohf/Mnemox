@@ -104,3 +104,40 @@ async def test_stream_checkpoint_keeps_actual_context_across_retries():
         assert json.loads(saved.context_diagnostics) == original
         assert await recent_injected_sources(db, uid, cid) == {'memory:1'}
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_zero_hit_keeps_real_current_goal_and_revalidates_its_status(monkeypatch):
+    from app.config import settings
+    from app.models.goal import Goal
+    from app.services.context_builder import build_personal_context, estimate_tokens
+    from app.services.context_policy import ContextRequest
+    monkeypatch.setattr(settings, 'MEMORY_CONTEXT_SEGMENTS_ENABLED', True)
+    monkeypatch.setattr(settings, 'MEMORY_SEMANTIC_ENABLED', False)
+    monkeypatch.setattr(settings, 'MEMORY_DECISION_MODE', 'off')
+    engine = create_async_engine('sqlite+aiosqlite:///:memory:')
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with sessions() as db:
+        owner = User(username='goal-owner', email='goal@eval.invalid', hashed_password='x')
+        other = User(username='goal-other', email='other-goal@eval.invalid', hashed_password='x')
+        db.add_all([owner,other]); await db.flush()
+        goal = Goal(user_id=owner.id, title='学会 Tool Calling', status='active')
+        foreign = Goal(user_id=other.id, title='其他账户的目标秘密', status='active')
+        db.add_all([goal, foreign]); await db.commit()
+        request = ContextRequest.from_query('你好', now=datetime(2026,11,10))
+        bundle = await build_personal_context(db, owner.id, '你好', request=request)
+        assert bundle.diagnostics['sources']['zero_hit'] is True
+        assert '学会 Tool Calling' in bundle.render()
+        assert '其他账户的目标秘密' not in bundle.render()
+        assert estimate_tokens(bundle.render()) <= 500
+        goal.status='completed'; await db.flush()
+        after = await build_personal_context(db, owner.id, '你好', request=request)
+        assert not after.items
+    await engine.dispose()
+
+
+def test_learning_a_word_named_candidate_does_not_rewrite_the_source():
+    assert learner_context_view({'value':'candidate','status':'candidate'}) == {
+        'value':'candidate','status':'待核对'}

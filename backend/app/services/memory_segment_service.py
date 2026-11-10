@@ -6,6 +6,8 @@ from sqlalchemy import or_, select
 
 from app.models.chat import ChatTurn
 from app.models.memory import UserMemory
+from app.models.goal import Goal
+from app.services.memory_source_service import goal_document
 from app.services.memory_context_service import eligible_memory_statement, memory_to_context, select_memory_context
 from app.utils.utc import to_db_utc
 
@@ -39,6 +41,10 @@ async def select_memory_segments(db, user_id, request):
     recent_rows = (await db.scalars(valid.where(or_(
         UserMemory.created_at.between(cutoff, now), UserMemory.updated_at.between(cutoff, now)))
         .order_by(UserMemory.updated_at.desc(), UserMemory.id.desc()).limit(7))).all()
+    goal_statement = select(Goal).where(Goal.user_id == user_id, Goal.status == "active")
+    if request.material_ids:
+        goal_statement = goal_statement.where(or_(Goal.material_id.is_(None), Goal.material_id.in_(request.material_ids)))
+    current_goal = await db.scalar(goal_statement.order_by(Goal.updated_at.desc(), Goal.id.desc()).limit(1))
     seen = await recent_injected_sources(db, user_id, request.conversation_id)
     selected, used, segments = [], set(), {}
 
@@ -54,7 +60,9 @@ async def select_memory_segments(db, user_id, request):
                 break
         segments[name] = chosen
 
-    take("pinned", [memory_to_context(row, request) for row in pinned_rows], 4)
+    pinned = ([{**goal_document(current_goal).content, "score": 0}] if current_goal else [])
+    pinned += [memory_to_context(row, request) for row in pinned_rows]
+    take("pinned", pinned, 4)
     take("recent", [memory_to_context(row, request) for row in recent_rows], 3)
     take("topic", topic, 6)
     rotation = sorted((r for r in topic if r["source"] not in seen),

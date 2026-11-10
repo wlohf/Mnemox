@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -39,3 +39,19 @@ def test_memory_defaults_keep_external_decision_off_and_can_disable_features():
                  "MEMORY_CONSOLIDATION_ENABLED", "MEMORY_SEMANTIC_ENABLED"):
         assert fields[flag].default is True
     assert fields["MEMORY_DECISION_MODE"].default == "off"
+
+
+@pytest.mark.asyncio
+async def test_browser_timezone_matches_chat_clock_and_relative_memory_dates(monkeypatch):
+    from unittest.mock import AsyncMock
+    from app.services.context_policy import request_for_user
+    from app.services.coach_time_service import current_time_line
+    db = SimpleNamespace(scalar=AsyncMock(return_value='Asia/Shanghai'))
+    now = datetime(2026,11,2,1)
+    request = await request_for_user(db, 1, '你好', now=now,
+                                   browser_time_zone='America/Los_Angeles')
+    assert request.time_zone == 'America/Los_Angeles'
+    assert request.target_scope['local_hour'] == 17
+    assert '2026-11-01' in current_time_line(request.time_zone, now=now.replace(tzinfo=timezone.utc))
+    monkeypatch.setattr(settings, 'MEMORY_RELATIVE_TIME_ENABLED', True)
+    assert with_relative_time({'created_at':'2026-11-01T15:30:00Z'}, request)['relative_time'] == '今天'

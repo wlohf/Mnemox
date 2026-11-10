@@ -16,6 +16,9 @@ from app.models.goal import Goal, Task
 from app.models.note import Note, NoteLink
 from app.models.progress import OutputEvaluation
 from app.models.user import User
+from app.models.memory import UserMemory
+from app.models.chat import ChatConversation, ChatTurn
+from app.utils.utc import utc_now_db
 from app.services.account_deletion import (
     reapply_deletions, resume_deletion, start_deletion, user_data_deletion_order,
 )
@@ -47,6 +50,15 @@ class DeletionTests(unittest.IsolatedAsyncioTestCase):
             db.add_all([a,b])
             await db.flush()
             self.a, self.b = a.id, b.id
+            for user, marker, count in ((a, "delete-context", 5), (b, "survive-context", 9)):
+                conv = ChatConversation(user_id=user.id, title=marker)
+                db.add(conv)
+                await db.flush()
+                db.add(UserMemory(user_id=user.id, memory_key=marker, memory_value=marker,
+                    recall_count=count, last_recalled_at=utc_now_db()))
+                db.add(ChatTurn(id=marker, user_id=user.id, conversation_id=conv.id,
+                    request_hash="x", status="completed", updated_at=utc_now_db(),
+                    context_diagnostics='{"marker":"'+marker+'"}'))
             material_a = Material(user_id=a.id, title="A", file_path=str(self.root / "data/uploads/a.pdf"))
             material_b = Material(user_id=b.id, title="B", file_path=str(self.root / "data/uploads/b.pdf"))
             db.add_all([material_a,material_b])
@@ -116,6 +128,13 @@ class DeletionTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await db.get(User,self.a))
             self.assertIsNotNone(await db.get(User,self.b))
             self.assertEqual(len((await db.scalars(select(Material).where(Material.user_id==self.b))).all()), 1)
+            self.assertFalse((await db.scalars(select(UserMemory).where(UserMemory.user_id==self.a))).all())
+            surviving_memory = await db.scalar(select(UserMemory).where(UserMemory.user_id==self.b))
+            self.assertEqual(surviving_memory.recall_count, 9)
+            self.assertIsNotNone(surviving_memory.last_recalled_at)
+            self.assertIsNone(await db.get(ChatTurn, "delete-context"))
+            surviving_turn = await db.get(ChatTurn, "survive-context")
+            self.assertIn("survive-context", surviving_turn.context_diagnostics)
             self.assertEqual(len((await db.scalars(select(OutputEvaluation).where(OutputEvaluation.user_id==self.b))).all()), 1)
             self.assertEqual(len((await db.scalars(select(Note).where(Note.user_id==self.b))).all()), 1)
         self.assertGreaterEqual(self.projection_mock.await_count,1)

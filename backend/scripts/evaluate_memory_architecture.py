@@ -276,7 +276,7 @@ if __name__ == "__main__":
         except Exception as exc:
             print(json.dumps({"status": "failed", "error_type": type(exc).__name__}))
             raise SystemExit(2)
-        if any(not all(c["arms"][a]["checks"].values()) for c in report["cases"] for a in ("A", "B")):
+        if any(not all(c["arms"][a]["checks"].values()) for c in report["cases"] for a in report["arms"]):
             raise SystemExit(1)
         if options.live and report["live"]["status"] != "completed":
             raise SystemExit(2)
