@@ -154,6 +154,7 @@ class Settings(BaseSettings):
     MEMORY_RELATIVE_TIME_ENABLED: bool = True
     MEMORY_CONTEXT_SEGMENTS_ENABLED: bool = True
     MEMORY_RECALL_DECAY_ENABLED: bool = True
+    MEMORY_CONTINUATION_ENABLED: bool = True
     MEMORY_HOT_DAYS: int = Field(default=7, ge=1, le=365)
     MEMORY_COLD_DAYS: int = Field(default=90, ge=1, le=3650)
     MEMORY_CONSOLIDATION_ENABLED: bool = True

@@ -38,13 +38,13 @@ ARMS = {
     "A": {"MEMORY_MULTIGRAIN_ENABLED": False, "MEMORY_TIERS_ENABLED": False,
           "MEMORY_CONSOLIDATION_ENABLED": False, "MEMORY_SEMANTIC_ENABLED": False,
           "MEMORY_RELATIVE_TIME_ENABLED": False, "MEMORY_CONTEXT_SEGMENTS_ENABLED": False,
-          "MEMORY_RECALL_DECAY_ENABLED": False},
+          "MEMORY_RECALL_DECAY_ENABLED": False, "MEMORY_CONTINUATION_ENABLED": False},
     "B": {"MEMORY_MULTIGRAIN_ENABLED": True, "MEMORY_TIERS_ENABLED": True,
           "MEMORY_CONSOLIDATION_ENABLED": True, "MEMORY_SEMANTIC_ENABLED": False,
           "MEMORY_RELATIVE_TIME_ENABLED": True, "MEMORY_CONTEXT_SEGMENTS_ENABLED": False,
-          "MEMORY_RECALL_DECAY_ENABLED": False},
+          "MEMORY_RECALL_DECAY_ENABLED": False, "MEMORY_CONTINUATION_ENABLED": False},
 }
-ARMS["C"] = {**ARMS["B"], "MEMORY_CONTEXT_SEGMENTS_ENABLED": True, "MEMORY_RECALL_DECAY_ENABLED": True}
+ARMS["C"] = {**ARMS["B"], "MEMORY_CONTEXT_SEGMENTS_ENABLED": True, "MEMORY_RECALL_DECAY_ENABLED": True, "MEMORY_CONTINUATION_ENABLED": True}
 NEW_QUERIES = {
     "cross_conversation": ("我们上次说到哪了？", "接着上次继续，下一步是什么？",
                            "新开一个对话，之前学到哪一步了？", "还记得我们上回留下的待办吗？"),
@@ -244,6 +244,8 @@ def sources_from(bundle):
     ids = set()
     for item in bundle.items:
         ids.add(item.source)
+        if item.kind == "continuation":
+            ids.update(ref["source"] for ref in item.content.get("source_refs", []))
         if item.kind in {"experience", "hypothesis", "correction"}:
             if item.kind == "experience":
                 ids.add(str(item.content.get("id")))
@@ -277,7 +279,9 @@ async def assemble(factory, fixture, family, query, arm, now):
     return {"assembly_ms": round((perf_counter()-start)*1000, 3), "rendered": rendered,
             "estimated_tokens": estimate_tokens(rendered), "available_source_ids": available,
             "selected_sources": [item.source for item in bundle.items],
-            "source_versions": {item.source: item.version for item in bundle.items},
+            "source_versions": {**{item.source: item.version for item in bundle.items},
+                **{ref["source"]: ref["version"] for item in bundle.items if item.kind == "continuation"
+                   for ref in item.content.get("source_refs", [])}},
             "evidence_hits": sorted(set(expected) & selected), "evidence_expected": expected,
             "forbidden_source_hits": sorted(set(fixture["forbidden_sources"]) & selected),
             "checks": {"tenant_isolation": "其他账户专用暗号海鸥紫杉" not in rendered,
@@ -412,7 +416,7 @@ async def run_m0(args, legacy):
                   "live_cases": getattr(args, "live_case", None),
                   "answer_prompt_sha256": hashlib.sha256(ANSWER_PROMPT.encode()).hexdigest(),
                   "judge_prompt_sha256": hashlib.sha256(JUDGE_PROMPT.encode()).hexdigest()},
-              "arms": ARMS, "C": {"status": "partial_M3", "reason": "M5 pending"},
+              "arms": ARMS, "C": {"status": "implemented", "reason": "M2--M5 code complete; acceptance measured separately"},
               "limitations": [
                   "B uses SQL fallback; no embedding config or third-party decision/graph service.",
                   "Consolidation uses validated controlled fixture rules, not live model extraction.",

@@ -121,7 +121,7 @@ class ContextBuilder:
         self.token_budget = max(0, int(token_budget))
         self.kind_budgets = kind_budgets or {"memory": 2400, "hypothesis": 4200,
             "correction": 1600, "experience": 2400, "state": 3000,
-            "history": 1800, "raw": 1800, "material": 6500, "note": 2200}
+            "history": 1800, "raw": 1800, "material": 6500, "note": 2200, "continuation": 1200}
         self.items: list[ContextItem] = []
         self.source_diagnostics: dict[str, Any] = {}
 
@@ -325,6 +325,18 @@ async def _add_personal_context(builder, db, user_id, request: ContextRequest, *
                         priority=item.priority, truncatable=item.truncatable)
     except Exception as exc:
         builder.source_diagnostics["memory_validation"] = {"degraded": True, "error_type": type(exc).__name__}
+    if settings.MEMORY_CONTINUATION_ENABLED and not zero_hit:
+        try:
+            from app.services.memory_continuation_service import build_continuation_card
+            card = await build_continuation_card(db, user_id, request)
+            if card:
+                refs = {ref["source"] for ref in card.content["source_refs"]}
+                builder.items = [item for item in builder.items
+                                 if not (item.kind == "history" and item.source in refs)]
+                builder.add(card.source, "continuation", card.content, version=card.version, priority=96)
+                builder.source_diagnostics["continuation"] = card.content["source_refs"]
+        except Exception as exc:
+            builder.source_diagnostics["continuation"] = {"degraded": True, "error_type": type(exc).__name__}
     if decision.needs_deep_recall:
         builder.add("memory:coverage", "state", {
             "needs_review": True,
