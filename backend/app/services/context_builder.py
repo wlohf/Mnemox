@@ -201,6 +201,7 @@ async def _add_personal_context(builder, db, user_id, request: ContextRequest, *
     from app.services.memory_source_service import MemoryDocument, source_documents
     from app.services.memory_retrieval_service import recall_history, wants_history, excerpt_content
     from app.services.memory_decision_service import decide_memory_candidates
+    from app.services.memory_time_service import with_relative_time
     from app.services.understanding_context_service import understanding_context
 
     current_id = getattr(request, "conversation_id", None)
@@ -253,14 +254,14 @@ async def _add_personal_context(builder, db, user_id, request: ContextRequest, *
         builder.source_diagnostics["understanding"] = context.get("selection", {})
         if context:
             for item in context.get("user_corrections", []):
-                builder.add("hypothesis:" + item["hypothesis_id"], "correction", item,
+                builder.add("hypothesis:" + item["hypothesis_id"], "correction", with_relative_time(item, request),
                             version=item["version"], priority=100)
             for item in context.get("hypotheses", []):
-                builder.add("hypothesis:" + item["id"], "hypothesis", item,
+                builder.add("hypothesis:" + item["id"], "hypothesis", with_relative_time(item, request),
                             version=item["version"], priority=60)
             continuous = context.get("continuous_memory") or {}
             for item in continuous.get("experiences", []):
-                builder.add("experience:" + item["id"], "experience", item,
+                builder.add("experience:" + item["id"], "experience", with_relative_time(item, request),
                             version=item.get("version"), priority=55, truncatable=True,
                             truncation_query=request.query)
             builder.source_diagnostics["continuous_memory"] = {
@@ -293,7 +294,7 @@ async def _add_personal_context(builder, db, user_id, request: ContextRequest, *
             content = {**excerpt_content(doc, request.query), "source_version": doc.version}
             if action == "review" and not changed:
                 content["selection_note"] = "可能存在相关性不确定或冲突，须结合来源核对；不可直接晋升为事实。"
-            builder.add(doc.source, doc.kind, content, version=doc.version,
+            builder.add(doc.source, doc.kind, with_relative_time(content, request), version=doc.version,
                         priority=item.priority, truncatable=item.truncatable)
     except Exception as exc:
         builder.source_diagnostics["memory_validation"] = {"degraded": True, "error_type": type(exc).__name__}

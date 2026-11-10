@@ -36,7 +36,11 @@ def eligible_memory_statement(user_id, request, *, candidate=False):
 
 
 def memory_to_context(row, request):
-    return {
+    from app.config import settings
+    timestamps = ({"created_at": to_utc_iso(row.created_at),
+                   "last_seen_at": to_utc_iso(row.last_seen_at)}
+                  if settings.MEMORY_RELATIVE_TIME_ENABLED else {})
+    return {**timestamps,
         "id": row.id, "key": row.memory_key, "value": row.memory_value,
         "category": row.category, "memory_type": row.memory_type,
         "source": f"memory:{row.id}", "source_type": row.source_type,

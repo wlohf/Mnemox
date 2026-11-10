@@ -86,3 +86,7 @@ venv/bin/python scripts/evaluate_memory_architecture.py \
 - 前端 build、lint、i18n:audit、vitest 全通过；96 文件、579 测试。
 - 后端全量：1571 passed、55 skipped、0 failed、223 subtests passed（731.97 秒）；先初始化独立临时 SQLite。
 - 最终凭证审计：仓库及本轮 5 份日志 0 命中；git diff --check 通过。
+
+## 第 2 步 B 组更新（11-10）
+
+相对时间加入后，B 仍为 43/48 召回、168/168 工程检查，平均估算个人上下文 2129.3 Token。逐题数据在 2026-11-10_memory-m1-offline.json；A 逐类 Token/召回与原 M0 完全一致。上文回答分数仍是原上下文对应的历史测量，不把新上下文拼给旧回答。

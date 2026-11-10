@@ -36,9 +36,11 @@ from app.services.context_policy import ContextRequest, query_terms
 AS_OF = datetime(2026, 11, 2, 12)
 ARMS = {
     "A": {"MEMORY_MULTIGRAIN_ENABLED": False, "MEMORY_TIERS_ENABLED": False,
-          "MEMORY_CONSOLIDATION_ENABLED": False, "MEMORY_SEMANTIC_ENABLED": False},
+          "MEMORY_CONSOLIDATION_ENABLED": False, "MEMORY_SEMANTIC_ENABLED": False,
+          "MEMORY_RELATIVE_TIME_ENABLED": False},
     "B": {"MEMORY_MULTIGRAIN_ENABLED": True, "MEMORY_TIERS_ENABLED": True,
-          "MEMORY_CONSOLIDATION_ENABLED": True, "MEMORY_SEMANTIC_ENABLED": False},
+          "MEMORY_CONSOLIDATION_ENABLED": True, "MEMORY_SEMANTIC_ENABLED": False,
+          "MEMORY_RELATIVE_TIME_ENABLED": True},
 }
 NEW_QUERIES = {
     "cross_conversation": ("我们上次说到哪了？", "接着上次继续，下一步是什么？",
