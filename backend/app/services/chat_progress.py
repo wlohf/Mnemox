@@ -56,6 +56,10 @@ async def save_chat_progress(*, body, user_id: int, content=None, status="stream
             raise HTTPException(409, "本次消息标识已用于其他请求")
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         if not turn:
+            if body.conversation_id:
+                from app.services.memory_recall_service import reinforce_previous_recall
+                await reinforce_previous_recall(db, user_id, body.conversation_id,
+                    turn_id, body.message, now=now)
             turn = ChatTurn(id=turn_id, user_id=user_id, conversation_id=body.conversation_id,
                             study_session_id=valid_session_id, request_hash=digest,
                             status="streaming", updated_at=now)

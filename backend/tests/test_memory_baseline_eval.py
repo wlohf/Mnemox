@@ -138,7 +138,7 @@ async def test_m0_uses_isolated_fixture_real_selection_and_repeatable_a(tmp_path
     args.output = tmp_path/"second.json"
     second = await m0.run_m0(args, architecture)
     assert first["dataset_sha256"] == second["dataset_sha256"]
-    assert len(first["cases"]) == 56 and first["C"]["status"] == "partial_M2"
+    assert len(first["cases"]) == 56 and first["C"]["status"] == "partial_M3"
     assert first["arms"]["A"] == {name: False for name in first["arms"]["A"]}
     for a, b in zip(first["cases"], second["cases"]):
         for arm in m0.ARMS:

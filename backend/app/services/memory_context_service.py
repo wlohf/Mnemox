@@ -64,6 +64,9 @@ async def select_memory_context(db, user_id: int, request: ContextRequest, *, li
     if memory_ids is None and request.query.strip() and settings.MEMORY_SEMANTIC_ENABLED:
         from app.services.memory_retrieval_service import augment_memory_results
         result = await augment_memory_results(db, user_id, request, lexical, limit=limit, diagnostics=diagnostics)
+    if settings.MEMORY_RECALL_DECAY_ENABLED and result:
+        from app.services.memory_recall_service import rank_memory_results
+        result = await rank_memory_results(db, user_id, request, result)
     if diagnostics is not None:
         diagnostics.update(lexical_hits=len(lexical), selected=len(result),
                            elapsed_ms=round((perf_counter() - started) * 1000, 2))
@@ -85,7 +88,13 @@ async def _select_memory_context(db, user_id, request, *, limit=10, memory_ids=N
         stmt = stmt.where(UserMemory.id.in_(memory_ids))
     if terms:
         stmt = stmt.where(score > 0)
+    from app.config import settings
+    cap = max(1, min(limit, 30))
     rows = (await db.scalars(stmt.order_by(score.desc(), UserMemory.is_locked.desc(),
-        UserMemory.last_seen_at.desc(), UserMemory.id.desc()).limit(max(1, min(limit, 30)))
+        UserMemory.last_seen_at.desc(), UserMemory.id.desc()).limit(256 if settings.MEMORY_RECALL_DECAY_ENABLED else cap)
         .execution_options(populate_existing=True))).all()
-    return [memory_to_context(row, request) for row in rows]
+    if settings.MEMORY_RECALL_DECAY_ENABLED:
+        from app.services.memory_recall_service import freshness_weight
+        rows.sort(key=lambda row: (memory_to_context(row, request)["score"] * freshness_weight(row, request.now),
+                                  bool(row.is_locked), row.id), reverse=True)
+    return [memory_to_context(row, request) for row in rows[:cap]]

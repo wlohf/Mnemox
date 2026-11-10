@@ -65,3 +65,23 @@
 - 验证：M2/上下文/基线 30 passed；新增持久化重试测试及相关流式测试 14 passed；memory-v2/理解/流式会话回归 68 passed。首次回归发现显式 memory_limit 和语义诊断兼容问题，修复后通过；长组合批次被 60 秒工具时限截断，拆组重跑完成，未把截断当通过。
 - SQLite 和隔离 PostgreSQL 60→61→60→61 通过。SQLite 演练起点来自 M1 提交代码，采用 sqlite3.backup 纳入 WAL；直接文件复制曾漏掉 WAL，已改正，失败仅发生在临时副本。PostgreSQL 来自缓存官方镜像导出的临时 rootfs 进程，只监听 127.0.0.1:55479，没有操作任何原有运行容器或线上数据库。
 - 提交哈希见 git log；未 push、部署。M3/M5 未完成，C 仍明确标记 partial_M2，不提前宣告 M 验收。
+
+## 第 4 步：M3 分类型衰减与记起加深（11-10）
+
+现有 MemoryDeclaration 的 predicate 来自 UserMemory.category；memory_kind 为 stated/inferred/plan，memory_type 为 semantic/episodic。本步不创造新事实类别、不修改声明历史，按下表映射排序半衰期：
+
+| 现有字段（按优先顺序） | 归类 | 半衰期 |
+| --- | --- | ---: |
+| is_locked=true | 锁定 | 不衰减 |
+| memory_kind=plan/promise/commitment，或 category=goal/plan/promise/commitment | 学习约定、计划承诺 | 30 天 |
+| memory_type=episodic，或 category=experience/event/emotion | 经历、事件 | 14 天 |
+| category=preference/interest/habit | 偏好 | 180 天 |
+| 其他已确认类别（含 profile、stated/inferred 的其余类别） | 事实 | 365 天 |
+| 连续 Experience 原始记录 | 经历投影 | 14 天，仅重排 |
+
+- 新迁移 62 在 UserMemory 加 last_recalled_at 与 recall_count，不删除任何记忆。词法排序先在最多 256 条有效候选中按相关度×新鲜度重排，再取原有上限；语义融合后再按有效 SQL 来源的新鲜度重排。连续经历也按 14 天衰减，图来源/反例及原文的既有校验和保留逻辑不变。请求时间贯穿理解召回，离线时间可复现。
+- 流式下一轮用户消息的独立持久化事务内，在既有用户锁下处理上一条完成回复。必须是实际注入、模型显式引用的 memory ID，且由 SQL 回读确认来源版本未变、仍有效，才可加深；仅注入不加深。用户没有下一轮回复时不更新。
+- 识别到自然语言纠正（含 M0 的“不希望每次先画图”措辞）就跳过；来源被用户改写或失效也跳过。自然语言纠正采用保守规则，复杂隐含纠正仍有限制，结构化变更由版本检查兜底。加深不改变正文、确认状态、置信度、掌握度或原来源版本；最近引用时间令新鲜度最多回到 1，次数更新幂等。
+- 验证：半衰期/引用加深/双库真实迁移/流式事务相关测试 27 passed；PostgreSQL 并发和 memory-v2/基线回归 45 passed；连续经历加入后理解层及 memory-v2 回归 66 passed；最后请求时间及经历衰减复核 16 passed。所有失败测试夹具已修复后重跑，未调低标准。
+- 真实迁移 62 的现有事实保留、默认计数、降级字段移除、重新升级在 SQLite 和 PostgreSQL 均通过；完整现有 schema 61→62→61→62 也都通过。临时库信息同第 3 步，无线上连接。
+- 离线逐题数据：2026-11-10_memory-m3-offline.json；C 仍只标 partial_M3，M5 与第 6 步真实验收未做。提交哈希见 git log；未 push、部署或操作现有运行容器。

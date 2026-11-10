@@ -57,6 +57,8 @@ class UserMemory(Base):
     confirmed_by = Column(String(12), nullable=True, comment="user/auto; legacy rows remain null")
     memory_kind = Column(String(12), nullable=True, comment="stated/inferred/plan")
     importance = Column(String(12), nullable=True, comment="low/high")
+    last_recalled_at = Column(DateTime, nullable=True)
+    recall_count = Column(Integer, nullable=False, default=0, server_default="0")
     last_seen_at = Column(DateTime, server_default=func.now(), comment="最近更新时间")
     created_at = Column(DateTime, server_default=func.now(), comment="创建时间")
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), comment="更新时间")

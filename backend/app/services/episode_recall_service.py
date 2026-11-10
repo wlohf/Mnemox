@@ -64,9 +64,9 @@ async def graph_recall(graph, query, projections, limit):
     return seeds, linked, connections
 
 
-async def recall_episodes(db, user_id, query, *, limit=8, use_graph=True):
+async def recall_episodes(db, user_id, query, *, limit=8, use_graph=True, now=None):
     query, limit = query[:500], max(1, min(limit, 20))
-    live, incomplete = await live_experiences(db, user_id)
+    live, incomplete = await live_experiences(db, user_id, now=now)
     live = [r for r in live if meaningful(r)]
     # Freeze identities before I/O: populate_existing may update ORM instances.
     versions = {r.id: r.source_version for r in live}
@@ -99,7 +99,7 @@ async def recall_episodes(db, user_id, query, *, limit=8, use_graph=True):
                         pass  # Closing a failed read must not disable SQL fallback.
         else:
             status['reason'] = 'episode_projection_pending'
-    checked, _ = await live_experiences(db, user_id)
+    checked, _ = await live_experiences(db, user_id, now=now)
     live = [r for r in checked if versions.get(r.id) == r.source_version and meaningful(r)]
     pref = await db.get(UnderstandingPreference, user_id, populate_existing=True)
     if (pref.revision if pref else None) != preference_revision:
@@ -110,7 +110,11 @@ async def recall_episodes(db, user_id, query, *, limit=8, use_graph=True):
     linked = {groups[g] for g in linked if groups[g] in valid_ids}
     wanted = set(terms(query))
     def rank(row):
-        return (row.id in seeds | linked, len(wanted & set(terms(json.dumps(row.payload, ensure_ascii=False)))), chronology(row))
+        matches = len(wanted & set(terms(json.dumps(row.payload, ensure_ascii=False))))
+        if settings.MEMORY_RECALL_DECAY_ENABLED:
+            from app.services.memory_recall_service import experience_freshness_weight
+            return ((int(row.id in seeds | linked) + matches) * experience_freshness_weight(row, now), chronology(row))
+        return (row.id in seeds | linked, matches, chronology(row))
     ranked = sorted(live, key=rank, reverse=True)
     selected = ranked[:limit]
     # Reserve half of a graph-backed result for recent linked context so that a

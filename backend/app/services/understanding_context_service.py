@@ -18,7 +18,9 @@ async def understanding_context(db, user_id, query='上次学习的卡点、尝�
     from app.services.memory_retrieval_service import needs_associative_recall
     if use_graph is None:
         use_graph = not settings.MEMORY_GRAPH_ON_DEMAND or needs_associative_recall(query)
-    memory = await search_episode_memory(db, user_id, query, use_graph=use_graph)
+    if request is None:
+        request = await request_for_user(db, user_id, query)
+    memory = await search_episode_memory(db, user_id, query, use_graph=use_graph, now=request.now)
     pref = await db.get(UnderstandingPreference, user_id, populate_existing=True)
     if not pref or not pref.consume_enabled or pref.revision != preference_revision:
         return {}
