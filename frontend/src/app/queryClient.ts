@@ -40,6 +40,7 @@ export const qk = {
   coreProfile: ['agent', 'memory', 'core-profile'] as const,
   coachNudges: ['coach', 'nudges'] as const,
   coachPreferences: ['coach', 'preferences'] as const,
+  coachPersonas: ['coach', 'personas'] as const,
   conversations: (search = '', projectId?: number) => ['conversations', search, projectId ?? 'all'] as const,
   conversation: (id: number) => ['conversation', id] as const,
   projects: ['chat-projects'] as const,

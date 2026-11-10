@@ -87,6 +87,7 @@ class CoachPreference(Base):
     __tablename__ = "coach_preferences"
 
     user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    persona_id = Column(String(40), ForeignKey("coach_personas.id", ondelete="SET NULL"), nullable=True)
     enabled = Column(Boolean, nullable=False, default=True)
     proactive_enabled = Column(Boolean, nullable=False, default=False)
     review_reminder_enabled = Column(Boolean, nullable=False, default=True, server_default="true")

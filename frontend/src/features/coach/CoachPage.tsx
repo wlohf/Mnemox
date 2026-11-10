@@ -16,6 +16,7 @@ import { getCurrentStudySession } from '../../services/studySessionApi'
 import { usePageChrome } from '../../app/shell/shellStore'
 import { useAuthStore } from '../../stores/authStore'
 import { ConversationList } from './ConversationList'
+import { CoachPersonaGreeting, CoachPersonaName } from './CoachPersona'
 import { CoachTurn, UserTurn } from './Turns'
 import { Composer, type ComposerHandle } from './Composer'
 import { WriteDraftDialog } from './WriteDraftDialog'
@@ -117,9 +118,12 @@ export function CoachPage() {
     title: '教练对话',
     bare: true,
     titleActions: (
+      <>
+      <CoachPersonaName />
       <IconButton label={listHidden ? '显示对话列表' : '隐藏对话列表'} onClick={() => setListHidden(v => !v)} className="mx-hide-compact">
         <PanelLeft />
       </IconButton>
+      </>
     ),
   })
 
@@ -185,7 +189,7 @@ export function CoachPage() {
           ) : empty ? (
             <div className={s.hero}>
               <p className={s.heroKicker}>教练对话</p>
-              <h1 className={s.heroTitle}>{user?.username ? `${user.username}，今天想弄明白什么？` : '今天想弄明白什么？'}</h1>
+              <h1 className={s.heroTitle}><CoachPersonaGreeting /></h1>
               <p className={s.heroLead}>
                 教练读得到你的资料、笔记、错题和复习记录。它会先追问你，再给出带来源的解释；要写入的内容都会先给你看草案。
               </p>

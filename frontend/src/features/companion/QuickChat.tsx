@@ -7,7 +7,7 @@ import { getCurrentStudySession } from '../../services/studySessionApi'
 import { getLocale } from '../../i18n'
 import { useNavigate } from 'react-router-dom'
 import { ArrowUp, Maximize2, Square, X } from 'lucide-react'
-import { Button, IconButton } from '../../ui'
+import { Badge, Button, IconButton } from '../../ui'
 import { listConversations } from '../../services/conversationApi'
 import { getConversationPath } from '../../services/conversationRoute'
 import { CoachTurn, UserTurn } from '../coach/Turns'
@@ -124,7 +124,7 @@ export function QuickChat({ userId, style, onBusy, onClose }: {
       <header className={s.panelHead}>
         <span className={s.miniOrb} aria-hidden />
         <span className={s.panelTitle}>
-          <strong>教练</strong>
+          <strong>教练 <Badge>AI</Badge></strong>
           <span>随手问，记录会保存在“教练对话”里</span>
         </span>
         <IconButton

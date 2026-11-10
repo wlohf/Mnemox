@@ -12,6 +12,10 @@ __pycache__/
 *.sqlite
 *.sqlite3
 data/
+# Versioned voice material; keep other runtime data excluded.
+!app/data/
+app/data/*
+!app/data/coach_persona_presets.json
 uploads/
 # Secrets and runtime data
 .env

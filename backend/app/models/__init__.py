@@ -36,6 +36,7 @@ from app.models.anki import AnkiCard  # noqa: F401
 from app.models.sync import SyncReceipt  # noqa: F401
 from app.models.agent import AgentActionConfirmation, AgentJob, AgentExecutionLog  # noqa: F401
 from app.models.coach import CoachActionAttempt, CoachEvent, CoachNudge, CoachPreference, CoachSkillStats, CoachWorkflow  # noqa: F401
+from app.models.coach_persona import CoachPersona  # noqa: F401
 from app.models.note_quote import NoteQuoteUsage  # noqa: F401
 from app.models.concept import (  # noqa: F401
     Concept,

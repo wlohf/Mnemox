@@ -60,7 +60,7 @@ SAFE_SENSITIVE_COLUMNS = frozenset({
 # recursive key-based token redaction.
 JSON_REDACT_COLUMNS = frozenset({
     "agent_execution_logs.metadata", "agent_jobs.payload",
-    "coach_action_attempts.action_payload", "coach_events.payload",
+    "coach_action_attempts.action_payload", "coach_events.payload", "coach_personas.card",
     "concept_audit_events.payload", "knowledge_projection_outbox.payload",
     "learner_evidence.payload", "learning_events.metadata",
     "projection_outbox.payload", "understanding_experiences.payload",
@@ -210,8 +210,13 @@ async def audit_ownership(db: AsyncSession, user_id: int) -> dict[str, dict[str,
                 continue
             column = fk.parent
             parent_pk = fk.column
-            parent_ours = select(parent_pk).where(
-                parent_pk == column, owner_predicate(parent, user_id))
+            parent_owner = owner_predicate(parent, user_id)
+            if parent.name == "coach_personas":
+                # A preference may reference a shared preset, never another account\'s private card.
+                from app.services.coach_persona_service import PRESETS
+                parent_owner = or_(parent_owner, and_(parent.c.user_id.is_(None),
+                    parent.c.source == "preset", parent.c.id.in_(PRESETS)))
+            parent_ours = select(parent_pk).where(parent_pk == column, parent_owner)
             # A row connected to the target user must not link to an
             # unowned or different-owner parent. This includes dangling FKs.
             crossed = int(await db.scalar(select(func.count()).select_from(table).where(

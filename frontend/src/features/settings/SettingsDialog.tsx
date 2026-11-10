@@ -21,7 +21,7 @@ const SECTIONS: Array<{ key: SettingsSection; label: string; icon: ReactNode; ti
   { key: 'account', label: '账号', icon: <UserRound />, title: '账号', desc: '登录信息、密码，以及你的数据。' },
   { key: 'appearance', label: '外观', icon: <Palette />, title: '外观', desc: '主题与背景。浅色适合白天，深色适合夜里长时间学习。' },
   { key: 'ai', label: 'AI 模型', icon: <Cpu />, title: 'AI 模型与联网', desc: '配置模型供应商、各场景使用的模型，以及联网搜索。API Key 加密保存。' },
-  { key: 'coach', label: '教练与提醒', icon: <Bell />, title: '教练与提醒', desc: '教练什么时候主动找你、通过什么方式、多频繁。' },
+  { key: 'coach', label: '教练与提醒', icon: <Bell />, title: '教练与提醒', desc: '教练怎么说话、什么时候主动找你、多频繁。' },
   { key: 'prompts', label: '提示词', icon: <ScrollText />, title: '提示词', desc: '每种学习场景都有独立的提示词。自定义之后会优先使用你的版本。' },
   { key: 'motivation', label: '激励语录', icon: <Quote />, title: '激励语录', desc: '「今天」页面和专注页面展示的那一句话。' },
   { key: 'connections', label: '已连接应用', icon: <Link2 />, title: '已连接的应用', desc: 'ChatGPT 等应用经你授权后，可以读取学习数据、同步聊天。断开后对方立即失去访问。' },

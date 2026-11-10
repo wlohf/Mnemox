@@ -3107,5 +3107,17 @@
   "还没准备好模型 Key？可以先用下面的示例体验。": "No model key yet? Try the example below first.",
   "本次针对上次的薄弱点：": "Practising your previous gaps: ",
   "与上次作答相比": "Compared with your previous attempt",
-  "这里只比较两次作答表现，是否长期记住还需要后续复习验证。": "This compares these answers only. Later practice is still needed to check retention."
+  "这里只比较两次作答表现，是否长期记住还需要后续复习验证。": "This compares these answers only. Later practice is still needed to check retention.",
+  "教练性格": "Coach personality",
+  "只改变说话方式，不会改变教学原则和评分。": "Changes speaking style only, not teaching principles or grading.",
+  "温和前辈": "Kind mentor",
+  "毒舌教练": "Tough-love coach",
+  "冷静导师": "Calm tutor",
+  "今天想从哪里开始？": "Where would you like to start today?",
+  "没能读取教练性格，请重试。": "Could not load coach personalities. Please try again.",
+  "切换教练性格失败，请重试。": "Could not switch coach personality. Please try again.",
+  "已切换为「{0}」，从下一条回复开始": "Switched to {0}, starting with the next reply.",
+  "教练怎么说话、什么时候主动找你、多频繁。": "How the coach speaks, when it reaches out, and how often.",
+  "主对话的教学指引，和教练性格分开设置。": "Teaching guidance for primary chat, configured separately from the coach personality.",
+  "教练性格不存在或不可用": "This coach personality is unavailable."
 }

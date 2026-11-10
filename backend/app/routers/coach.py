@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -75,6 +75,7 @@ class CoachFeedbackRequest(BaseModel):
 
 
 class CoachPreferencePatch(BaseModel):
+    persona_id: str | None = Field(None, max_length=40)
     enabled: bool | None = None
     proactive_enabled: bool | None = None
     review_reminder_enabled: bool | None = None
@@ -391,6 +392,17 @@ async def get_skills(
     return coach_skill_registry.list()
 
 
+@router.get("/personas")
+async def get_personas(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.coach_persona_service import list_coach_personas
+    from app.i18n import request_locale
+    return await list_coach_personas(db, int(current_user.id), request_locale(request))
+
+
 @router.get("/preferences")
 async def get_preferences(
     db: AsyncSession = Depends(get_db),
@@ -406,7 +418,10 @@ async def patch_preferences(
     current_user: User = Depends(get_current_user),
 ):
     patch = body.model_dump(exclude_unset=True)
-    result = await update_coach_preferences(db, int(current_user.id), patch)
+    try:
+        result = await update_coach_preferences(db, int(current_user.id), patch)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if 'time_zone' in patch:
         from app.services.understanding_runtime import enqueue_understanding
         await enqueue_understanding(db, int(current_user.id))

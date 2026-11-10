@@ -17,6 +17,9 @@ from app.models.note import Note, NoteLink
 from app.models.progress import OutputEvaluation
 from app.models.user import User
 from app.models.memory import UserMemory
+from app.models.coach import CoachPreference
+from app.models.coach_persona import CoachPersona
+from app.services.coach_persona_service import ensure_preset_personas
 from app.models.chat import ChatConversation, ChatTurn
 from app.utils.utc import utc_now_db
 from app.services.account_deletion import (
@@ -50,6 +53,12 @@ class DeletionTests(unittest.IsolatedAsyncioTestCase):
             db.add_all([a,b])
             await db.flush()
             self.a, self.b = a.id, b.id
+            await ensure_preset_personas(db)
+            db.add_all([CoachPersona(id=f"voice-{user.id}", user_id=user.id, source="custom",
+                name=marker, card={"identity": marker}) for user, marker in ((a, "delete-voice"), (b, "survive-voice"))])
+            await db.flush()
+            db.add_all([CoachPreference(user_id=a.id, persona_id=f"voice-{a.id}"),
+                        CoachPreference(user_id=b.id, persona_id="calm-tutor")])
             for user, marker, count in ((a, "delete-context", 5), (b, "survive-context", 9)):
                 conv = ChatConversation(user_id=user.id, title=marker)
                 db.add(conv)
@@ -127,6 +136,10 @@ class DeletionTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             self.assertIsNone(await db.get(User,self.a))
             self.assertIsNotNone(await db.get(User,self.b))
+            self.assertIsNone(await db.get(CoachPersona, f"voice-{self.a}"))
+            self.assertIsNotNone(await db.get(CoachPersona, f"voice-{self.b}"))
+            self.assertEqual((await db.get(CoachPreference, self.b)).persona_id, "calm-tutor")
+            self.assertEqual(len((await db.scalars(select(CoachPersona).where(CoachPersona.source == "preset"))).all()), 3)
             self.assertEqual(len((await db.scalars(select(Material).where(Material.user_id==self.b))).all()), 1)
             self.assertFalse((await db.scalars(select(UserMemory).where(UserMemory.user_id==self.a))).all())
             surviving_memory = await db.scalar(select(UserMemory).where(UserMemory.user_id==self.b))

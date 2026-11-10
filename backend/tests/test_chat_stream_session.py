@@ -22,6 +22,10 @@ class _FakeDb:
     async def execute(self, *_args, **_kwargs):
         return _FakeScalarResult()
 
+    async def scalar(self, *_args, **_kwargs):
+        # This fixture has no stored timezone or persona selection.
+        return None
+
 
 class _FakeProvider:
     def __init__(self):

@@ -1,0 +1,98 @@
+import { useRef, useState, useSyncExternalStore } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { qk } from '../../app/queryClient'
+import { useShell } from '../../app/shell/shellStore'
+import { tr, trf, useLocaleStore } from '../../i18n'
+import { getCoachPersonas, updateCoachPreferences, type CoachPersona } from '../../services/coachApi'
+import { Badge, Button, Chip, Notice, RadioCards, Skeleton, toast } from '../../ui'
+import s from './persona.module.css'
+
+const narrowQuery = '(max-width: 620px)'
+const narrowSnapshot = () => window.matchMedia?.(narrowQuery).matches ?? false
+function subscribeWidth(listener: () => void) {
+  const media = window.matchMedia?.(narrowQuery)
+  media?.addEventListener('change', listener)
+  return () => media?.removeEventListener('change', listener)
+}
+
+export function useCoachPersona() {
+  const locale = useLocaleStore(state => state.locale)
+  const query = useQuery({
+    queryKey: [...qk.coachPersonas, locale],
+    queryFn: getCoachPersonas,
+    staleTime: 30_000,
+  })
+  return {
+    ...query,
+    locale,
+    persona: query.data?.find(item => item.active),
+  }
+}
+
+export function CoachPersonaSelector() {
+  const qc = useQueryClient()
+  const query = useCoachPersona()
+  const [pendingId, setPendingId] = useState<string | null>(null)
+  const inFlight = useRef(false)
+  const narrow = useSyncExternalStore(subscribeWidth, narrowSnapshot, () => false)
+
+  if (query.isLoading) return <Skeleton height={180} radius={12} />
+  if (!query.data) return (
+    <Notice tone="danger">
+      {tr('没能读取教练性格，请重试。')}
+      <Button variant="ghost" size="sm" onClick={() => void query.refetch()}>{tr('重试')}</Button>
+    </Notice>
+  )
+
+  const select = async (id: string) => {
+    if (inFlight.current || id === query.persona?.id) return
+    inFlight.current = true
+    setPendingId(id)
+    try {
+      const updated = await updateCoachPreferences({ persona_id: id })
+      if (!updated) throw new Error(tr('切换教练性格失败，请重试。'))
+      qc.setQueryData(qk.coachPreferences, updated)
+      qc.setQueriesData<CoachPersona[]>({ queryKey: qk.coachPersonas },
+        items => items?.map(item => ({ ...item, active: item.id === id })))
+      const name = query.data?.find(item => item.id === id)?.name ?? ''
+      toast.success(trf('已切换为「{0}」，从下一条回复开始', [name]))
+    } catch {
+      toast.error(tr('切换教练性格失败，请重试。'))
+    } finally {
+      setPendingId(null)
+      inFlight.current = false
+    }
+  }
+
+  return (
+    <div className={s.selector} aria-busy={pendingId !== null}>
+      <RadioCards
+        ariaLabel={tr('教练性格')}
+        columns={narrow ? 1 : 3}
+        value={pendingId ?? query.persona?.id ?? 'kind-mentor'}
+        onValueChange={id => void select(id)}
+        options={query.data.map(item => ({
+          value: item.id,
+          disabled: pendingId !== null,
+          title: <span className={s.title}>{item.name}{item.is_default && <Badge>{tr('默认')}</Badge>}</span>,
+          description: <span className={s.description}>
+            <span>{item.intro}</span>
+            <span className={s.sample}>{item.sample}</span>
+          </span>,
+        }))}
+      />
+    </div>
+  )
+}
+
+export function CoachPersonaName() {
+  const { persona } = useCoachPersona()
+  const openSettings = useShell(state => state.openSettings)
+  return <Chip onClick={() => openSettings('coach')}>{persona?.name ?? tr('温和前辈')}</Chip>
+}
+
+export function CoachPersonaGreeting() {
+  const { persona } = useCoachPersona()
+  // With no grounded continuation concept, use a generic greeting. It is display-only.
+  return <>{persona?.greeting ?? tr('今天想从哪里开始？')}</>
+}

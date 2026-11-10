@@ -177,7 +177,23 @@ export interface CoachEvaluateResponse {
   event: CoachEvent | Record<string, any>
 }
 
+export interface CoachPersona {
+  id: string
+  name: string
+  source: 'preset' | 'imported' | 'custom'
+  intro: string
+  sample: string
+  greeting: string
+  active: boolean
+  is_default: boolean
+}
+
+export async function getCoachPersonas(): Promise<CoachPersona[]> {
+  return await apiFetch<CoachPersona[]>('/api/coach/personas')
+}
+
 export interface CoachPreferences {
+  persona_id?: string | null
   review_reminder_enabled: boolean
   review_reminder_time: string
   enabled: boolean

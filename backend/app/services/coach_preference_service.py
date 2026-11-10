@@ -18,11 +18,13 @@ def _utc_iso(value: datetime | None) -> str | None:
 
 
 def coach_preferences_to_dict(row: CoachPreference | None) -> dict[str, Any]:
-    base = default_coach_preferences()
+    from app.services.coach_persona_service import DEFAULT_PERSONA_ID
+    base = {**default_coach_preferences(), "persona_id": DEFAULT_PERSONA_ID}
     if not row:
         return base
     return {
         **base,
+        "persona_id": row.persona_id or DEFAULT_PERSONA_ID,
         "enabled": bool(row.enabled),
         "proactive_enabled": bool(row.proactive_enabled),
         "review_reminder_enabled": bool(row.review_reminder_enabled),
@@ -73,6 +75,9 @@ async def update_coach_preferences(db: AsyncSession, user_id: int, patch: dict[s
     result = await db.execute(select(CoachPreference).where(CoachPreference.user_id == user_id))
     row = result.scalar_one()
 
+    if "persona_id" in patch:
+        from app.services.coach_persona_service import validate_persona_selection
+        row.persona_id = await validate_persona_selection(db, user_id, patch["persona_id"])
     if "enabled" in patch:
         row.enabled = bool(patch["enabled"])
     if "proactive_enabled" in patch:

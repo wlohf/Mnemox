@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { CoachPersonaSelector } from '../../coach/CoachPersona'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Checkbox, Field, Input, Notice, Select, Skeleton, SwitchField, toast } from '../../../ui'
 import { getCoachPreferences, updateCoachPreferences, type CoachPreferences } from '../../../services/coachApi'
@@ -34,7 +35,6 @@ export function CoachSection() {
   const [interval, setIntervalMin] = useState(() => localStorage.getItem('intervention_interval_min') || '30')
   const desktop = isDesktopCoachNotificationAvailable()
 
-  useEffect(() => setDraft({}), [q.data])
   if (q.isLoading) return <Skeleton height={320} radius={12} />
   if (!q.data) return <Notice tone="danger">没能读取教练设置，请确认本地服务已启动。</Notice>
   const p: CoachPreferences = { ...q.data, ...draft }
@@ -54,6 +54,7 @@ export function CoachSection() {
       localStorage.setItem('coach_preferences_updated', String(Date.now()))
       window.dispatchEvent(new StorageEvent('storage', { key: 'coach_preferences_updated' }))
       window.dispatchEvent(new StorageEvent('storage', { key: 'intervention_interval_min', newValue: minutes }))
+      setDraft({})
       await qc.invalidateQueries({ queryKey: qk.coachPreferences })
       if ('time_zone' in draft || 'time_zone_auto' in draft) invalidateZoneQueries()
       toast.success('教练设置已保存')
@@ -73,6 +74,9 @@ export function CoachSection() {
 
   return (
     <>
+      <Group title="教练性格" desc="只改变说话方式，不会改变教学原则和评分。">
+        <CoachPersonaSelector />
+      </Group>
       <Group title="教练悬浮球" desc="页面角落那个会眨眼的小球。重要的提醒由它来说，点它可以随时提问。">
         <Rows>
           <div className={s.row}>

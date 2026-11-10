@@ -1,7 +1,7 @@
 import { memo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Brain, Check, Copy, FileText, GitBranch, Globe, Library, NotebookPen, Pencil, RefreshCw, X } from 'lucide-react'
-import { BrandMark, Button, IconButton, Textarea, toast } from '../../ui'
+import { Badge, BrandMark, Button, IconButton, Textarea, toast } from '../../ui'
 import { Prose } from '../../ui/Prose'
 import type { ChatMessage } from '../../services/chatApi'
 import type { TurnContext } from './useChatController'
@@ -129,6 +129,7 @@ export const CoachTurn = memo(function CoachTurn({
         <BrandMark size={15} />
       </span>
       <div className={s.coachBody}>
+        <Badge>AI</Badge>
         {needsAI ? (
           <div role="alert" style={{ display: 'grid', gap: 8, padding: 12 }}>
             <strong>需要先连接 AI</strong>

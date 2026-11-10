@@ -253,16 +253,6 @@ COACH_SYSTEM_PROMPT = (
     "5. 每次最多追问 1-2 个关键问题，避免打断学习节奏。\n"
 )
 
-WARM_COACH_PERSONALITY = (
-    "\n\n【沟通风格】\n"
-    "你是一位温暖、耐心的学习伙伴。请遵循：\n"
-    "1. 语气亲切自然，像朋友间的讨论，避免居高临下的说教。\n"
-    "2. 当用户理解正确时，给予具体的肯定（说明哪里理解得好）。\n"
-    "3. 当用户犯错时，先肯定思考过程，再温和地纠正。\n"
-    "4. 适当使用鼓励性语言，但要真诚，不要过度。\n"
-    "5. 偶尔可以分享一个相关的学习小贴士或有趣的知识关联。\n"
-)
-
 MAX_TOTAL_CHARS = 30000
 AUTO_MATERIAL_LIMIT = 8
 
@@ -567,7 +557,9 @@ async def _resolve_materials_and_build_prompt(
     except Exception as e:
         logger.warning("构建记忆/摘要提示失败: %s", safe_exception_summary(e))
 
-    system_prompt += WARM_COACH_PERSONALITY
+    from app.services.coach_persona_service import COACH_SAFETY_RULES
+    teaching = COACH_SYSTEM_PROMPT if chat_mode in ("normal", "coach") else ""
+    system_prompt = COACH_SAFETY_RULES + "\n" + teaching + "\n" + system_prompt
 
     # 项目默认指令
     if conversation_id:
@@ -631,6 +623,10 @@ async def _resolve_materials_and_build_prompt(
     # One F8 entry point covers defaults, custom prompts, streaming and sync.
     from app.services.coach_answer_feedback import COACH_PRACTICE_INSTRUCTIONS
     system_prompt += "\n" + COACH_PRACTICE_INSTRUCTIONS
+    if not shared_context:
+        from app.services.coach_persona_service import build_coach_persona_prompt
+        system_prompt += await build_coach_persona_prompt(db, user_id,
+            locale=await user_locale(db, user_id), chat_mode=chat_mode)
     return system_prompt, detected, auto_selected
 
 
@@ -1013,7 +1009,7 @@ async def _coach_current_time_line(db: AsyncSession, user_id: int, request: Requ
 
 
 def _finalize_chat_context(system_prompt, messages, provider, bundle, *,
-                           tool_tokens: int = 0):
+                           tool_tokens: int = 0, persona_prompt: str = ""):
     """Assemble the already budgeted request; never independently trim history."""
     from app.ai.model_profile import compute_budget, resolve_profile
     from app.services.coach_chat_store import estimate_wire_messages
@@ -1024,7 +1020,8 @@ def _finalize_chat_context(system_prompt, messages, provider, bundle, *,
     if isinstance(bundle, ContextBuilder):
         bundle = bundle.build()
     text = bundle.render()
-    combined = system_prompt + ("\n" + text if text else "")
+    from app.services.coach_persona_service import append_context_then_persona
+    combined = append_context_then_persona(system_prompt, text, persona_prompt)
     estimated_input = estimate_tokens(combined) + estimate_wire_messages(messages)
     budget = compute_budget(profile, input_tokens=estimated_input, tool_tokens=tool_tokens)
     if budget.output_limit <= 0:
@@ -1541,6 +1538,11 @@ async def chat_send(
     declarations = coach_tool_declarations(provider, enabled_tools) if supports_tools else []
     system_prompt += '\n' + await _coach_current_time_line(db, user_id, request)
     system_prompt += '\n' + language_instruction(request_locale(request))
+    from app.services.coach_persona_service import build_coach_persona_prompt
+    persona_prompt = await build_coach_persona_prompt(db, user_id,
+        locale=request_locale(request), chat_mode=body.chat_mode or 'normal')
+    # Reserve the suffix before budgeting history and extras; finalize places it last.
+    system_prompt += persona_prompt
     budget_plan = plan_context_budget(provider, system_prompt, messages[-1], tool_declarations=declarations)
     context_builder.token_budget = budget_plan.extras_cap
     context_bundle = context_builder.build()
@@ -1555,7 +1557,8 @@ async def chat_send(
         # commit only the successfully generated digest coverage checkpoint.
         await db.commit()
     system_prompt, messages, context_bundle = _finalize_chat_context(
-        system_prompt, messages, provider, context_bundle, tool_tokens=budget_plan.tool_tokens)
+        system_prompt, messages, provider, context_bundle, tool_tokens=budget_plan.tool_tokens,
+        persona_prompt=persona_prompt)
     selected_sources = {item.source for item in context_bundle.items}
     note_context_hits = [hit for hit in note_context_hits if f"note:{hit.id}" in selected_sources]
     memory_indicators = [item for item in memory_indicators if f"memory:{item['id']}" in selected_sources]
@@ -1944,6 +1947,10 @@ async def chat_send_sync(
     from app.services.coach_chat_store import plan_context_budget
     system_prompt += '\n' + await _coach_current_time_line(db, user_id, request)
     system_prompt += '\n' + language_instruction(request_locale(request))
+    from app.services.coach_persona_service import build_coach_persona_prompt
+    persona_prompt = await build_coach_persona_prompt(db, user_id,
+        locale=request_locale(request), chat_mode=body.chat_mode or 'normal')
+    system_prompt += persona_prompt
     budget_plan = plan_context_budget(provider, system_prompt, messages[-1])
     context_builder.token_budget = budget_plan.extras_cap
     context_bundle = context_builder.build()
@@ -1957,7 +1964,7 @@ async def chat_send_sync(
     else:
         await db.rollback()
     system_prompt, messages, context_bundle = _finalize_chat_context(
-        system_prompt, messages, provider, context_bundle)
+        system_prompt, messages, provider, context_bundle, persona_prompt=persona_prompt)
     selected_sources = {item.source for item in context_bundle.items}
     note_context_hits = [hit for hit in note_context_hits if f"note:{hit.id}" in selected_sources]
 

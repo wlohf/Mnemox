@@ -23,6 +23,9 @@ from app.models.material import Material
 from app.models.note import Note
 from app.models.user import User
 from app.models.memory import UserMemory
+from app.models.coach import CoachPreference
+from app.models.coach_persona import CoachPersona
+from app.services.coach_persona_service import ensure_preset_personas
 from app.models.chat import ChatConversation, ChatTurn
 from app.services.account_export import run_export_job, cleanup_exports, safe_upload_path
 from app.services.account_data_graph import OwnershipError
@@ -60,6 +63,13 @@ class ExportTests(unittest.IsolatedAsyncioTestCase):
             db.add_all([u1,u2])
             await db.flush()
             self.ids = [int(u1.id), int(u2.id)]
+            await ensure_preset_personas(db)
+            db.add_all([CoachPersona(id=f"voice-{user.id}", user_id=user.id, source="custom",
+                name=marker, card={"identity": marker, "api_key": "test-only-credential"})
+                for user, marker in ((u1, "owner-voice"), (u2, "foreign-voice"))])
+            await db.flush()
+            db.add_all([CoachPreference(user_id=u1.id, persona_id=f"voice-{u1.id}"),
+                        CoachPreference(user_id=u2.id, persona_id="calm-tutor")])
             for user, marker, count in ((u1, "owner-context", 5), (u2, "foreign-context", 9)):
                 conv = ChatConversation(user_id=user.id, title=marker)
                 db.add(conv)
@@ -116,6 +126,14 @@ class ExportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(manifest['user_id'], a)
             self.assertEqual(manifest['tables']['notes'], 2)
             self.assertEqual(manifest['tables']['users'], 1)
+            self.assertEqual(manifest['tables']['coach_personas'], 1)
+            voices = [json.loads(line) for line in archive.read('data/coach_personas.jsonl').splitlines()]
+            self.assertEqual(voices[0]['user_id'], a)
+            self.assertEqual(voices[0]['card']['identity'], 'owner-voice')
+            self.assertEqual(voices[0]['card']['api_key'], '***')
+            self.assertNotIn('foreign-voice', str(voices))
+            prefs = json.loads(archive.read('data/coach_preferences.jsonl').splitlines()[0])
+            self.assertEqual(prefs['persona_id'], f'voice-{a}')
             self.assertEqual(manifest['files']['materials'], 1)
             self.assertEqual(manifest['files']['images'], 1)
             user_row = json.loads(archive.read('data/users.jsonl').splitlines()[0])
