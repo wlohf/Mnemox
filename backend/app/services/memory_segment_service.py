@@ -7,6 +7,7 @@ from sqlalchemy import or_, select
 from app.models.chat import ChatTurn
 from app.models.memory import UserMemory
 from app.models.goal import Goal
+from app.services.context_policy import query_terms
 from app.services.memory_source_service import goal_document
 from app.services.memory_context_service import eligible_memory_statement, memory_to_context, select_memory_context
 from app.utils.utc import to_db_utc
@@ -31,7 +32,8 @@ async def recent_injected_sources(db, user_id, conversation_id):
 
 async def select_memory_segments(db, user_id, request):
     diagnostics = {}
-    topic = await select_memory_context(db, user_id, request, limit=30, diagnostics=diagnostics)
+    topic = (await select_memory_context(db, user_id, request, limit=30, diagnostics=diagnostics)
+             if query_terms(request.query) else [])
     valid = eligible_memory_statement(user_id, request)
     pinned_rows = (await db.scalars(valid.where(or_(UserMemory.is_locked.is_(True),
         UserMemory.category == "goal", UserMemory.memory_key == "当前学习目标"))

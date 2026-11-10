@@ -138,6 +138,51 @@ async def test_zero_hit_keeps_real_current_goal_and_revalidates_its_status(monke
     await engine.dispose()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query", ["嗯", "好", "👍", "？"])
+async def test_no_effective_query_terms_keep_only_pinned_memories(monkeypatch, query):
+    from app.config import settings
+    from app.models.memory import UserMemory
+    from app.services.context_builder import build_personal_context
+    from app.services.context_policy import ContextRequest
+    from app.services.memory_context_service import select_memory_context
+    from app.services.memory_segment_service import select_memory_segments
+
+    monkeypatch.setattr(settings, "MEMORY_CONTEXT_SEGMENTS_ENABLED", True)
+    monkeypatch.setattr(settings, "MEMORY_SEMANTIC_ENABLED", False)
+    monkeypatch.setattr(settings, "MEMORY_DECISION_MODE", "off")
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with sessions() as db:
+        owner = User(username="no-terms", email="no-terms@eval.invalid", hashed_password="x")
+        db.add(owner)
+        await db.flush()
+        memories = [UserMemory(user_id=owner.id, memory_key=key, memory_value=value,
+            category="preference", status="active", review_status="confirmed",
+            is_locked=locked, created_at=datetime(2026, 11, day), updated_at=datetime(2026, 11, day))
+            for key, value, locked, day in [
+                ("置顶", "先给一个简短例子", True, 1),
+                ("最近", "最近在练习矩阵乘法", False, 10),
+                ("旧偏好", "使用紫杉卡片复习", False, 1)]]
+        db.add_all(memories)
+        await db.commit()
+        request = ContextRequest.from_query(query, now=datetime(2026, 11, 10, 8))
+        _, diagnostics = await select_memory_segments(db, owner.id, request)
+        assert diagnostics["topic_hits"] == 0
+        assert diagnostics["segments"]["topic"] == []
+        assert diagnostics["segments"]["rotation"] == []
+        bundle = await build_personal_context(db, owner.id, query, request=request)
+        assert bundle.diagnostics["sources"]["zero_hit"] is True
+        assert {item.source for item in bundle.items} == {f"memory:{memories[0].id}"}
+        assert all(item.content["memory_segment"] == "pinned" for item in bundle.items)
+        # Existing callers still receive all eligible memories for an empty term set.
+        fallback = await select_memory_context(db, owner.id, request)
+        assert {row["source"] for row in fallback} == {f"memory:{row.id}" for row in memories}
+    await engine.dispose()
+
+
 def test_learning_a_word_named_candidate_does_not_rewrite_the_source():
     assert learner_context_view({'value':'candidate','status':'candidate'}) == {
         'value':'candidate','status':'待核对'}
