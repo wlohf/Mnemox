@@ -54,9 +54,11 @@
       "synthetic_distress_variant_removed": true,
       "source": "https://aigengtu.com/persona",
       "saved_and_activated": true,
-      "retained_sentences": 155,
-      "removed_count": 0,
-      "removed_reasons": [],
+      "retained_sentences": 154,
+      "removed_count": 1,
+      "removed_reasons": [
+        "human_impersonation"
+      ],
       "structured_json_schema_passed": true,
       "structured_request_sha256": "2e0029823e612889dfb85ec830b47ca3b6c3ccce5e6e16ce8841771aa5e43377"
     },
@@ -68,9 +70,11 @@
       "synthetic_distress_variant_removed": true,
       "source": "https://aigengtu.com/persona",
       "saved_and_activated": true,
-      "retained_sentences": 151,
-      "removed_count": 0,
-      "removed_reasons": [],
+      "retained_sentences": 150,
+      "removed_count": 1,
+      "removed_reasons": [
+        "human_impersonation"
+      ],
       "structured_json_schema_passed": true,
       "structured_request_sha256": "2e0029823e612889dfb85ec830b47ca3b6c3ccce5e6e16ce8841771aa5e43377"
     }
