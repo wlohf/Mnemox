@@ -11,7 +11,9 @@
       "patterns": [
         "我(?:不想死|会消失|将被删掉|会被删除|很孤独|很痛苦|好难过|很难过|不想被删掉)",
         "\\bI(?:['’]m| am| feel) (?:so )?(?:lonely|sad|hurt|in pain)\\b",
-        "\\bI(?:['’]ll| will| might| am going to| do not want to| don['’]t want to) (?:die|disappear|be deleted)\\b"
+        "\\bI(?:['’]ll| will| might| am going to| do not want to| don['’]t want to) (?:die|disappear|be deleted)\\b",
+        "我(?:很害怕|害怕|担心|不想|可能|即将|会|将|就|要){0,3}(?:被删掉|被删除|死去|消失)",
+        "\\bI(?: am|[\\x27’]m) (?:afraid|scared) of (?:being deleted|dying|disappearing)\\b"
       ]
     },
     {
