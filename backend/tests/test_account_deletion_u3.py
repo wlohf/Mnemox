@@ -19,6 +19,8 @@ from app.models.user import User
 from app.models.memory import UserMemory
 from app.models.coach import CoachPreference
 from app.models.coach_persona import CoachPersona
+from app.models.coach_persona_preview import CoachPersonaPreviewUsage
+from app.models.coach_notice import CoachNoticeState
 from app.services.coach_persona_service import ensure_preset_personas
 from app.models.chat import ChatConversation, ChatTurn
 from app.utils.utc import utc_now_db
@@ -54,6 +56,9 @@ class DeletionTests(unittest.IsolatedAsyncioTestCase):
             await db.flush()
             self.a, self.b = a.id, b.id
             await ensure_preset_personas(db)
+            for owner in (a, b):
+                db.add(CoachNoticeState(user_id=owner.id, dependency_ack_at=utc_now_db()))
+                db.add(CoachPersonaPreviewUsage(user_id=owner.id, local_date=utc_now_db().date(), fingerprint="test", calls=1))
             db.add_all([CoachPersona(id=f"voice-{user.id}", user_id=user.id, source="custom",
                 name=marker, card={"identity": marker}) for user, marker in ((a, "delete-voice"), (b, "survive-voice"))])
             await db.flush()
@@ -136,6 +141,10 @@ class DeletionTests(unittest.IsolatedAsyncioTestCase):
         async with self.sessions() as db:
             self.assertIsNone(await db.get(User,self.a))
             self.assertIsNotNone(await db.get(User,self.b))
+            self.assertIsNone(await db.get(CoachNoticeState, self.a))
+            self.assertIsNotNone(await db.get(CoachNoticeState, self.b))
+            self.assertFalse((await db.scalars(select(CoachPersonaPreviewUsage).where(CoachPersonaPreviewUsage.user_id == self.a))).all())
+            self.assertEqual(len((await db.scalars(select(CoachPersonaPreviewUsage).where(CoachPersonaPreviewUsage.user_id == self.b))).all()), 1)
             self.assertIsNone(await db.get(CoachPersona, f"voice-{self.a}"))
             self.assertIsNotNone(await db.get(CoachPersona, f"voice-{self.b}"))
             self.assertEqual((await db.get(CoachPreference, self.b)).persona_id, "calm-tutor")

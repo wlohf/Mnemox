@@ -18,6 +18,7 @@ import { useAuthStore } from '../../stores/authStore'
 import { ConversationList } from './ConversationList'
 import { CoachPersonaGreeting, CoachPersonaName } from './CoachPersona'
 import { CoachBreakNotice } from './CoachBreakNotice'
+import { CoachDependencyNotice } from './CoachDependencyNotice'
 import { CoachTurn, UserTurn } from './Turns'
 import { Composer, type ComposerHandle } from './Composer'
 import { WriteDraftDialog } from './WriteDraftDialog'
@@ -161,6 +162,7 @@ export function CoachPage() {
 
   return (
     <div className={s.root} data-list={listHidden ? 'hidden' : undefined}>
+      <CoachDependencyNotice userId={user?.id} />
       <ConversationList
         activeId={routeId}
         projectId={projectId}

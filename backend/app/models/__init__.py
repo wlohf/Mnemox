@@ -38,6 +38,7 @@ from app.models.agent import AgentActionConfirmation, AgentJob, AgentExecutionLo
 from app.models.coach import CoachActionAttempt, CoachEvent, CoachNudge, CoachPreference, CoachSkillStats, CoachWorkflow  # noqa: F401
 from app.models.coach_persona import CoachPersona  # noqa: F401
 from app.models.coach_persona_preview import CoachPersonaPreviewUsage  # noqa: F401
+from app.models.coach_notice import CoachNoticeState  # noqa: F401
 from app.models.note_quote import NoteQuoteUsage  # noqa: F401
 from app.models.concept import (  # noqa: F401
     Concept,

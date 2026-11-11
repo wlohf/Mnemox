@@ -25,6 +25,8 @@ from app.models.user import User
 from app.models.memory import UserMemory
 from app.models.coach import CoachPreference
 from app.models.coach_persona import CoachPersona
+from app.models.coach_persona_preview import CoachPersonaPreviewUsage
+from app.models.coach_notice import CoachNoticeState
 from app.services.coach_persona_service import ensure_preset_personas
 from app.models.chat import ChatConversation, ChatTurn
 from app.services.account_export import run_export_job, cleanup_exports, safe_upload_path
@@ -64,6 +66,9 @@ class ExportTests(unittest.IsolatedAsyncioTestCase):
             await db.flush()
             self.ids = [int(u1.id), int(u2.id)]
             await ensure_preset_personas(db)
+            for owner in (u1, u2):
+                db.add(CoachNoticeState(user_id=owner.id, dependency_ack_at=utc_now_db()))
+                db.add(CoachPersonaPreviewUsage(user_id=owner.id, local_date=utc_now_db().date(), fingerprint="test", calls=1))
             db.add_all([CoachPersona(id=f"voice-{user.id}", user_id=user.id, source="custom",
                 name=marker, card={"identity": marker, "api_key": "test-only-credential"})
                 for user, marker in ((u1, "owner-voice"), (u2, "foreign-voice"))])
@@ -127,6 +132,10 @@ class ExportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(manifest['tables']['notes'], 2)
             self.assertEqual(manifest['tables']['users'], 1)
             self.assertEqual(manifest['tables']['coach_personas'], 1)
+            for table in ('coach_notice_states', 'coach_persona_preview_usage'):
+                self.assertEqual(manifest['tables'][table], 1)
+                rows = [json.loads(line) for line in archive.read('data/' + table + '.jsonl').splitlines()]
+                self.assertEqual(rows[0]['user_id'], a)
             voices = [json.loads(line) for line in archive.read('data/coach_personas.jsonl').splitlines()]
             self.assertEqual(voices[0]['user_id'], a)
             self.assertEqual(voices[0]['card']['identity'], 'owner-voice')

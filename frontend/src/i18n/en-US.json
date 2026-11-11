@@ -3182,5 +3182,9 @@
   "检查后剩下的可用设定少于 20 字": "Fewer than 20 usable characters remain after checking",
   "人格不存在": "Persona not found",
   "名称包含不合适的内容，请修改": "The name contains unsuitable content. Please edit it.",
-  "你已经连续和教练聊了 2 小时，起来活动一下吧。和你对话的是 AI。": "You have been chatting with your coach for 2 hours. Take a stretch break. You are talking with AI."
+  "你已经连续和教练聊了 2 小时，起来活动一下吧。和你对话的是 AI。": "You have been chatting with your coach for 2 hours. Take a stretch break. You are talking with AI.",
+  "没能读取休息建议，可以重试。": "Could not load a break suggestion. You can try again.",
+  "给练习留一点时间": "Make some time for practice",
+  "最近你和教练聊得很多，但学习记录增加得不多。要不要把今天的时间留一部分给练习和复习？": "You have been chatting with your coach a lot recently, with few new learning records. Would you like to set aside some time for practice and review today?",
+  "去今天页": "Go to Today"
 }

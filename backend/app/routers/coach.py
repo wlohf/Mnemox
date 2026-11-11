@@ -410,7 +410,20 @@ async def get_preferences(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return await get_or_create_coach_preferences(db, int(current_user.id))
+    from app.services.coach_compliance_service import dependency_notice_due
+    user_id = int(current_user.id)
+    result = await get_or_create_coach_preferences(db, user_id)
+    result["dependency_notice_due"] = await dependency_notice_due(db, user_id, time_zone=result.get("time_zone"))
+    return result
+
+
+@router.post("/notices/dependency/ack")
+async def acknowledge_dependency(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.coach_compliance_service import acknowledge_dependency_notice
+    return {"show": await acknowledge_dependency_notice(db, int(current_user.id))}
 
 
 @router.patch("/preferences")

@@ -228,7 +228,11 @@ export const deletePersona = (id: string) => apiFetch('/api/coach/personas/' + e
 export const regeneratePersona = (id: string) =>
   apiFetch<PersonaPreview>('/api/coach/personas/' + encodeURIComponent(id) + '/preview', { method: 'POST' })
 
+export const acknowledgeDependencyNotice = () =>
+  apiFetch<{ show: boolean }>('/api/coach/notices/dependency/ack', { method: 'POST' })
+
 export interface CoachPreferences {
+  dependency_notice_due?: boolean
   persona_id?: string | null
   review_reminder_enabled: boolean
   review_reminder_time: string
