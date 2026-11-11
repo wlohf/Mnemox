@@ -17,6 +17,7 @@ import { usePageChrome } from '../../app/shell/shellStore'
 import { useAuthStore } from '../../stores/authStore'
 import { ConversationList } from './ConversationList'
 import { CoachPersonaGreeting, CoachPersonaName } from './CoachPersona'
+import { CoachBreakNotice } from './CoachBreakNotice'
 import { CoachTurn, UserTurn } from './Turns'
 import { Composer, type ComposerHandle } from './Composer'
 import { WriteDraftDialog } from './WriteDraftDialog'
@@ -179,6 +180,7 @@ export function CoachPage() {
             pinnedToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96
           }}
         >
+          <CoachBreakNotice userId={user?.id} />
           {chat.loadingConversation ? (
             <div className={s.stream} aria-busy="true">
               <Skeleton width="40%" height={40} radius={14} style={{ marginLeft: 'auto' }} />

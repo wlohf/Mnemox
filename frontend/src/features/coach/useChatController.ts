@@ -26,6 +26,7 @@ import { apiFetch } from '../../services/apiClient'
 import { syncEngine } from '../../sync/SyncEngine'
 import { captureApiSession } from '../../services/sessionScope'
 import { qk } from '../../app/queryClient'
+import { recordCoachActivity } from './coachActivity'
 import { getCurrentStudySession } from '../../services/studySessionApi'
 
 /*
@@ -319,6 +320,7 @@ export function useChatController(conversationId: number | null, options: ChatCo
     const clean = text.trim()
     if (!clean || loadingConversation || busy || writeBusy || sendingRef.current) return false
     sendingRef.current = true
+    recordCoachActivity(captureApiSession().userId)
     let supportsTools = false
     if (!opts.images?.length && shouldCheckAgentWrite(clean)) {
       try {

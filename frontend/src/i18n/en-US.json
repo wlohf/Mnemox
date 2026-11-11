@@ -3181,5 +3181,6 @@
   "今天的预览次数已用完，可以跳过预览并保存": "Today's preview limit has been reached. You can skip the preview and save.",
   "检查后剩下的可用设定少于 20 字": "Fewer than 20 usable characters remain after checking",
   "人格不存在": "Persona not found",
-  "名称包含不合适的内容，请修改": "The name contains unsuitable content. Please edit it."
+  "名称包含不合适的内容，请修改": "The name contains unsuitable content. Please edit it.",
+  "你已经连续和教练聊了 2 小时，起来活动一下吧。和你对话的是 AI。": "You have been chatting with your coach for 2 hours. Take a stretch break. You are talking with AI."
 }

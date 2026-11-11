@@ -11,6 +11,7 @@ import { Badge, Button, IconButton } from '../../ui'
 import { listConversations } from '../../services/conversationApi'
 import { getConversationPath } from '../../services/conversationRoute'
 import { CoachTurn, UserTurn } from '../coach/Turns'
+import { CoachBreakNotice } from '../coach/CoachBreakNotice'
 import { WriteDraftDialog } from '../coach/WriteDraftDialog'
 import { useChatController } from '../coach/useChatController'
 import { localDay } from '../today/useTodayData'
@@ -143,6 +144,7 @@ export function QuickChat({ userId, style, onBusy, onClose }: {
       </header>
 
       <div className={s.panelBody} ref={body} aria-live="polite" aria-busy={chat.busy || resolving}>
+        <CoachBreakNotice userId={userId} />
         {chat.messages.length === 0 && !chat.busy ? (
           <p className={s.panelEmpty}>
             {resolving ? '正在查找今天的随手问…' : chat.loadingConversation ? '正在打开今天的对话…' : '想问什么都可以。我会结合你的资料、笔记和学习记录来回答。'}
