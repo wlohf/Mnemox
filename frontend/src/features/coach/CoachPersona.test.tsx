@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   getCoachPreferences: vi.fn(),
 }))
 vi.mock('../../services/coachApi', () => api)
+vi.mock('../../services/aiSettingsApi', () => ({getAllProviders: vi.fn().mockResolvedValue([])}))
 
 let root: Root
 let host: HTMLDivElement
@@ -50,6 +51,7 @@ const radios = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role=
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   vi.clearAllMocks()
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   useLocaleStore.getState().setLocale('zh-CN')
   host = document.createElement('div')
   document.body.append(host)
@@ -103,20 +105,21 @@ describe('immediate persona selection', () => {
 
   it('keeps unsaved reminder settings when a persona is selected immediately', async () => {
     await render(<CoachSection />)
-    const limit = host.querySelector<HTMLInputElement>('#c-max')!
+    await act(async () => Array.from(host.querySelectorAll('button')).find(button => button.textContent === '更多设置')!.click())
+    const limit = host.querySelector<HTMLInputElement>('#c-gap')!
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-      setter.call(limit, '2')
+      setter.call(limit, '30')
       limit.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    expect(limit.value).toBe('2')
+    expect(limit.value).toBe('30')
     await act(async () => radios()[1].click())
     await settle()
-    expect(limit.value).toBe('2')
+    expect(limit.value).toBe('30')
     const save = Array.from(host.querySelectorAll('button')).find(button => button.textContent?.includes('保存教练设置'))!
     await act(async () => save.click())
     await settle()
-    expect(api.updateCoachPreferences).toHaveBeenLastCalledWith({ max_nudges_per_day: 2 })
+    expect(api.updateCoachPreferences).toHaveBeenLastCalledWith({ min_minutes_between_nudges: 30 })
   })
 
   it('has a retry action on a failed list request', async () => {

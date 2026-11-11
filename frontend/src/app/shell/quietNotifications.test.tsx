@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { toast } from '../../ui'
 import type { CoachNudge } from '../../services/coachApi'
 import { useCompanion } from '../../features/companion/companionStore'
-import { accountAgeDays, shouldInterrupt, useCoachNudges, useDailyIntervention } from './globalBehaviours'
+import { accountAgeDays, shouldInterrupt, useCoachNudges } from './globalBehaviours'
 
 const coach = vi.hoisted(() => ({
   getCoachPreferences: vi.fn(async () => ({ enabled: true, proactive_enabled: false, desktop_notifications_enabled: false })),
@@ -37,10 +37,7 @@ function Coach() {
   present = useCoachNudges(true).present
   return null
 }
-function Daily() {
-  useDailyIntervention(true)
-  return null
-}
+
 async function mount(node: React.ReactNode) {
   await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter>{node}</MemoryRouter></QueryClientProvider>))
 }
@@ -121,16 +118,14 @@ it('keeps even an important nudge quiet during a new account’s first week', as
   expect(coach.markCoachNudgeShown).not.toHaveBeenCalled()
 })
 
-it('never pops the daily progress reminder; it only refreshes the bell', async () => {
+it('browser focus and old reminder settings never schedule extra proactive cycles', async () => {
   vi.useFakeTimers()
-  intervention.getDailyIntervention.mockResolvedValue({ should_push: true, risk_level: 'high', push_title: '学习预警', push_body: '…', suggestions: [] })
-  const info = vi.spyOn(toast, 'info')
-  const warning = vi.spyOn(toast, 'warning')
-  const refresh = vi.spyOn(client, 'invalidateQueries')
-  await mount(<Daily />)
-  await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
-  expect(intervention.getDailyIntervention).toHaveBeenCalledTimes(1)
-  expect(info).not.toHaveBeenCalled()
-  expect(warning).not.toHaveBeenCalled()
-  expect(refresh).toHaveBeenCalledWith({ queryKey: ['notifications'] })
+  localStorage.setItem('intervention_enabled', 'true')
+  await mount(<Coach />)
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'))
+    await vi.advanceTimersByTimeAsync(6 * 60 * 60_000)
+  })
+  expect(intervention.getDailyIntervention).not.toHaveBeenCalled()
+  expect(coach.evaluateCoach).not.toHaveBeenCalled()
 })

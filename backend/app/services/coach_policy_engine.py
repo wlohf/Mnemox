@@ -21,6 +21,8 @@ def default_coach_preferences() -> dict[str, Any]:
     return {
         "enabled": True,
         "proactive_enabled": False,
+        "proactivity_level": "quiet",
+        "ai_judgement_enabled": True,
         "review_reminder_enabled": True,
         "review_reminder_time": "20:00",
         "desktop_notifications_enabled": False,
@@ -28,7 +30,7 @@ def default_coach_preferences() -> dict[str, Any]:
         "time_zone_auto": True,
         "quiet_hours_start": None,
         "quiet_hours_end": None,
-        "max_nudges_per_day": 3,
+        "max_nudges_per_day": 0,
         "min_minutes_between_nudges": 60,
         "allowed_channels": DEFAULT_ALLOWED_CHANNELS.copy(),
         "disabled_skill_ids": [],
@@ -298,7 +300,7 @@ def evaluate_coach_policy(
 
     coach_state = snapshot.get("coach") or {}
     last_nudge_at = _parse_iso_datetime(coach_state.get("last_nudge_at"))
-    min_minutes = max(0, int(prefs.get("min_minutes_between_nudges") or 60))
+    min_minutes = max(0, int(prefs.get("min_minutes_between_nudges") if prefs.get("min_minutes_between_nudges") is not None else 60))
     if last_nudge_at and min_minutes > 0 and not is_reactive_chat:
         cooldown_until = last_nudge_at + timedelta(minutes=min_minutes)
         if now < cooldown_until and severity not in {"critical"}:
@@ -314,9 +316,35 @@ def evaluate_coach_policy(
                 "requires_confirmation": False,
             }
 
+    is_proactive = str(event.get("source") or "") == "agent_runtime"
+    if is_proactive:
+        from app.services.coach_proactivity_service import nudge_cap
+        payload = event.get("payload") or {}
+        concept = payload.get("concept_id")
+        reason, until = None, None
+        for feedback in coach_state.get("irrelevant_feedback") or []:
+            stamp = _parse_iso_datetime(feedback.get("recorded_at"))
+            if concept is not None and str(feedback.get("concept_id")) == str(concept) and stamp and now < stamp + timedelta(days=14):
+                reason, until = "concept_irrelevant_cooldown", stamp + timedelta(days=14)
+                break
+        for item in coach_state.get("recent_nudges") or []:
+            stamp = _parse_iso_datetime(item.get("created_at"))
+            if stamp and stamp <= now < stamp + timedelta(days=3) and item.get("skill_id") == skill_id and str(item.get("concept_id")) == str(concept):
+                reason, until = reason or "skill_concept_cooldown", until or stamp + timedelta(days=3)
+            if payload.get("window_key") and item.get("window_key") == payload["window_key"]:
+                reason = reason or "window_cap_reached"
+        if coach_state.get("recent_f11") and payload.get("evening_window") and (skill_id == "review_debt_rescue" or payload.get("task_type") == "review_due"):
+            reason = reason or "recent_review_reminder"
+        if int(coach_state.get("today_proactive_count") or 0) >= nudge_cap(prefs):
+            reason = "daily_cap_reached"
+        if reason:
+            return {"should_intervene": False, "intervention_type": "nudge", "priority": priority,
+                    "skill_id": skill_id, "channel": channel, "cooldown_until": to_utc_iso(until) if until else None,
+                    "reason": reason, "evidence": [reason], "requires_confirmation": False}
+
     today_count = int(coach_state.get("today_nudge_count") or 0)
     max_per_day = max(1, int(prefs.get("max_nudges_per_day") or 3))
-    if today_count >= max_per_day and priority != "high" and not is_reactive_chat:
+    if not is_proactive and today_count >= max_per_day and priority != "high" and not is_reactive_chat:
         return {
             "should_intervene": False,
             "intervention_type": "nudge",

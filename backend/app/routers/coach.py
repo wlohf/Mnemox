@@ -80,6 +80,8 @@ class CoachPreferencePatch(BaseModel):
     persona_id: str | None = Field(None, max_length=40)
     enabled: bool | None = None
     proactive_enabled: bool | None = None
+    proactivity_level: Literal["quiet", "medium", "active"] | None = None
+    ai_judgement_enabled: bool | None = None
     review_reminder_enabled: bool | None = None
     review_reminder_time: str | None = Field(None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     desktop_notifications_enabled: bool | None = None
@@ -413,8 +415,36 @@ async def get_preferences(
     from app.services.coach_compliance_service import dependency_notice_due
     user_id = int(current_user.id)
     result = await get_or_create_coach_preferences(db, user_id)
+    from app.services.coach_proactivity_service import preference_status
+    result.update(await preference_status(db, user_id, result))
     result["dependency_notice_due"] = await dependency_notice_due(db, user_id, time_zone=result.get("time_zone"))
     return result
+
+
+@router.post("/preferences/onboarding-complete")
+async def complete_proactivity_onboarding(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.models.coach import CoachPreference
+    from app.utils.mutation_lock import lock_user_mutation
+    await lock_user_mutation(db, int(current_user.id))
+    prefs = await get_or_create_coach_preferences(db, int(current_user.id))
+    from sqlalchemy import update
+    # A concurrent settings PATCH must keep an explicit Quiet choice, even
+    # when this request read the old onboarding flag before that PATCH committed.
+    claimed = await db.execute(update(CoachPreference).where(
+        CoachPreference.user_id == int(current_user.id),
+        CoachPreference.proactivity_onboarded.is_(False),
+    ).values(proactivity_onboarded=True))
+    if claimed.rowcount == 1:
+        prefs = await update_coach_preferences(db, int(current_user.id), {"proactivity_level": "medium"})
+    else:
+        from app.services.coach_preference_service import coach_preferences_to_dict
+        row = await db.get(CoachPreference, int(current_user.id))
+        await db.refresh(row)
+        prefs = coach_preferences_to_dict(row)
+    return prefs
 
 
 @router.post("/notices/dependency/ack")

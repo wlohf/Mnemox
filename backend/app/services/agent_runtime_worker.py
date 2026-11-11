@@ -213,6 +213,14 @@ class AgentRuntimeWorker:
             if preference.proactive_next_evaluate_at and preference.proactive_next_evaluate_at > now:
                 return {"claimed": False, "nudge_created": False}
 
+            from app.services.coach_proactivity_service import schedule_context
+            from app.services.coach_preference_service import coach_preferences_to_dict
+            schedule = await schedule_context(session, user_id, coach_preferences_to_dict(preference), now)
+            if schedule["current"] is None:
+                preference.proactive_next_evaluate_at = schedule["next"] or now + timedelta(days=1)
+                await session.commit()
+                return {"claimed": False, "nudge_created": False}
+
             quiet_until = quiet_hours_end_utc(
                 now,
                 time_zone=preference.time_zone,
@@ -220,7 +228,7 @@ class AgentRuntimeWorker:
                 end=preference.quiet_hours_end,
             )
             if quiet_until is not None:
-                preference.proactive_next_evaluate_at = quiet_until
+                preference.proactive_next_evaluate_at = schedule["next"] or now + timedelta(days=1)
                 await session.commit()
                 return {
                     "claimed": False,
@@ -229,8 +237,16 @@ class AgentRuntimeWorker:
                     "quiet_until": quiet_until,
                 }
 
-            utc_timestamp = int(now.replace(tzinfo=timezone.utc).timestamp())
-            bucket = utc_timestamp // self._user_interval_seconds
+            # Atomic compare-and-set protects SQLite too, whose FOR UPDATE is a no-op.
+            from sqlalchemy import update
+            previous_next = preference.proactive_next_evaluate_at
+            claim = await session.execute(update(CoachPreference).where(
+                CoachPreference.user_id == user_id,
+                CoachPreference.proactive_next_evaluate_at == previous_next,
+            ).values(proactive_next_evaluate_at=schedule["next"]))
+            if claim.rowcount != 1:
+                return {"claimed": False, "nudge_created": False}
+            bucket = schedule["current"]["id"]
             job_id = new_job_id()
             job = AgentJob(
                 id=job_id,
@@ -271,7 +287,7 @@ class AgentRuntimeWorker:
                 "automatic_write": False,
             }
             preference.proactive_last_evaluated_at = now
-            preference.proactive_next_evaluate_at = now + timedelta(seconds=self._user_interval_seconds)
+            preference.proactive_next_evaluate_at = schedule["next"]
             preference.proactive_failure_count = 0
             if created:
                 session.add(
@@ -317,7 +333,13 @@ class AgentRuntimeWorker:
                 )
                 if preference is not None:
                     preference.proactive_last_evaluated_at = now
-                    preference.proactive_next_evaluate_at = now + timedelta(seconds=retry_seconds)
+                    from app.services.coach_proactivity_service import schedule_context
+                    from app.services.coach_preference_service import coach_preferences_to_dict
+                    schedule = await schedule_context(session, user_id, coach_preferences_to_dict(preference), now)
+                    retry_at = now + timedelta(seconds=retry_seconds)
+                    preference.proactive_next_evaluate_at = (retry_at if schedule["current"] and retry_at < schedule["current"]["end"]
+                                                             else schedule["next"] or now + timedelta(days=1))
+                    retry_seconds = max(1, int((preference.proactive_next_evaluate_at - now).total_seconds()))
                     preference.proactive_failure_count = failure_count
                 job_id = new_job_id()
                 session.add(

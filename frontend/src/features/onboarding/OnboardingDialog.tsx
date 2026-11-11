@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, BookOpen, Check, Compass, Library, Sparkles } from 'lucide-react'
 import { Button, Dialog, Field, Input, toast } from '../../ui'
 import { getOnboardingStatus, seedDemoWorkspace } from '../../services/systemApi'
+import { completeProactivityOnboarding, getCoachPreferences, updateCoachPreferences } from '../../services/coachApi'
 import { qk } from '../../app/queryClient'
 import { useShell } from '../../app/shell/shellStore'
 import s from './onboarding.module.css'
@@ -23,6 +24,11 @@ export function OnboardingDialog() {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const status = useQuery({ queryKey: qk.onboarding, queryFn: getOnboardingStatus, staleTime: 30_000 })
+  const coach = useQuery({queryKey:qk.coachPreferences, queryFn:getCoachPreferences})
+  const [quiet, setQuiet] = useState(false)
+  const isQuiet = quiet || (coach.data?.proactivity_onboarded && coach.data.proactivity_level === 'quiet')
+  const isActive = coach.data?.proactivity_onboarded && coach.data.proactivity_level === 'active'
+  const [finishing, setFinishing] = useState(false)
   const [seeding, setSeeding] = useState(false)
   const [connectingAI, setConnectingAI] = useState(false)
   const [learningGoal, setLearningGoal] = useState('')
@@ -31,10 +37,29 @@ export function OnboardingDialog() {
   const done = new Set(status.data?.completed_steps ?? [])
   const counts = status.data?.counts ?? {}
 
-  const close = () => { setConnectingAI(false); setOpen(false) }
-  const go = (path: string) => {
-    close()
-    navigate(path)
+  const finish = async (path?: string) => {
+    if (finishing) return
+    setFinishing(true)
+    try {
+      await completeProactivityOnboarding()
+      await qc.invalidateQueries({queryKey:qk.coachPreferences})
+      setConnectingAI(false); setOpen(false)
+      if (path) navigate(path)
+    } catch { toast.error('教练设置保存失败，请重试。') }
+    finally { setFinishing(false) }
+  }
+  const close = () => void finish()
+  const go = (path: string) => void finish(path)
+  const chooseQuiet = async () => {
+    setFinishing(true)
+    try {
+      const result = await updateCoachPreferences({proactivity_level:'quiet'})
+      if (!result) throw new Error('save')
+      setQuiet(true)
+      await qc.invalidateQueries({queryKey:qk.coachPreferences})
+      toast.success('已改为安静，只保留晚上的复习提醒。')
+    } catch { toast.error('教练设置保存失败，请重试。') }
+    finally { setFinishing(false) }
   }
 
   const seed = async () => {
@@ -56,7 +81,7 @@ export function OnboardingDialog() {
   return (
     <Dialog
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={value => value ? setOpen(true) : close()}
       width={44}
       title={<span className="mx-serif">先跑通一个学习闭环</span>}
       description="启问不是一个聊天框。它把资料、计划、专注和复盘连起来，每条建议都能追溯到你自己的学习记录。"
@@ -124,12 +149,17 @@ export function OnboardingDialog() {
         </button>
       </div>
 
+      <div style={{display:'grid',gap:8,marginTop:16}}>
+        <p style={{margin:0}}>{isQuiet ? '已改为安静，只保留晚上的复习提醒。' : isActive ? '教练每天最多主动找你 5 次（积极），没什么要说时不会打扰你。' : '教练每天最多主动找你 3 次（中等），没什么要说时不会打扰你。'}</p>
+        {!isQuiet && <Button variant="ghost" size="sm" loading={finishing} onClick={() => void chooseQuiet()}>改成安静</Button>}
+        <p style={{margin:0}}>想换个说话风格？在 设置 → 教练与提醒 里选。</p>
+      </div>
       <div className={s.foot}>
         <BookOpen aria-hidden />
         <span>
           费曼复述与苏格拉底追问已经融进日常流程：普通提问时教练会适度追问，每天的计划里固定留一段复盘。
         </span>
-        <Button variant="ghost" size="sm" onClick={close}>
+        <Button variant="ghost" size="sm" loading={finishing} onClick={close}>
           稍后再说
         </Button>
       </div>

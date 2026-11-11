@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from sqlalchemy import Boolean, Column, Date, DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
-from sqlalchemy.sql import func
+from sqlalchemy.sql import func, false, true
 
 from app.database import Base
 
@@ -86,10 +86,13 @@ class CoachPreference(Base):
 
     __tablename__ = "coach_preferences"
 
-    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     persona_id = Column(String(40), ForeignKey("coach_personas.id", ondelete="SET NULL"), nullable=True)
     enabled = Column(Boolean, nullable=False, default=True)
     proactive_enabled = Column(Boolean, nullable=False, default=False)
+    proactivity_level = Column(String(10), nullable=False, default="quiet", server_default="quiet")
+    ai_judgement_enabled = Column(Boolean, nullable=False, default=True, server_default=true())
+    proactivity_onboarded = Column(Boolean, nullable=False, default=False, server_default=false())
     review_reminder_enabled = Column(Boolean, nullable=False, default=True, server_default="true")
     review_reminder_time = Column(String(5), nullable=False, default="20:00", server_default="20:00")
     review_snoozed_until_utc = Column(DateTime, nullable=True)

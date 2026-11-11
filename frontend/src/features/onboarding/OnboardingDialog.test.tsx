@@ -11,6 +11,7 @@ import { useLocaleStore } from '../../i18n'
 vi.mock('../../services/systemApi',()=>({getOnboardingStatus:vi.fn().mockResolvedValue({completed_steps:[],counts:{}}),seedDemoWorkspace:vi.fn()}))
 vi.mock('../../services/aiSettingsApi',()=>({getAllProviders:vi.fn().mockResolvedValue([])}))
 vi.mock('./ConnectAIPanel',()=>({ConnectAIPanel:({onConnected}: {onConnected:()=>void})=><button onClick={onConnected}>finish connection</button>}))
+vi.mock('../../services/coachApi',()=>({getCoachPreferences:vi.fn().mockResolvedValue({proactivity_onboarded:false}),completeProactivityOnboarding:vi.fn().mockResolvedValue({}),updateCoachPreferences:vi.fn().mockResolvedValue({proactivity_level:'quiet'})}))
 let host:HTMLDivElement,root:Root,client:QueryClient
 function Location(){return <output data-location>{useLocation().search}</output>}
 beforeEach(()=>{
@@ -31,4 +32,20 @@ it('starts with the learner goal and retains the connection screen through the p
  await click('finish connection')
  expect(document.querySelector('[data-location]')?.textContent).toBe('?draft=Prepare%20for%20my%20index%20interview')
  expect(document.body.textContent).not.toContain('线性代数')
+})
+
+it('saves Quiet immediately and only completes onboarding after the user leaves',async()=>{
+ const api=await import('../../services/coachApi')
+ vi.mocked(api.completeProactivityOnboarding).mockClear()
+ vi.mocked(api.updateCoachPreferences).mockClear()
+ await act(async()=>root.render(<QueryClientProvider client={client}><MemoryRouter><OnboardingDialog/></MemoryRouter></QueryClientProvider>))
+ await act(async()=>{await new Promise(r=>setTimeout(r,10))})
+ const click=async(text:string)=>act(async()=>Array.from(document.querySelectorAll('button')).find(b=>b.textContent?.trim()===text)!.click())
+ expect(api.completeProactivityOnboarding).not.toHaveBeenCalled()
+ await click('改成安静')
+ expect(api.updateCoachPreferences).toHaveBeenCalledWith({proactivity_level:'quiet'})
+ expect(document.body.textContent).toContain('已改为安静，只保留晚上的复习提醒。')
+ await click('稍后再说')
+ expect(api.completeProactivityOnboarding).toHaveBeenCalledTimes(1)
+ expect(useShell.getState().onboardingOpen).toBe(false)
 })

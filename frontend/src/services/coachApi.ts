@@ -228,10 +228,23 @@ export const deletePersona = (id: string) => apiFetch('/api/coach/personas/' + e
 export const regeneratePersona = (id: string) =>
   apiFetch<PersonaPreview>('/api/coach/personas/' + encodeURIComponent(id) + '/preview', { method: 'POST' })
 
+export const completeProactivityOnboarding = () =>
+  apiFetch<CoachPreferences>('/api/coach/preferences/onboarding-complete', { method: 'POST' })
+
 export const acknowledgeDependencyNotice = () =>
   apiFetch<{ show: boolean }>('/api/coach/notices/dependency/ack', { method: 'POST' })
 
 export interface CoachPreferences {
+  proactivity_level?: 'quiet' | 'medium' | 'active'
+  ai_judgement_enabled?: boolean
+  proactivity_onboarded?: boolean
+  today_nudges_sent?: number
+  today_nudge_cap?: number
+  ai_model_call_cap?: number
+  next_window_at?: string | null
+  windows?: Array<{ id: string; time: string; kinds: string[]; scheduled_at: string }>
+  study_window_time?: string
+  study_window_default?: boolean
   dependency_notice_due?: boolean
   persona_id?: string | null
   review_reminder_enabled: boolean

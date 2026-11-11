@@ -54,7 +54,7 @@ async def create_coach_nudge(
     policy: dict[str, Any],
     result: CoachSkillResult,
     nudge_id: str | None = None,
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     from app.services.coach_understanding_service import snapshot_coach_understanding
 
     understanding_snapshot = await snapshot_coach_understanding(
@@ -69,6 +69,18 @@ async def create_coach_nudge(
         title = "A learning suggestion" if english else "学习建议"
         body = "You can review your learning records when you are ready." if english else "有空时可以看看你的学习记录，按自己的节奏来。"
         localized_action = {**localized_action, "label": "View" if english else "查看"}
+    proactive = policy.get("proactive") or {}
+    now = utc_now_db()
+    if proactive:
+        from datetime import datetime
+        from app.utils.utc import to_db_utc
+        from app.services.coach_proactivity_service import duplicate_message
+        now = to_db_utc(datetime.fromisoformat(proactive["now"].replace("Z", "+00:00")))
+        for previous in proactive.get("recent_nudges") or []:
+            stamp = to_db_utc(datetime.fromisoformat(previous["created_at"].replace("Z", "+00:00")))
+            if now - timedelta(days=7) <= stamp <= now and duplicate_message(body, previous.get("body") or ""):
+                policy.update(should_intervene=False, reason="duplicate_content", evidence=["duplicate_content"])
+                return None
     nudge = CoachNudge(
         id=str(nudge_id or f"cn_{uuid4().hex[:24]}")[:40],
         user_id=user_id,
@@ -84,6 +96,7 @@ async def create_coach_nudge(
         draft=localize_coach_draft(skill_id, result.draft, locale),
         explainability={
             **(result.explainability or {}),
+            **({"proactive": {k: v for k, v in proactive.items() if k != "recent_nudges"}} if proactive else {}),
             "understanding_snapshot": understanding_snapshot,
             "policy": {
                 "reason": policy.get("reason"),
@@ -92,7 +105,8 @@ async def create_coach_nudge(
             **({"experiment": experiment} if experiment is not None else {}),
         },
         status="pending",
-        expires_at=utc_now_db() + timedelta(hours=24),
+        created_at=now,
+        expires_at=now + timedelta(hours=24),
     )
     db.add(nudge)
     await db.flush()

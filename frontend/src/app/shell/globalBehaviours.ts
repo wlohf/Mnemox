@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../../ui'
 import { useAuthStore } from '../../stores/authStore'
@@ -18,7 +18,6 @@ import {
   onCoachNotificationRoute,
   showDesktopCoachNotification,
 } from '../../services/desktopCoach'
-import { getDailyIntervention } from '../../services/interventionApi'
 import { dismissOnboarding, getOnboardingStatus, checkSystemUpdate } from '../../services/systemApi'
 import { qk, queryClient } from '../queryClient'
 import { routeWithCoachAttempt, safeInternalRoute } from '../coachRoutes'
@@ -54,7 +53,6 @@ export function shouldInterrupt(priority: string | undefined, createdAt: string 
 --------------------------------------------------------------------------- */
 export function useCoachNudges(ready: boolean) {
   const navigate = useNavigate()
-  const { pathname } = useLocation()
   const qc = useQueryClient()
   const accountCreatedAt = useAuthStore(st => st.user?.created_at)
   const shown = useRef(new Set<string>())
@@ -156,75 +154,8 @@ export function useCoachNudges(ready: boolean) {
     return () => unsubscribe?.()
   }, [navigate])
 
-  // Returning to the app + scheduled proactive evaluation.
-  const pathRef = useRef(pathname)
-  pathRef.current = pathname
-  useEffect(() => {
-    if (!ready) return
-    let lastFocus = 0
-    const onFocus = () => {
-      const now = Date.now()
-      if (now - lastFocus < 30_000) return
-      lastFocus = now
-      void evaluate('app.inactive_returned', { path: pathRef.current }, { dedupeKey: `focus:${new Date().toISOString().slice(0, 13)}` })
-    }
-    window.addEventListener('focus', onFocus)
-    const p = prefs.data
-    const proactive = Boolean(p?.enabled && (p.proactive_enabled || p.desktop_notifications_enabled))
-    const minutes = Math.max(30, p?.min_minutes_between_nudges || 60)
-    const timer = proactive
-      ? window.setInterval(() => {
-          const desktop = Boolean(p?.desktop_notifications_enabled && isDesktopCoachNotificationAvailable())
-          const slot = Math.floor(Date.now() / (minutes * 60_000))
-          void evaluate('app.evaluate', { path: pathRef.current, scheduled: true }, {
-            source: desktop ? 'desktop' : 'frontend',
-            channel: desktop ? 'desktop_notification' : 'in_app_nudge',
-            dedupeKey: `scheduled:${minutes}:${slot}`,
-          })
-        }, minutes * 60_000)
-      : 0
-    return () => {
-      window.removeEventListener('focus', onFocus)
-      if (timer) window.clearInterval(timer)
-    }
-  }, [evaluate, prefs.data, ready])
-
+  // Routine wakeups belong to AgentRuntimeWorker; browser focus never adds an extra cycle.
   return { evaluate, present }
-}
-
-/* ---------------------------------------------------------------------------
-   Daily progress reminder: the server records it in the bell (once per day and
-   risk level) when today's report asks for it; nothing pops up.
---------------------------------------------------------------------------- */
-export function useDailyIntervention(ready: boolean) {
-  const qc = useQueryClient()
-  useEffect(() => {
-    if (!ready) return
-    const enabled = () => localStorage.getItem('intervention_enabled') !== 'false'
-    const intervalMin = () => Math.max(5, Number.parseInt(localStorage.getItem('intervention_interval_min') || '30', 10) || 30)
-    const check = async () => {
-      if (!enabled()) return
-      try {
-        const report = await getDailyIntervention()
-        if (report?.should_push) refreshNotifications(qc)
-      } catch {
-        // Non-critical: a missing report never interrupts the learner.
-      }
-    }
-    const first = window.setTimeout(() => void check(), 2500)
-    let timer = window.setInterval(() => void check(), intervalMin() * 60_000)
-    const onStorage = (e: StorageEvent) => {
-      if (e.key !== 'intervention_enabled' && e.key !== 'intervention_interval_min') return
-      window.clearInterval(timer)
-      timer = window.setInterval(() => void check(), intervalMin() * 60_000)
-    }
-    window.addEventListener('storage', onStorage)
-    return () => {
-      window.clearTimeout(first)
-      window.clearInterval(timer)
-      window.removeEventListener('storage', onStorage)
-    }
-  }, [qc, ready])
 }
 
 /* ---------------------------------------------------------------------------

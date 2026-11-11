@@ -12,7 +12,7 @@ import { useChrome, useShell } from './shellStore'
 import { Sidebar } from './Sidebar'
 import { CommandPalette } from './CommandPalette'
 import { BackendWaiting } from './BackendWaiting'
-import { useCoachNudges, useDailyIntervention, useOnboardingAutoShow } from './globalBehaviours'
+import { useCoachNudges, useOnboardingAutoShow } from './globalBehaviours'
 import { NotificationBell } from '../../features/notifications/NotificationBell'
 import { CoachOrb } from '../../features/companion/CoachOrb'
 import { DayCompletionFeedback } from '../../features/today/DayCompletionFeedback'
@@ -179,7 +179,6 @@ export function AppShell() {
 
   useShellShortcuts()
   useCoachNudges(ready)
-  useDailyIntervention(ready)
   useEffect(() => {
     if (!ready) return
     const id = window.setTimeout(clearChunkReloadGuard, 15_000)

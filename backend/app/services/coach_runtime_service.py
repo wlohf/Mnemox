@@ -69,6 +69,9 @@ async def evaluate_coach_event(
     both requests and background workers.
     """
 
+    if event.get("source") == "agent_runtime":
+        from app.utils.mutation_lock import lock_user_mutation
+        await lock_user_mutation(db, user_id)
     await expire_due_coach_nudges(db, user_id)
     event_id = str(event.get("id") or "")
     if event_id:
@@ -106,6 +109,15 @@ async def evaluate_coach_event(
     )
     recent_feedback = await list_recent_coach_feedback(db, user_id, limit=30)
     skill_stats = await get_policy_skill_stats(db, user_id)
+    if event.get("source") == "agent_runtime":
+        from app.services.coach_proactivity_service import proactive_policy_context
+        from app.services.coach_time_service import local_day_utc_bounds
+        now = to_db_utc(datetime.fromisoformat(active_snapshot["generated_at"].replace("Z", "+00:00")))
+        context = await proactive_policy_context(db, user_id, now)
+        _, day_start, day_end = local_day_utc_bounds(now, time_zone=active_preferences.get("time_zone"))
+        context["today_proactive_count"] = sum(1 for n in context["recent_nudges"] if n["proactive"] and
+            day_start <= to_db_utc(datetime.fromisoformat(n["created_at"].replace("Z", "+00:00"))) < day_end)
+        active_snapshot["coach"] = {**(active_snapshot.get("coach") or {}), **context}
     policy = evaluate_coach_policy(
         event,
         active_snapshot,
@@ -121,6 +133,10 @@ async def evaluate_coach_event(
     if not skill:
         raise ValueError("Coach skill 未注册")
 
+    if event.get("source") == "agent_runtime":
+        policy["proactive"] = {"source": "agent_runtime", "concept_id": (event.get("payload") or {}).get("concept_id"),
+            "window_key": (event.get("payload") or {}).get("window_key"), "now": active_snapshot["generated_at"],
+            "recent_nudges": (active_snapshot.get("coach") or {}).get("recent_nudges") or []}
     coach_context = await retrieve_coach_context(db, user_id, event, active_snapshot)
     active_snapshot["coach_context"] = coach_context
     if skill_id in NOTE_QUOTE_SKILL_IDS:
@@ -155,6 +171,8 @@ async def evaluate_coach_event(
         result=generated,
     )
 
+    if nudge is None:
+        return {"nudge": None, "policy": policy, "event": event}
     used_quote = (generated.explainability or {}).get("note_quote")
     if isinstance(used_quote, dict):
         try:
@@ -339,6 +357,11 @@ async def run_proactive_learning_cycle(
         now=current,
         time_zone=str(preferences.get("time_zone") or "UTC"),
     )
+    from app.services.coach_proactivity_service import schedule_context
+    schedule = await schedule_context(db, user_id, preferences, current)
+    window = schedule["current"]
+    if not window:
+        return {"status": "skipped", "reason": "outside_routine_window", "nudge": None, "scenario": "proactive_learning_v1"}
     recommendations = await list_learning_recommendations(db, user_id, limit=20, as_of=current)
     candidate = _select_proactive_learning_candidate(recommendations)
     if candidate is None:
@@ -360,6 +383,8 @@ async def run_proactive_learning_cycle(
                 "origin": "server_scheduler",
                 "due_review_count": due_review_count,
                 "scenario": "review_debt_rescue_v1",
+                "window_key": window["id"],
+                "evening_window": "evening" in window["kinds"],
             },
             severity="warning" if due_review_count >= 10 else "info",
             dedupe_key=f"agent-runtime:review-debt:{snapshot.get('date') or current.date().isoformat()}",
@@ -387,6 +412,7 @@ async def run_proactive_learning_cycle(
         }
 
     payload = _proactive_candidate_payload(candidate, recommendations.get("model_version"))
+    payload.update(window_key=window["id"], evening_window="evening" in window["kinds"])
     local_date = str(snapshot.get("date") or current.date().isoformat())
     task_type = str(payload.get("task_type") or "unknown")
     concept_id = int(payload.get("concept_id") or 0)
