@@ -6,6 +6,9 @@ import { tr, trf, useLocaleStore } from '../../i18n'
 import { getCoachPersonas, updateCoachPreferences, type CoachPersona } from '../../services/coachApi'
 import { Badge, Button, Chip, Notice, RadioCards, Skeleton, toast } from '../../ui'
 import s from './persona.module.css'
+import importStyle from './personaImport.module.css'
+import { PersonaImportDialog } from './PersonaImportDialog'
+import { PersonaActions } from './PersonaActions'
 
 const narrowQuery = '(max-width: 620px)'
 const narrowSnapshot = () => window.matchMedia?.(narrowQuery).matches ?? false
@@ -33,6 +36,7 @@ export function CoachPersonaSelector() {
   const qc = useQueryClient()
   const query = useCoachPersona()
   const [pendingId, setPendingId] = useState<string | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
   const inFlight = useRef(false)
   const narrow = useSyncExternalStore(subscribeWidth, narrowSnapshot, () => false)
 
@@ -64,23 +68,35 @@ export function CoachPersonaSelector() {
     }
   }
 
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: qk.coachPersonas })
+    void qc.invalidateQueries({ queryKey: qk.coachPreferences })
+  }
+  const option = (item: CoachPersona) => ({
+    value: item.id, disabled: pendingId !== null,
+    title: <span className={s.title}>{item.name}{item.is_default && <Badge>{tr('默认')}</Badge>}</span>,
+    description: <span className={s.description}><span>{item.intro}</span><span className={s.sample}>{item.sample}</span></span>,
+  })
+  const imported = query.data.filter(item => item.source !== 'preset')
   return (
     <div className={s.selector} aria-busy={pendingId !== null}>
+      <div className={importStyle.toolbar}><Button size="sm" variant="secondary" onClick={() => setImportOpen(true)}>{tr('导入人格卡')}</Button></div>
       <RadioCards
         ariaLabel={tr('教练性格')}
         columns={narrow ? 1 : 3}
         value={pendingId ?? query.persona?.id ?? 'kind-mentor'}
         onValueChange={id => void select(id)}
-        options={query.data.map(item => ({
-          value: item.id,
-          disabled: pendingId !== null,
-          title: <span className={s.title}>{item.name}{item.is_default && <Badge>{tr('默认')}</Badge>}</span>,
-          description: <span className={s.description}>
-            <span>{item.intro}</span>
-            <span className={s.sample}>{item.sample}</span>
-          </span>,
-        }))}
+        options={query.data.filter(item => item.source === 'preset').map(option)}
       />
+      {imported.length > 0 && <div className={importStyle.imported}>
+        <h3>{tr('我导入的')}</h3>
+        <RadioCards ariaLabel={tr('我导入的')} columns={1} value={pendingId ?? query.persona?.id ?? 'kind-mentor'}
+          onValueChange={id => void select(id)} options={imported.map(option)} />
+        {imported.map(item => <div className={importStyle.actions} key={item.id}>
+          <span>{item.name}</span><PersonaActions persona={item} onChanged={refresh} />
+        </div>)}
+      </div>}
+      {importOpen && <PersonaImportDialog onClose={() => setImportOpen(false)} onSaved={refresh} />}
     </div>
   )
 }

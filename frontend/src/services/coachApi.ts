@@ -192,6 +192,42 @@ export async function getCoachPersonas(): Promise<CoachPersona[]> {
   return await apiFetch<CoachPersona[]>('/api/coach/personas')
 }
 
+export interface PersonaCheck {
+  name: string
+  fields: Record<string, string>
+  removed: Array<{ text: string; reason: 'distress' | 'emotional_pressure' | 'human_impersonation' | 'policy_override'; field: string }>
+  retained_sentences: number
+  character_count: number
+  usable_characters: number
+  valid: boolean
+  first_mes: string
+}
+export interface PersonaPreview {
+  status: 'ready' | 'skipped' | 'rejected'
+  first_mes: string
+  examples: { greeting: string; review: string } | null
+  preview_token: string | null
+}
+export interface PersonaDetail {
+  id: string
+  name: string
+  fields: Record<string, string>
+  check_report: Pick<PersonaCheck, 'removed' | 'retained_sentences'>
+  created_at: string
+}
+export const checkPersonaCard = (name: string, text: string) =>
+  apiFetch<PersonaCheck>('/api/coach/personas/check', { method: 'POST', body: JSON.stringify({ name, text }) })
+export const previewPersonaCard = (name: string, text: string, use_ai: boolean, signal?: AbortSignal) =>
+  apiFetch<PersonaPreview>('/api/coach/personas/preview', { method: 'POST', body: JSON.stringify({ name, text, use_ai }), signal })
+export const savePersonaCard = (name: string, text: string, activate: boolean, preview_token: string | null) =>
+  apiFetch<{ id: string; name: string; active: boolean }>('/api/coach/personas', { method: 'POST', body: JSON.stringify({ name, text, activate, preview_token }) })
+export const getPersonaDetail = (id: string) => apiFetch<PersonaDetail>('/api/coach/personas/' + encodeURIComponent(id))
+export const renamePersona = (id: string, name: string) =>
+  apiFetch('/api/coach/personas/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ name }) })
+export const deletePersona = (id: string) => apiFetch('/api/coach/personas/' + encodeURIComponent(id), { method: 'DELETE' })
+export const regeneratePersona = (id: string) =>
+  apiFetch<PersonaPreview>('/api/coach/personas/' + encodeURIComponent(id) + '/preview', { method: 'POST' })
+
 export interface CoachPreferences {
   persona_id?: string | null
   review_reminder_enabled: boolean

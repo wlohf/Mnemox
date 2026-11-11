@@ -37,6 +37,8 @@ from app.services.notification_service import mark_source_read
 from app.utils.error_safety import redact_sensitive_text, safe_exception_summary
 
 router = APIRouter()
+from app.routers.coach_personas import router as persona_import_router
+router.include_router(persona_import_router)
 logger = logging.getLogger(__name__)
 
 class CoachEventCreateRequest(BaseModel):

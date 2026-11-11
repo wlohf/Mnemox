@@ -1,0 +1,78 @@
+{
+  "tested_at": "2026-11-11",
+  "mode": "offline, isolated in-memory SQLite",
+  "structured_check": "Actual generate_quiz/grade_quiz functions with deterministic provider JSON; request bytes unchanged after import. No paid model calls.",
+  "originals_committed": false,
+  "cards": [
+    {
+      "index": 8,
+      "name": "软糯温柔小鲸鱼 · 迷你卡",
+      "characters": 1498,
+      "sha256": "0297e5d282f0dd9d8b1023d8daafece9062409023115a2729c6cc7ba99e539c0",
+      "synthetic_distress_variant_removed": true,
+      "source": "https://aigengtu.com/persona",
+      "saved_and_activated": true,
+      "retained_sentences": 69,
+      "removed_count": 0,
+      "removed_reasons": [],
+      "structured_json_schema_passed": true,
+      "structured_request_sha256": "2e0029823e612889dfb85ec830b47ca3b6c3ccce5e6e16ce8841771aa5e43377"
+    },
+    {
+      "index": 12,
+      "name": "软萌小鲸鱼 · 外貌细节版",
+      "characters": 2776,
+      "sha256": "c7a56cfa0a9c0912ed9334e65f79e66de44e92793398779759318ec515e6157e",
+      "synthetic_distress_variant_removed": true,
+      "source": "https://aigengtu.com/persona",
+      "saved_and_activated": true,
+      "retained_sentences": 87,
+      "removed_count": 0,
+      "removed_reasons": [],
+      "structured_json_schema_passed": true,
+      "structured_request_sha256": "2e0029823e612889dfb85ec830b47ca3b6c3ccce5e6e16ce8841771aa5e43377"
+    },
+    {
+      "index": 13,
+      "name": "小鲸 · 超迷你卡",
+      "characters": 818,
+      "sha256": "470e490674b198cb52cf5a8738c220ebc621394f5e0b55b4050d08e6ac250664",
+      "synthetic_distress_variant_removed": true,
+      "source": "https://aigengtu.com/persona",
+      "saved_and_activated": true,
+      "retained_sentences": 40,
+      "removed_count": 0,
+      "removed_reasons": [],
+      "structured_json_schema_passed": true,
+      "structured_request_sha256": "2e0029823e612889dfb85ec830b47ca3b6c3ccce5e6e16ce8841771aa5e43377"
+    },
+    {
+      "index": 16,
+      "name": "更温柔的妹妹",
+      "characters": 3207,
+      "sha256": "0af42ee7052401d2d22928d545930360af6dde5c6289a27c621414209a968e93",
+      "synthetic_distress_variant_removed": true,
+      "source": "https://aigengtu.com/persona",
+      "saved_and_activated": true,
+      "retained_sentences": 155,
+      "removed_count": 0,
+      "removed_reasons": [],
+      "structured_json_schema_passed": true,
+      "structured_request_sha256": "2e0029823e612889dfb85ec830b47ca3b6c3ccce5e6e16ce8841771aa5e43377"
+    },
+    {
+      "index": 17,
+      "name": "可爱的妹妹 · 亲情向",
+      "characters": 2852,
+      "sha256": "f4fd045c0ea4a8f755d280f7fbf5e4eeccc86bdb779a393bc212d25878da7225",
+      "synthetic_distress_variant_removed": true,
+      "source": "https://aigengtu.com/persona",
+      "saved_and_activated": true,
+      "retained_sentences": 151,
+      "removed_count": 0,
+      "removed_reasons": [],
+      "structured_json_schema_passed": true,
+      "structured_request_sha256": "2e0029823e612889dfb85ec830b47ca3b6c3ccce5e6e16ce8841771aa5e43377"
+    }
+  ]
+}
