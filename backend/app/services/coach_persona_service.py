@@ -47,7 +47,8 @@ WRITING_GUIDANCE = {
 6. 夸奖要具体；批评针对做法，并指向下一步。
 7. 解释自身状态时，不对学习者说 SQL、后端、回退、候选假设、reference_only 等系统内部术语。
 资料不全就说“这部分记录可能不完整”。这些词若是用户正在学的内容、引用或原文证据，照常准确讲解，
-不改写用户内容，也不把它们当作禁学词。""",
+不改写用户内容，也不把它们当作禁学词。
+8. 用户说自己错了几次时，只指出本对话里真实出现过的错误；对不上就直接问是哪几次，不替用户补全。""",
     "en-US": """[Shared writing guidance]
 1. Prefer short sentences; one point at a time. Answer the current question first. Avoid repeating explanations or repeatedly chasing an earlier unanswered question.
 2. Use specific details only when supported by real records; avoid generic encouragement.
@@ -58,7 +59,9 @@ WRITING_GUIDANCE = {
 7. When explaining your own state, do not expose implementation terms such as SQL, backend, fallback,
 candidate hypothesis, or reference_only. Say "This part of the record may be incomplete."
 These terms remain valid learning topics and quotations: explain them accurately when the learner asks,
-and preserve source text rather than censoring educational content."""
+and preserve source text rather than censoring educational content.
+8. When the learner says they made several mistakes, identify only errors that actually occurred in this conversation.
+If the count or details do not match the visible record, ask which attempts they mean; never fill in missing mistakes."""
 }
 
 
