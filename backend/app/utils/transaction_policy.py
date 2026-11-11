@@ -26,6 +26,10 @@ class TransactionOwner:
 
 
 TRANSACTION_OWNERS: dict[str, TransactionOwner] = {
+    'app.services.coach_persona_import_service.reserve_preview': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Persona preview checkpoint durably reserves both daily budgets before external model I/O so disconnects, failed calls and request rollbacks cannot refund paid attempts.',
+    ),
     'app.services.account_deletion.start_deletion': TransactionOwner(
         TransactionOwnerKind.DURABLE_WORKFLOW,
         'Owns an independent session that durably disables an account and records deletion intent before the recoverable cleanup workflow starts.',
