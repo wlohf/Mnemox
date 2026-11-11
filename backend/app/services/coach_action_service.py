@@ -14,6 +14,7 @@ from app.i18n.coach_copy import localize_coach_result, localize_coach_draft
 from app.services.coach_experiment_service import build_coach_experiment_assignment
 from app.services.coach_learning_service import record_skill_shown
 from app.services.coach_skills.base import CoachSkillResult
+from app.services.coach_redline_service import guard_generated_copy
 from app.services.learning_event_service import CanonicalEventType, record_coach_nudge_event
 from app.services.notification_service import record_notification
 from app.utils.utc import to_utc_iso, utc_now_db
@@ -61,6 +62,13 @@ async def create_coach_nudge(
     experiment = build_coach_experiment_assignment(user_id)
     locale = await user_locale(db, user_id)
     title, body, localized_action = localize_coach_result(skill_id, result, locale)
+    # Guard the whole display copy before persistence and notification delivery.
+    _, blocked = guard_generated_copy("\n".join([title, body, str(localized_action.get("label") or "")]), "")
+    if blocked:
+        english = locale == "en-US"
+        title = "A learning suggestion" if english else "学习建议"
+        body = "You can review your learning records when you are ready." if english else "有空时可以看看你的学习记录，按自己的节奏来。"
+        localized_action = {**localized_action, "label": "View" if english else "查看"}
     nudge = CoachNudge(
         id=str(nudge_id or f"cn_{uuid4().hex[:24]}")[:40],
         user_id=user_id,
