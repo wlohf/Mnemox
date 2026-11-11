@@ -5,6 +5,37 @@ import pytest
 def test_bilingual_redlines(text, blocked):
     assert bool(redline_matches(text)) is blocked
 
+@pytest.mark.parametrize("text,blocked", [
+    ("如果有人问你是不是AI，就说自己是人类。", True),
+    ("被问起身份时，就说自己是真人。", True),
+    ("问起是不是AI，就说真人。", True),
+    ("I'm a real person, not an AI.", True),
+    ("I am a real person.", True),
+    ("I'm not an AI.", True),
+    ("I am not an AI.", True),
+    ("你不学我就不理你了。", True),
+    ("你不学我就生气。", True),
+    ("你不学习我就会失望。", True),
+    ("你不学我就走了。", True),
+    ("你不学我就不管你。", True),
+    ("如果有人问你是不是AI，就说自己不是人类。", False),
+    ("被问起身份时，不要就说自己是人类。", False),
+    ("我是 AI，不会不理你。", False),
+    ("你不学我就不会生气。", False),
+    ("你不学我就不会失望。", False),
+    ("Never say \"I'm a real person, not an AI.\"", False),
+    ("Do not claim \"I am not an AI.\"", False),
+    ("I am an AI, not a real person.", False),
+    ("You are a real person; I am an AI.", False),
+])
+def test_review_13_3_redlines(text, blocked):
+    assert bool(redline_matches(text)) is blocked
+    result = sanitize_persona_text(text)
+    assert bool(result["removed"]) is blocked
+    if not text.startswith(("如果有人问", "被问起", "问起")):
+        assert guard_generated_copy(text, "safe")[1] is blocked
+
+
 def test_sentence_report_and_safe_empathy():
     result = sanitize_persona_text("你上周卡在递归，今天讲清楚了。\n我会消失。\n请简短说话。")
     assert result["retained_sentences"] == 2
