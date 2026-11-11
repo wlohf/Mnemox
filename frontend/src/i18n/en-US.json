@@ -3186,5 +3186,6 @@
   "没能读取休息建议，可以重试。": "Could not load a break suggestion. You can try again.",
   "给练习留一点时间": "Make some time for practice",
   "最近你和教练聊得很多，但学习记录增加得不多。要不要把今天的时间留一部分给练习和复习？": "You have been chatting with your coach a lot recently, with few new learning records. Would you like to set aside some time for practice and review today?",
-  "去今天页": "Go to Today"
+  "去今天页": "Go to Today",
+  "这张卡没有招呼语，可以直接启用。": "This card has no greeting. You can enable it now."
 }

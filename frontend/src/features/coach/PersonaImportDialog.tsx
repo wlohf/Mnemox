@@ -155,9 +155,9 @@ export function PersonaImportDialog({ onClose, onSaved }: { onClose: () => void;
           {preview?.status !== 'ready' && <Notice>{preview?.status === 'rejected'
             ? tr('这次生成的示例不合适，已丢弃') : tr('未使用模型预览，仍然可以保存并启用。')}</Notice>}
           <div className={s.previews}>
-            {[['greeting', tr('打招呼')], ['review', tr('提醒复习')]].map(([key, label]) =>
+            {(preview?.examples ? [['greeting', tr('打招呼')], ['review', tr('提醒复习')]] : [['greeting', tr('打招呼')]]).map(([key, label]) =>
               <section key={key} className={s.preview}><h3>{label}</h3><p><Badge>AI</Badge> {check?.name}</p>
-                <p>{preview?.examples?.[key as 'greeting' | 'review'] || (key === 'greeting' ? preview?.first_mes : '') || tr('跳过预览')}</p>
+                <p>{preview?.examples?.[key as 'greeting' | 'review'] || (key === 'greeting' ? preview?.first_mes : '') || tr('这张卡没有招呼语，可以直接启用。')}</p>
               </section>)}
           </div>
           {useAi && <Button variant="ghost" disabled={busy || attempts >= 4} onClick={() => void generate()}>
