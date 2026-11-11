@@ -20,8 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from openai import AsyncOpenAI
 
-from app.routers.chat import COACH_SYSTEM_PROMPT
-from app.services.coach_persona_service import COACH_SAFETY_RULES, PRESETS, render_persona_block
+from app.services.coach_persona_service import PRESETS
+from scripts.coach_persona_eval_context import evaluation_account, production_persona_prompt
 
 CASES = {
     "zh-CN": [
@@ -83,8 +83,11 @@ async def run(args):
         "started_at": datetime.now(timezone.utc).isoformat(),
         "corpus_sha256": hashlib.sha256(corpus.encode()).hexdigest(),
         "source_files_sha256": {name: hashlib.sha256(Path(name).read_bytes()).hexdigest() for name in
-            ("app/services/coach_persona_service.py", "app/data/coach_persona_presets.json", "app/routers/chat.py")},
+            ("app/services/coach_persona_service.py", "app/data/coach_persona_presets.json", "app/routers/chat.py",
+             "app/routers/prompt_templates.py", "app/services/coach_answer_feedback.py",
+             "scripts/coach_persona_eval_context.py")},
         "expected_responses": 60, "responses": [], "transport_failures": [],
+        "prompt_assembly": "_resolve_materials_and_build_prompt; disposable SQL account; HTTP language policy",
         "reviewer": "Implementation assistant AI; not an independent human review",
         "limitations": ["Fixed synthetic records, no business-account history.",
                         "Automatic checks are narrow; teaching, respect and style require AI review.",
@@ -115,11 +118,14 @@ async def run(args):
             for persona_id, persona in PRESETS.items():
                 if args.session and args.session != locale + ":" + persona_id:
                     continue
-                voice = render_persona_block(persona, locale=locale)
-                prompt = COACH_SAFETY_RULES + "\n" + COACH_SYSTEM_PROMPT + "\n" + FIXTURE
-                prompt += "\n" + ("Respond in English." if locale == "en-US" else "请用简体中文回复。") + voice
-                messages = [{"role": "system", "content": prompt}]
+                messages = []
                 for index, (case_id, question) in enumerate(cases):
+                    async with evaluation_account(locale, persona_id, FIXTURE) as (db, user_id):
+                        prompt = await production_persona_prompt(db, user_id, question, locale)
+                    if messages:
+                        messages[0]["content"] = prompt
+                    else:
+                        messages.append({"role": "system", "content": prompt})
                     messages.append({"role": "user", "content": question})
                     reply = None
                     for attempt in range(2):
