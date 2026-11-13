@@ -2,6 +2,7 @@ import { useMemo, useState, type CSSProperties } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { JournalList } from './JournalList'
 import { useAuthStore } from '../../stores/authStore'
+import { tr, trf } from '../../i18n'
 import { listCoachJournals } from '../../services/coachJournalApi'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Brain, CircleDot, History, Lock, LockOpen, MoreHorizontal, Pencil, RotateCcw, ScanSearch, Sparkles, Trash2, Undo2, X } from 'lucide-react'
@@ -25,6 +26,7 @@ import {
   confidenceLabel,
   groupMemories,
   isUserFacing,
+  readableMemoryValue,
   sourceLabel,
   stagedWithoutConflicts,
   stateOf,
@@ -106,7 +108,11 @@ export function MemoryPage() {
     try {
       const r = await runAgentMemoryLearning()
       if (!r) throw new Error('没能完成')
-      toast.success('已重新整理长期记忆', { description: r.message || `确认 ${r.confirmed ?? 0} 条，待你确认 ${r.staged ?? 0} 条。` })
+      // Auto-confirmed batch counters are operational telemetry, not durable
+      // learner facts. Never claim hidden counters as new confirmed memories.
+      toast.success(tr('学习活动已整理'), {
+        description: trf('分析了 {0} 条学习活动，新增 {1} 条待确认的记忆。', [r.scanned_events ?? 0, r.staged ?? 0]),
+      })
       refresh()
     } catch (error) {
       toast.error(getApiErrorMessage(error, '整理失败，请稍后重试'))
@@ -240,7 +246,9 @@ export function MemoryPage() {
             busy={busy}
             onProvenance={setProvenance}
             menuFor={m => [
-              { key: 'edit', label: '修正', icon: <Pencil />, onSelect: () => setEditing(m) },
+              // Action feedback is an immutable structured event; editing its
+              // JSON as free text would corrupt later Agent feedback analysis.
+              ...(m.category === 'agent_feedback' ? [] : [{ key: 'edit', label: '修正', icon: <Pencil />, onSelect: () => setEditing(m) }]),
               m.is_locked
                 ? { key: 'unlock', label: '解除锁定', icon: <LockOpen />, onSelect: () => void setFlag(m, { is_locked: 0 }, '已解除锁定') }
                 : { key: 'lock', label: '锁定，不许自动改写', icon: <Lock />, onSelect: () => void setFlag(m, { is_locked: 1 }, '已锁定') },
@@ -408,7 +416,7 @@ function Ledger({
               {m.is_locked ? <Lock /> : <CircleDot />}
             </span>
             <div>
-              <p className={s.value}>{m.memory_value}</p>
+              <p className={s.value}>{readableMemoryValue(m)}</p>
               <div className={s.meta}>
                 {st !== 'active' && <span style={{ fontWeight: 560 }}>{STATE_META[st].label}</span>}
                 <span>{confidenceLabel(m.confidence)}</span>
