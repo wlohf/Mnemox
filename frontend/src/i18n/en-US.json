@@ -3249,7 +3249,7 @@
   "睡眠整理": "Sleep review",
   "睡眠整理 · {0}": "Sleep review · {0}",
   "已关闭：晚上不整理，也不写手记。": "Off: no nightly review or journal.",
-  "每晚整理当天的学习：进展和卡点直接记住，其他信息先等你确认。每天最多调用 1 次模型。": "Review your day: progress and gaps saved automatically, other details require confirmation. At most one model call per day.",
+  "每晚整理真实学习记录。只有另行授权开启模型功能时才会调用 AI；未开启时只生成模板手记。": "Review real learning records every night. AI is called only after separate model authorization; otherwise only a template journal is generated.",
   "当前没有配置模型：只写模板手记，不新增记忆。": "No AI model configured: template journal only; no new memories.",
   "昨天的手记": "Yesterday’s journal",
   "昨晚记住了": "Remembered last night",

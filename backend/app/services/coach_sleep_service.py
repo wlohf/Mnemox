@@ -67,8 +67,14 @@ async def replay_evidence(db: AsyncSession, user_id: int, day: date, time_zone: 
         (ConversationSummary, ConversationSummary.updated_at, lambda r: r.summary, "conversation_summary", "对话摘要"),
     )
     for model, column, render, source, label in specs:
-        rows = (await db.scalars(select(model).where(model.user_id == user_id, column >= start, column < end)
-                                 .order_by(column.desc()).limit(40))).all()
+        query = select(model).where(model.user_id == user_id, column >= start, column < end)
+        # An interrupted focus session or skipped review is NOT evidence of
+        # completed learning. Do not synthesize a success from an end timestamp.
+        if model is Pomodoro:
+            query = query.where(Pomodoro.completed.is_(True))
+        elif model is ReviewSchedule:
+            query = query.where(ReviewSchedule.status == "completed")
+        rows = (await db.scalars(query.order_by(column.desc()).limit(40))).all()
         for row in rows:
             value = _fact(source, row.id, render(row), label=label)
             if value:

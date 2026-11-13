@@ -114,7 +114,13 @@ def candidate_grade(candidate: dict, evidence: list[dict]) -> str:
     by_ref = {(e["source"], e["version"]): e for e in evidence}
     sources = [ref["source"].split(":", 1)[0] for ref in candidate["evidence_refs"]]
     trusted = {"assessment", "chapter_quiz", "review"}
-    if category == "progress" and not any(source in trusted for source in sources):
+    # Autoconfirmation requires a precise recorded learning fact, not merely
+    # plausible paraphrasing or repeated chat self-reports. Ambiguous claims
+    # remain staged so the learner can correct them before they take effect.
+    if not any(source in trusted for source in sources):
+        return "B"
+    if not any(candidate["value"] in by_ref[(ref["source"], ref["version"])]["quote"]
+               for ref in candidate["evidence_refs"]):
         return "B"
     if category == "weakness":
         if len(set((r["source"], r["version"]) for r in candidate["evidence_refs"])) >= 2:

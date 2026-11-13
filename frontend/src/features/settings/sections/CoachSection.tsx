@@ -100,7 +100,7 @@ export function CoachSection() {
       <Rows><div className={s.row}><SwitchField label="睡眠整理" checked={p.sleep_consolidation_enabled ?? true}
         description={!(p.sleep_consolidation_enabled ?? true)
           ? '已关闭：晚上不整理，也不写手记。'
-          : hasAI ? '每晚整理当天的学习：进展和卡点直接记住，其他信息先等你确认。每天最多调用 1 次模型。'
+          : hasAI ? '每晚整理真实学习记录。只有另行授权开启模型功能时才会调用 AI；未开启时只生成模板手记。'
             : '当前没有配置模型：只写模板手记，不新增记忆。'}
         onCheckedChange={v => set({sleep_consolidation_enabled:v})} /></div></Rows>
       {!hasAI && <Button variant="ghost" size="sm" onClick={() => useShell.getState().openSettings('ai')}>去配置模型</Button>}

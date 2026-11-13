@@ -52,6 +52,23 @@ def test_classifier_b_and_sensitive():
     assert not value["candidates"]
 
 
+def test_chat_only_or_unquoted_summary_never_auto_confirms():
+    evidence = [_fact("chat_message", 100, "我不理解向量检索", label="用户原话"),
+                _fact("chat_message", 101, "我不理解向量检索", label="用户原话")]
+    refs = [{"source": e["source"], "version": e["version"], "quote": e["quote"]} for e in evidence]
+    item = {"key": "向量检索", "value": "我不理解向量检索", "category": "weakness",
+            "evidence_refs": refs, "reason": "两次聊天自述"}
+    validated = validate_sleep_result({"candidates": [item], "journal": ""}, evidence)
+    assert candidate_grade(validated["candidates"][0], evidence) == "B"
+
+    assessment = [_fact("assessment", 20, "RAG 评估得分 48 分，未通过", label="评估")]
+    c = {"key": "RAG", "value": "RAG 还没有掌握", "category": "weakness",
+         "evidence_refs": [{k: assessment[0][k] for k in ("source", "version", "quote")}],
+         "reason": "评估不及格的推断"}
+    v = validate_sleep_result({"candidates": [c], "journal": ""}, assessment)
+    assert candidate_grade(v["candidates"][0], assessment) == "B"
+
+
 def test_numeric_hallucination_and_redline_fallback():
     evidence = fixture_evidence()
     item = candidate("weakness", "索引条件", "索引条件总写反", [0, 1])
