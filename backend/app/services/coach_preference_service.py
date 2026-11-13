@@ -29,6 +29,7 @@ def coach_preferences_to_dict(row: CoachPreference | None) -> dict[str, Any]:
         "proactive_enabled": bool(row.proactive_enabled),
         "proactivity_level": (row.proactivity_level if row.proactivity_level in {"medium", "active"} else "medium") if row.proactive_enabled else "quiet",
         "ai_judgement_enabled": bool(row.ai_judgement_enabled),
+        "sleep_consolidation_enabled": bool(row.sleep_consolidation_enabled),
         "proactivity_onboarded": bool(row.proactivity_onboarded),
         "review_reminder_enabled": bool(row.review_reminder_enabled),
         "review_reminder_time": row.review_reminder_time,
@@ -98,6 +99,10 @@ async def update_coach_preferences(db: AsyncSession, user_id: int, patch: dict[s
         row.proactive_enabled = bool(patch["proactive_enabled"])
         row.proactivity_level = "medium" if row.proactive_enabled else "quiet"
         row.proactivity_onboarded = True
+    if "sleep_consolidation_enabled" in patch:
+        if patch["sleep_consolidation_enabled"] is None:
+            raise ValueError("Sleep consolidation must be a boolean")
+        row.sleep_consolidation_enabled = bool(patch["sleep_consolidation_enabled"])
     if "ai_judgement_enabled" in patch:
         if patch["ai_judgement_enabled"] is None:
             raise ValueError("AI judgement must be a boolean")

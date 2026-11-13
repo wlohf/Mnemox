@@ -1,0 +1,175 @@
+"""Evidence-backed overnight journal, independent of the older idle consolidation.
+
+The no-model path never creates user memories or calls an external provider.
+The unique per-user/day row is the database-level idempotency boundary.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.coach import CoachPreference
+from app.models.coach_sleep import CoachJournalEntry, MemorySleepRun
+from app.models.progress import OutputEvaluation
+from app.models.chapter_quiz import ChapterQuizAttempt
+from app.models.question import ReviewSchedule
+from app.models.pomodoro import Pomodoro
+from app.models.memory import ConversationSummary, ChatMemoryEvent
+from app.models.chat import ChatConversation, ChatMessage
+from app.models.daily_feedback import DayCompletionAck
+from app.models.user import User
+from app.services.coach_time_service import normalize_coach_time_zone
+from app.services.memory_consolidation_service import is_idle
+from app.utils.utc import to_db_utc, utc_now_db
+
+
+def utc_bounds(day: date, zone_name: str) -> tuple[datetime, datetime]:
+    zone = ZoneInfo(normalize_coach_time_zone(zone_name))
+    start = datetime.combine(day, time.min, zone)
+    end = datetime.combine(day + timedelta(days=1), time.min, zone)
+    return to_db_utc(start), to_db_utc(end)
+
+
+def eligible_day(now: datetime, time_zone: str, *, day_completed: bool, last_day_ran: bool = False) -> date | None:
+    """Local-day decisions never use UTC calendar dates as proxies (DST safe)."""
+    local = now.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(normalize_coach_time_zone(time_zone))) if now.tzinfo is None else now.astimezone(ZoneInfo(time_zone))
+    if local.hour < 12 and not last_day_ran:
+        return local.date() - timedelta(days=1)
+    if local.hour >= 22 or (day_completed and local.hour >= 20):
+        return local.date()
+    return None
+
+
+def _fact(source: str, row_id: object, text: object, *, label: str = "") -> dict | None:
+    value = str(text or "").strip()
+    if not value:
+        return None
+    # Reference identifies the recorded version even if a source row is subsequently edited.
+    value = value[:1200]
+    return {"source": f"{source}:{row_id}", "version": hashlib.sha256(value.encode()).hexdigest(),
+            "quote": value, "label": label or source}
+
+
+async def replay_evidence(db: AsyncSession, user_id: int, day: date, time_zone: str) -> list[dict]:
+    start, end = utc_bounds(day, time_zone)
+    evidence: list[dict] = []
+    specs = (
+        (OutputEvaluation, OutputEvaluation.created_at, lambda r: f"评估得分 {r.score}；结果 {r.verdict or ''}；改进点 {r.gaps or ''}", "assessment", "评估"),
+        (ChapterQuizAttempt, ChapterQuizAttempt.submitted_at, lambda r: f"章节小测得分 {r.score}；结果 {r.grade_json or ''}", "chapter_quiz", "章节小测"),
+        (ReviewSchedule, ReviewSchedule.completed_at, lambda r: f"已完成复习计划 {r.id}", "review", "复习"),
+        (Pomodoro, Pomodoro.ended_at, lambda r: f"完成专注 {r.duration} 分钟；任务 {r.task_name or ''}；备注 {r.note or ''}", "pomodoro", "专注"),
+        (ConversationSummary, ConversationSummary.updated_at, lambda r: r.summary, "conversation_summary", "对话摘要"),
+    )
+    for model, column, render, source, label in specs:
+        rows = (await db.scalars(select(model).where(model.user_id == user_id, column >= start, column < end)
+                                 .order_by(column.desc()).limit(40))).all()
+        for row in rows:
+            value = _fact(source, row.id, render(row), label=label)
+            if value:
+                evidence.append(value)
+    # Chat messages do not themselves have user_id: always join a verified owner.
+    messages = (await db.scalars(select(ChatMessage).join(ChatConversation,
+        ChatMessage.conversation_id == ChatConversation.id).where(
+        ChatConversation.user_id == user_id, ChatMessage.role == "user",
+        ChatMessage.created_at >= start, ChatMessage.created_at < end)
+        .order_by(ChatMessage.created_at.desc()).limit(40))).all()
+    for row in messages:
+        value = _fact("chat_message", row.id, (row.content or "")[:300], label="用户原话")
+        if value:
+            evidence.append(value)
+    hints = (await db.scalars(select(ChatMemoryEvent).where(
+        ChatMemoryEvent.user_id == user_id, ChatMemoryEvent.created_at >= start,
+        ChatMemoryEvent.created_at < end).order_by(ChatMemoryEvent.created_at.desc()).limit(30))).all()
+    for hint in hints:
+        value = _fact("chat_memory_event", hint.id,
+                      f"对话提示记忆 {hint.memory_id}，动作 {hint.action}", label="记忆提示")
+        if value:
+            evidence.append(value)
+    # Never include tool calls, system instructions or assistant streaming internals.
+    return evidence[:120]
+
+
+def template_journal(evidence: list[dict]) -> str:
+    if not evidence:
+        return ""
+    labels = [item["label"] for item in evidence]
+    details = []
+    for label in ("评估", "章节小测", "复习", "专注"):
+        n = labels.count(label)
+        if n:
+            details.append(f"{label}{n}条")
+    if details:
+        return ("今天记录了" + "、".join(details) + "。明天可以结合这些记录继续学习。")[:120]
+    return "今天留下了学习或对话记录。可以回顾其中的重要内容，再决定明天学什么。"
+
+
+async def create_template_sleep(db: AsyncSession, user_id: int, day: date, time_zone: str,
+                                *, now: datetime | None = None) -> str:
+    """Caller controls transaction. Concurrent insert relies on unique constraint.
+
+    No model calls or new memories; a no-evidence day produces a skipped receipt.
+    """
+    if await db.scalar(select(MemorySleepRun.id).where(
+            MemorySleepRun.user_id == user_id, MemorySleepRun.local_date == day)):
+        return "already_exists"
+    evidence = await replay_evidence(db, user_id, day, time_zone)
+    fingerprint = hashlib.sha256(json.dumps(evidence, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    stamp = now or utc_now_db()
+    run = MemorySleepRun(user_id=user_id, local_date=day, status="skipped" if not evidence else "done",
+                         mode="template", input_fingerprint=fingerprint, created_memory_ids=[],
+                         staged_memory_ids=[], suppressed_fingerprints=[], dropped_sensitive_count=0,
+                         started_at=stamp, finished_at=stamp)
+    # SAVEPOINT protects a pre-existing caller transaction on duplicate race.
+    try:
+        async with db.begin_nested():
+            db.add(run)
+            await db.flush()
+    except IntegrityError:
+        return "already_exists"
+    if evidence:
+        db.add(CoachJournalEntry(user_id=user_id, local_date=day, body=template_journal(evidence),
+                                 evidence_refs=[{k: e[k] for k in ("source", "version", "label")}
+                                                for e in evidence[:12]], mode="template", sleep_run_id=run.id))
+        await db.flush()
+    return run.status
+
+
+async def run_sleep_cycle(factory, *, now: datetime | None = None, limit: int = 12,
+                          after_user_id: int = 0) -> dict:
+    """Bounded polling loop; explicitly opt-in and never touches other jobs."""
+    now = now or utc_now_db()
+    counts = {"done": 0, "skipped": 0, "already_exists": 0}
+    async with factory() as db:
+        query = (select(CoachPreference).join(User, User.id == CoachPreference.user_id)
+                 .where(CoachPreference.sleep_consolidation_enabled.is_(True), User.is_active.is_(True))
+                 .order_by(CoachPreference.user_id).limit(max(1, min(limit, 50))))
+        users = (await db.scalars(query.where(CoachPreference.user_id > after_user_id))).all()
+        if not users and after_user_id:
+            users = (await db.scalars(query)).all()
+        for pref in users:
+            zone = normalize_coach_time_zone(pref.time_zone)
+            local = now.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(zone)) if now.tzinfo is None else now.astimezone(ZoneInfo(zone))
+            yesterday = local.date() - timedelta(days=1)
+            prior = await db.scalar(select(MemorySleepRun.id).where(
+                MemorySleepRun.user_id == pref.user_id, MemorySleepRun.local_date == yesterday))
+            completion = await db.scalar(select(DayCompletionAck.id).where(
+                DayCompletionAck.user_id == pref.user_id, DayCompletionAck.local_day == local.date()))
+            target = eligible_day(now, zone, day_completed=bool(completion), last_day_ran=bool(prior))
+            if target is None or not await is_idle(db, pref.user_id, now=now):
+                continue
+            outcome = await create_template_sleep(db, pref.user_id, target, zone, now=now)
+            counts[outcome] += 1
+            await db.commit()
+    return {**counts, "cursor": int(users[-1].user_id) if users else 0}
+
+
+def journal_dict(row: CoachJournalEntry) -> dict:
+    return {"id": row.id, "local_date": row.local_date.isoformat(), "body": row.body,
+            "mode": row.mode, "evidence_refs": row.evidence_refs or [],
+            "remembered": [], "pending_count": 0, "created_at": row.created_at.isoformat() if row.created_at else None}

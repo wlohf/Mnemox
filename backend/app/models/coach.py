@@ -92,6 +92,7 @@ class CoachPreference(Base):
     proactive_enabled = Column(Boolean, nullable=False, default=False)
     proactivity_level = Column(String(10), nullable=False, default="quiet", server_default="quiet")
     ai_judgement_enabled = Column(Boolean, nullable=False, default=True, server_default=true())
+    sleep_consolidation_enabled = Column(Boolean, nullable=False, default=True, server_default=true())
     proactivity_onboarded = Column(Boolean, nullable=False, default=False, server_default=false())
     review_reminder_enabled = Column(Boolean, nullable=False, default=True, server_default="true")
     review_reminder_time = Column(String(5), nullable=False, default="20:00", server_default="20:00")

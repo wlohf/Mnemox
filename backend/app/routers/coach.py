@@ -82,6 +82,7 @@ class CoachPreferencePatch(BaseModel):
     proactive_enabled: bool | None = None
     proactivity_level: Literal["quiet", "medium", "active"] | None = None
     ai_judgement_enabled: bool | None = None
+    sleep_consolidation_enabled: bool | None = None
     review_reminder_enabled: bool | None = None
     review_reminder_time: str | None = Field(None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
     desktop_notifications_enabled: bool | None = None
@@ -537,3 +538,61 @@ async def advance_workflow(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=redact_sensitive_text(exc)) from exc
+
+
+@router.get("/journal/yesterday")
+async def get_yesterday_journal(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Yesterday means the user's saved time zone, not the server's UTC day."""
+    from datetime import timedelta, timezone, datetime
+    from zoneinfo import ZoneInfo
+    from app.models.coach_sleep import CoachJournalEntry
+    from app.models.coach import CoachPreference
+    from app.services.coach_sleep_service import journal_dict
+    pref = await db.get(CoachPreference, int(current_user.id))
+    zone = ZoneInfo(normalize_coach_time_zone(pref.time_zone if pref else "UTC"))
+    yesterday = datetime.now(timezone.utc).astimezone(zone).date() - timedelta(days=1)
+    row = await db.scalar(select(CoachJournalEntry).where(
+        CoachJournalEntry.user_id == int(current_user.id),
+        CoachJournalEntry.local_date == yesterday))
+    return journal_dict(row) if row else None
+
+
+@router.get("/journal")
+async def list_journal_entries(
+    limit: int = 30,
+    offset: int = 0,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from sqlalchemy import func
+    from app.models.coach_sleep import CoachJournalEntry
+    from app.services.coach_sleep_service import journal_dict
+    if not 1 <= limit <= 30 or offset < 0:
+        raise HTTPException(status_code=422, detail="Invalid journal page")
+    owner = int(current_user.id)
+    total = await db.scalar(select(func.count(CoachJournalEntry.id)).where(CoachJournalEntry.user_id == owner))
+    rows = (await db.scalars(select(CoachJournalEntry)
+            .where(CoachJournalEntry.user_id == owner)
+            .order_by(CoachJournalEntry.local_date.desc(), CoachJournalEntry.id.desc())
+            .limit(limit).offset(offset))).all()
+    return {"items": [journal_dict(row) for row in rows], "total": total or 0}
+
+
+@router.delete("/journal/{journal_id}")
+async def delete_journal_entry(
+    journal_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.models.coach_sleep import CoachJournalEntry
+    row = await db.scalar(select(CoachJournalEntry).where(
+        CoachJournalEntry.id == journal_id,
+        CoachJournalEntry.user_id == int(current_user.id)))
+    if not row:
+        raise HTTPException(status_code=404, detail="Journal not found")
+    await db.delete(row)
+    await db.commit()
+    return {"deleted": True}

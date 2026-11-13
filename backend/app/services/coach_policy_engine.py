@@ -23,6 +23,7 @@ def default_coach_preferences() -> dict[str, Any]:
         "proactive_enabled": False,
         "proactivity_level": "quiet",
         "ai_judgement_enabled": True,
+        "sleep_consolidation_enabled": True,
         "review_reminder_enabled": True,
         "review_reminder_time": "20:00",
         "desktop_notifications_enabled": False,
