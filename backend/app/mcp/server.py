@@ -29,6 +29,7 @@ from app.services.external_chat_service import (
     sync_external_conversation,
 )
 from app.services.mcp_learning_state_service import get_mcp_learning_state
+from app.services.mcp_today_brief_service import get_today_brief as load_today_brief, get_due_reviews as load_due_reviews
 from app.services.retrieval_router import RetrievalRouter
 
 # MCPServer installs a wrapping rich root handler, so keep one plain greppable line per call here.
@@ -99,7 +100,10 @@ def missing_scope(ctx: Context, scope: str, urls) -> CallToolResult | None:
         meta = {"mcp/www_authenticate": [challenge(
             urls, error="insufficient_scope", description=f"Maieutor needs the {scope} permission",
         )]}
-    return CallToolResult(content=[TextContent(type="text", text=SCOPE_DENIED)], is_error=True, _meta=meta)
+    auth_kind = getattr(getattr(ctx.request_context.request, 'state', None), 'mcp_auth', None)
+    message = (f'Maieutor connection token needs {scope} permission; create a token with that scope and reconnect.'
+               if auth_kind == 'personal' else SCOPE_DENIED)
+    return CallToolResult(content=[TextContent(type="text", text=message)], is_error=True, _meta=meta)
 
 
 def external_session_id(ctx: Context) -> str | None:
@@ -246,6 +250,18 @@ def create_mcp_bridge(config, session_factory):
             sync = await get_sync_state(db, user_id=user_id, external_session_id=session_id)
             return {"conversation_sync": sync, **state}
 
+    async def get_today_brief(ctx: Context) -> dict:
+        if denied := missing_scope(ctx, SCOPE_READ, urls):
+            return denied
+        async with session_factory() as db:
+            return await load_today_brief(db, current_user_id(ctx))
+
+    async def get_due_reviews(ctx: Context) -> dict:
+        if denied := missing_scope(ctx, SCOPE_READ, urls):
+            return denied
+        async with session_factory() as db:
+            return await load_due_reviews(db, current_user_id(ctx))
+
     async def save_checkpoint(user_id: int, session_id: str, checkpoint: Checkpoint, result: dict) -> dict:
         """Own transaction: the turns are already committed, so a checkpoint failure must not undo them."""
         if result["status"] != "ok":
@@ -298,6 +314,8 @@ def create_mcp_bridge(config, session_factory):
     for fn, description, read_only, scope in (
         (search_context, SEARCH_DESCRIPTION, True, SCOPE_READ),
         (get_learning_state, LEARNING_STATE_DESCRIPTION, True, SCOPE_READ),
+        (get_today_brief, "Get the user's evidence-backed study card (<=600 characters); empty if no evidence.", True, SCOPE_READ),
+        (get_due_reviews, "Get today's due review titles, concept labels and count only; never solutions.", True, SCOPE_READ),
         (sync_conversation, SYNC_DESCRIPTION, False, SCOPE_SYNC),
     ):
         # The SDK's Tool model drops a top-level securitySchemes field, so it travels in _meta.

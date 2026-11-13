@@ -31,6 +31,7 @@ EXPORT_DENY_COLUMNS = frozenset({
     "users.failed_login_count", "users.login_failed_window_started_at",
     "users.login_locked_until", "users.invite_code_id", "users.username_key",
     "ai_provider_settings.api_key", "ai_search_settings.tavily_api_key",
+    "personal_access_tokens.token_hash", "personal_access_tokens.token_hint",
     "oauth_authorizations.code_hash", "oauth_authorizations.request_hash",
     "oauth_authorizations.binding_hash", "knowledge_extraction_calls.lease_token",
     "knowledge_extraction_runs.lease_token", "agent_jobs.payload",

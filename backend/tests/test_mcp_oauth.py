@@ -262,6 +262,8 @@ class DiscoveryTests(OAuthCase):
         self.assertEqual(schemes, {
             "search_context": [{"type": "oauth2", "scopes": ["mnemox.read"]}],
             "get_learning_state": [{"type": "oauth2", "scopes": ["mnemox.read"]}],
+            "get_today_brief": [{"type": "oauth2", "scopes": ["mnemox.read"]}],
+            "get_due_reviews": [{"type": "oauth2", "scopes": ["mnemox.read"]}],
             "sync_conversation": [{"type": "oauth2", "scopes": ["mnemox.sync"]}],
         })
 
@@ -332,7 +334,7 @@ class SdkClientTests(OAuthCase):
                         provider.context.token_expiry_time = 1  # long past (0 means "no expiry"): refresh first
                         state = await session.call_tool("get_learning_state", {}, meta={"openai/session": "sdk-chat"})
 
-        self.assertEqual({tool.name for tool in listed.tools}, {"search_context", "get_learning_state", "sync_conversation"})
+        self.assertEqual({tool.name for tool in listed.tools}, {"search_context", "get_learning_state", "get_today_brief", "get_due_reviews", "sync_conversation"})
         self.assertFalse(synced.is_error, synced)
         self.assertFalse(state.is_error, state)
         self.assertEqual(json.loads(state.content[0].text)["conversation_sync"]["stored_turns"], 1)
@@ -661,12 +663,11 @@ class McpAccessTests(OAuthCase):
         denied_lines = [line for line in self.captured.lines if "tool=sync_conversation" in line]
         self.assertIn("status=denied", denied_lines[-1])
 
-    async def test_the_mnemox_login_token_still_works_for_now(self):
+    async def test_mnemox_login_token_is_not_accepted_as_an_mcp_credential(self):
         async with self.http() as http:
-            result, payload = await self.tool(http, create_access_token(data={"sub": "1", "token_version": 0}),
-                                              "get_learning_state", {})
-        self.assertFalse(result["isError"])
-        self.assertIn("auth=session", self.captured.lines[-1])
+            response = await self.call(http, create_access_token(data={"sub": "1", "token_version": 0}),
+                                       "get_learning_state", {})
+        self.assertEqual(response.status_code, 401)
 
     async def test_an_oauth_token_does_not_open_the_web_api(self):
         async with self.http() as http:

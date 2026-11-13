@@ -597,8 +597,10 @@ from app.routers import materials, pomodoro, rag, plans, ai_settings, chat, conv
 
 from app.routers import plan_proposals
 from app.routers import sync as sync_router
+from app.routers import personal_access_tokens
 
 app.include_router(sync_router.router, prefix="/api/sync", tags=["离线同步"])
+app.include_router(personal_access_tokens.router, prefix="/api/oauth", tags=["已连接应用"])
 app.include_router(auth.router, prefix="/api/auth", tags=["认证"])
 from app.routers import admin as account_admin
 app.include_router(account_admin.router, prefix="/api/admin", tags=["用户管理"])

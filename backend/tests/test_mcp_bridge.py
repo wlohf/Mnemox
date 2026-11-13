@@ -84,9 +84,9 @@ class MCPBridgeContractTests(unittest.TestCase):
             with self.subTest(meta=meta):
                 self.assertIsNone(external_session_id(_Context(meta)))
 
-    def test_only_the_three_tools_are_exposed_with_strict_schemas(self):
+    def test_only_the_five_tools_are_exposed_with_strict_schemas(self):
         tools = self.tools()
-        self.assertEqual(set(tools), {"search_context", "get_learning_state", "sync_conversation"})
+        self.assertEqual(set(tools), {"search_context", "get_learning_state", "get_today_brief", "get_due_reviews", "sync_conversation"})
         for tool in tools.values():
             self.assertFalse(tool.input_schema.get("additionalProperties", True))
             self.assertNotIn("external_session_id", tool.input_schema.get("properties", {}))
