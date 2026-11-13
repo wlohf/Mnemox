@@ -72,7 +72,7 @@ test('zero evidence or offline card generation does not inject fabricated inform
 
 test('sync off never makes a network request from turn/end', async () => {
   let count = 0
-  const app = makeFake(async () => { count++; return ok({status:'ok'}) }, false)
+  const app = makeFake(async () => { count++; return ok({status:'ok',continuity:'verified'}) }, false)
   try {
     app.emit('one', 'turn/start', {turn:1})
     app.emit('one', 'user/message', human('hi'))
@@ -85,7 +85,7 @@ test('sync off never makes a network request from turn/end', async () => {
 
 test('sync completed turn only once: remove tools, thoughts, injected prompts and interrupted turns', async () => {
   const uploads = []
-  const app = makeFake(async (_url, opts) => { uploads.push(JSON.parse(opts.body)); return ok({status:'ok'}) }, true)
+  const app = makeFake(async (_url, opts) => { uploads.push(JSON.parse(opts.body)); return ok({status:'ok',continuity:'verified'}) }, true)
   try {
     app.emit('a', 'turn/start', {turn:1})
     app.emit('a', 'user/message', human('What is an Agent?'))
@@ -115,7 +115,7 @@ test('transient network failure retains the pending exchange and sends it once a
   let failed = false
   const app = makeFake(async (_url, opts) => {
     if (!failed) {failed = true; throw new Error('offline')}
-    uploaded.push(JSON.parse(opts.body)); return ok({status:'ok'})
+    uploaded.push(JSON.parse(opts.body)); return ok({status:'ok',continuity:'verified'})
   }, true)
   try {
     app.emit('retry', 'turn/start', {turn:1})
@@ -130,5 +130,51 @@ test('transient network failure retains the pending exchange and sends it once a
     await tick()
     assert.equal(uploaded.length,1)
     assert.deepEqual(uploaded[0].params.arguments.turns,[{user:'Q1',assistant:'A1'},{user:'Q2',assistant:'A2'}])
+  } finally { app.close() }
+})
+
+test('incremental turn sync always sends the last acknowledged pair as the continuity anchor', async () => {
+  const requests = []
+  const app = makeFake(async (_url, opts) => { requests.push(JSON.parse(opts.body)); return ok({status:'ok',continuity:'verified'}) }, true)
+  try {
+    for (let turn = 1; turn <= 3; turn++) {
+      app.emit('anchor-session', 'turn/start', {turn})
+      app.emit('anchor-session', 'user/message', human(`Question ${turn}`))
+      app.emit('anchor-session', 'assistant/message', {turn, step: 1, message: assistant(`Answer ${turn}`)})
+      app.emit('anchor-session', 'turn/end', {turn, reason:{kind:'completed'}})
+      await tick()
+    }
+    assert.equal(requests.length, 3)
+    const pairs = requests.map(req => req.params.arguments.turns)
+    assert.deepEqual(pairs[0], [{user:'Question 1',assistant:'Answer 1'}])
+    assert.deepEqual(pairs[1], [
+      {user:'Question 1',assistant:'Answer 1'}, {user:'Question 2',assistant:'Answer 2'},
+    ])
+    assert.deepEqual(pairs[2], [
+      {user:'Question 2',assistant:'Answer 2'}, {user:'Question 3',assistant:'Answer 3'},
+    ])
+  } finally { app.close() }
+})
+
+test('an unverified server response never acknowledges or discards queued turns', async () => {
+  const requests = []
+  const app = makeFake(async (_url, opts) => {
+    requests.push(JSON.parse(opts.body))
+    return ok({status:'ok',continuity: requests.length === 1 ? 'unverified' : 'verified'})
+  }, true)
+  try {
+    app.emit('gap-session', 'turn/start', {turn:1})
+    app.emit('gap-session', 'user/message', human('Q1'))
+    app.emit('gap-session', 'assistant/message', {turn:1,step:1,message:assistant('A1')})
+    app.emit('gap-session', 'turn/end', {turn:1,reason:{kind:'completed'}})
+    await tick()
+    app.emit('gap-session', 'turn/start', {turn:2})
+    app.emit('gap-session', 'user/message', human('Q2'))
+    app.emit('gap-session', 'assistant/message', {turn:2,step:1,message:assistant('A2')})
+    app.emit('gap-session', 'turn/end', {turn:2,reason:{kind:'completed'}})
+    await tick()
+    assert.deepEqual(requests.at(-1).params.arguments.turns, [
+      {user:'Q1',assistant:'A1'}, {user:'Q2',assistant:'A2'},
+    ])
   } finally { app.close() }
 })

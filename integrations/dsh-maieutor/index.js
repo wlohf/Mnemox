@@ -84,7 +84,7 @@ export function apply(ctx, config = {}) {
     const stateFor = (id) => {
         let value = states.get(id);
         if (!value) {
-            value = { lastBufferedTurn: -1, pending: [], sending: false, blocked: false, retryFailures: 0, sessionDisposed: false };
+            value = { lastBufferedTurn: -1, pending: [], lastAcknowledged: null, sending: false, blocked: false, retryFailures: 0, sessionDisposed: false };
             states.set(id, value);
         }
         return value;
@@ -102,11 +102,18 @@ export function apply(ctx, config = {}) {
         state.sending = true;
         try {
             while (!disposed && state.pending.length) {
+                // The server verifies continuity by matching the previous confirmed
+                // user/assistant pair. Sending only new turns would silently create an
+                // 'unverified' gap, even when the server saves those new messages.
                 const batch = state.pending.slice(0, MAX_SYNC_BATCH);
-                const result = await callMcp(url, token(), 'sync_conversation', { turns: batch }, id, timeoutMs + 3000);
-                if (!result || typeof result !== 'object' || !('status' in result) || result.status !== 'ok') {
-                    throw new Error('MCP conversation sync was not acknowledged');
+                const turns = state.lastAcknowledged ? [state.lastAcknowledged, ...batch] : batch;
+                const result = await callMcp(url, token(), 'sync_conversation', { turns }, id, timeoutMs + 3000);
+                if (!result || typeof result !== 'object' || !('status' in result) ||
+                    result.status !== 'ok' || !('continuity' in result) ||
+                    result.continuity !== 'verified') {
+                    throw new Error('MCP conversation sync was not verified; keep pending turns for retry');
                 }
+                state.lastAcknowledged = batch[batch.length - 1];
                 state.pending.splice(0, batch.length);
                 state.retryFailures = 0;
             }
