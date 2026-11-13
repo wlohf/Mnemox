@@ -1,0 +1,248 @@
+// Stage 7 launch rehearsal: isolated real HTTP + Chromium. Never use production.
+// MNEMOX_STAGE7_ALLOW_SYNTHETIC_WRITES=1 node frontend/scripts/selftest-stage7.mjs
+// Starts its own SQLite backend/Vite; uses a disposable account and synthetic data.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createWriteStream, existsSync } from 'node:fs'
+import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+if (process.env.MNEMOX_STAGE7_ALLOW_SYNTHETIC_WRITES !== '1') throw new Error('Explicit synthetic-write opt-in required')
+for (const key of ['MNEMOX_E2E_BASE_URL', 'MNEMOX_CORE_E2E_BASE_URL', 'MNEMOX_STAGE7_BASE_URL']) {
+  if (process.env[key]) throw new Error('External backend URLs are forbidden in this rehearsal')
+}
+const repo = resolve(fileURLToPath(new URL('../..', import.meta.url)))
+const frontend = join(repo, 'frontend')
+const backend = join(repo, 'backend')
+const python = ['venv', '.venv'].map(x => join(backend, x, 'bin/python')).find(existsSync)
+if (!python) throw new Error('Backend virtualenv not found')
+process.env.PLAYWRIGHT_BROWSERS_PATH ||= join(repo, 'output/playwright-browsers')
+const { chromium } = await import('playwright')
+const artifactRoot = join(repo, 'output/stage7-browser')
+await mkdir(artifactRoot, { recursive: true })
+const artifacts = await mkdtemp(join(artifactRoot, 'run-'))
+const workspace = await mkdtemp(join(tmpdir(), 'mx-stage7-db-'))
+const browserErrors = [], apiErrors = [], passed = [], screenshots = [], children = []
+let browser, page
+const clock = () => new Date().toISOString()
+const pass = item => { passed.push(item); console.log('PASS', item) }
+
+async function freePort() {
+  const srv = createServer()
+  return await new Promise((res, rej) => {
+    srv.once('error', rej)
+    srv.listen(0, '127.0.0.1', () => {
+      const port = srv.address().port
+      srv.close(() => res(port))
+    })
+  })
+}
+const [apiPort, uiPort] = await Promise.all([freePort(), freePort()])
+assert.notEqual(apiPort, uiPort)
+const base = `http://127.0.0.1:${uiPort}`
+const apiBase = `http://127.0.0.1:${apiPort}`
+const env = Object.fromEntries(['PATH','HOME','USER','LANG'].filter(k => process.env[k]).map(k => [k,process.env[k]]))
+Object.assign(env, {
+  PYTHONPATH: backend, PYTHONUNBUFFERED: '1', ENVIRONMENT: 'test', DEBUG: 'false',
+  DATABASE_URL: `sqlite+aiosqlite:///${join(workspace,'stage7.db')}`,
+  MNEMOX_DATA_DIR: join(workspace,'data'), SECRET_KEY: 'only-stage7-disposable-test-secret-and-not-for-production',
+  RAG_ENABLED: 'false', MCP_ENABLED: 'true', PUBLIC_BASE_URL: 'https://stage7.example.invalid',
+  RATE_LIMIT_ENABLED: 'false', OUTBOX_WORKER_ENABLED: 'false', AGENT_RUNTIME_SCHEDULER_ENABLED: 'false',
+  KNOWLEDGE_V2_ENABLED: 'false', KNOWLEDGE_LLM_EXTRACTION_ENABLED: 'false',
+  GRAPH_BACKEND: 'sql', NEO4J_GRAPH_ENABLED: 'false', GRAPHITI_EPISODES_ENABLED: 'false',
+  CORS_ORIGINS: JSON.stringify([base]),
+  OMP_NUM_THREADS: '1', OPENBLAS_NUM_THREADS: '1', TOKENIZERS_PARALLELISM: 'false',
+  RAYON_NUM_THREADS: '1', GOMAXPROCS: '1', UV_THREADPOOL_SIZE: '1',
+})
+function launch(name, cmd, args, cwd, overrides = {}) {
+  const output = createWriteStream(join(artifacts, `${name}.log`), { flags: 'wx' })
+  const child = spawn(cmd, args, { cwd, env: { ...env, ...overrides }, detached: true, stdio: ['ignore','pipe','pipe'] })
+  child.stdout.pipe(output, {end:false})
+  child.stderr.pipe(output, {end:false})
+  children.push({child, output})
+  return child
+}
+async function ready(url, child) {
+  for (let i = 0; i < 100; i++) {
+    if (child.exitCode !== null) throw new Error(`Child service exited (${child.exitCode})`)
+    try { const res = await fetch(url, { signal: AbortSignal.timeout(1400) }); if (res.ok) return } catch {}
+    await new Promise(resolve => setTimeout(resolve, 500))
+  }
+  throw new Error('Disposable service not ready')
+}
+async function openSettings(section = 'connections') {
+  await page.evaluate(async section => {
+    const { useShell } = await import('/src/app/shell/shellStore.ts')
+    useShell.getState().openSettings(section)
+  }, section)
+}
+async function closeSettings() {
+  await page.evaluate(async () => {
+    const { useShell } = await import('/src/app/shell/shellStore.ts')
+    useShell.getState().closeSettings()
+  })
+}
+async function rpc(name, token, args = {}, headers = {}) {
+  const response = await fetch(`${apiBase}/api/mcp`, {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json',
+      'Accept': 'application/json, text/event-stream', ...headers },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name, arguments: args, _meta: {'openai/session':'dsh:stage7-isolated'} } }),
+    signal: AbortSignal.timeout(10000),
+  })
+  if (response.status !== 200) return {status:response.status}
+  const body = await response.json()
+  const result = body?.result
+  return { status: response.status, error: result?.isError,
+    payload: result?.isError ? undefined : JSON.parse(result.content[0].text) }
+}
+async function shot(label) {
+  await page.screenshot({ path: join(artifacts, `${label}.png`), animations: 'disabled', fullPage:true })
+  screenshots.push(label)
+}
+try {
+  const apiProcess = launch('backend', python, ['-m','uvicorn','app.main:app','--host','127.0.0.1','--port',String(apiPort)], backend)
+  await ready(apiBase + '/health', apiProcess)
+  const viteProcess = launch('vite', process.execPath, [join(frontend,'node_modules/vite/bin/vite.js'), '--host','127.0.0.1','--port',String(uiPort),'--strictPort'], frontend,
+    { MNEMOX_API_PROXY_TARGET: apiBase, MNEMOX_DEV_HOST: '127.0.0.1', NODE_OPTIONS: '--max-old-space-size=1536' })
+  await ready(base, viteProcess)
+  browser = await chromium.launch({headless:true,args:['--renderer-process-limit=2','--num-raster-threads=1','--disable-gpu','--no-sandbox']})
+  const context = await browser.newContext({viewport:{width:1440,height:900},timezoneId:'Asia/Shanghai'})
+  page = await context.newPage()
+  page.setDefaultTimeout(15000)
+  page.on('pageerror', err => browserErrors.push(err.message.slice(0,180)))
+  page.on('response', resp => {
+    if (new URL(resp.url()).pathname.startsWith('/api/') && resp.status() >= 500) apiErrors.push(resp.status())
+  })
+  await page.goto(base + '/login', {waitUntil:'domcontentloaded'})
+  await page.evaluate(async () => {
+    const { register } = await import('/src/services/authApi.ts')
+    const { useAuthStore } = await import('/src/stores/authStore.ts')
+    const username = `s7_${crypto.randomUUID().slice(0,8)}`
+    const password = 'Synthetic-only-' + crypto.randomUUID()
+    await register(username, username + '@example.com', password)
+    await useAuthStore.getState().login(username, password)
+  })
+  await page.getByRole('button', {name:'账户和设置',exact:true}).waitFor()
+  await page.evaluate(async () => {
+    const { useShell } = await import('/src/app/shell/shellStore.ts')
+    useShell.getState().setOnboardingOpen(false)
+  })
+  pass('isolated-login-and-authenticated-shell')
+
+  await openSettings('connections')
+  await page.getByText('连接令牌（通用 MCP 客户端）', {exact:true}).waitFor()
+  await page.getByRole('button',{name:'创建连接令牌'}).click()
+  // The list also shows a harmless prefix hint. Only the one-time modal
+  // secret element contains the complete key; never confuse those two codes.
+  const secretEl = page.locator('code[class*="tokenSecret"]').first()
+  await secretEl.waitFor()
+  const secret = (await secretEl.textContent())?.trim()
+  assert(secret?.startsWith('mxp_') && secret.length > 30)
+  await page.getByRole('button',{name:'已保存',exact:true}).click()
+  assert.equal(await page.getByText(secret,{exact:true}).count(),0,'One-time token must disappear')
+  await shot('connections-1440-zh-active')
+  pass('token-created-once-and-not-redisplayed')
+
+  const empty = await rpc('get_today_brief',secret)
+  assert.equal(empty.status,200)
+  assert.equal(empty.error,false)
+  assert.equal(empty.payload.has_evidence,false)
+  const due = await rpc('get_due_reviews',secret)
+  assert.equal(due.status,200)
+  assert.equal(due.error,false)
+  assert.equal(typeof due.payload.count,'number')
+  pass('real-mcp-empty-evidence-and-due-review-response')
+
+  await page.evaluate(async () => {
+    const { apiFetch } = await import('/src/services/apiClient.ts')
+    const goal = await apiFetch('/api/goals',{method:'POST',body:JSON.stringify({title:'Stage7 isolated learning goal'})})
+    const now = new Date()
+    const today = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`
+    await apiFetch(`/api/goals/${goal.id}/tasks`,{method:'POST',body:JSON.stringify({title:'Stage7 Tool Calling practice',planned_date:today})})
+  })
+  const brief = await rpc('get_today_brief',secret)
+  assert.equal(brief.payload?.has_evidence,true)
+  assert(brief.payload?.card?.includes('Tool Calling'))
+  assert(brief.payload?.source_refs?.some(source => source.startsWith('task:')))
+  pass('real-mcp-study-card-grounded-in-owned-task')
+
+  const blocked = await rpc('sync_conversation',secret,{turns:[{user:'Synthetic Q',assistant:'Synthetic A'}]}, {'X-Mnemox-Read-Only':'1'})
+  assert.equal(blocked.status,200)
+  assert.equal(blocked.error,true)
+  pass('model-facing-mcp-sync-is-denied')
+
+  const t1 = {user:'Synthetic learning question one',assistant:'Synthetic answer one'}
+  const t2 = {user:'Synthetic learning question two',assistant:'Synthetic answer two'}
+  const first = await rpc('sync_conversation',secret,{turns:[t1]})
+  assert.equal(first.payload?.continuity,'verified')
+  assert.equal(first.payload?.appended_turns,1)
+  const second = await rpc('sync_conversation',secret,{turns:[t1,t2]})
+  assert.equal(second.payload?.continuity,'verified')
+  assert.equal(second.payload?.matched_turns,1)
+  assert.equal(second.payload?.appended_turns,1)
+  const duplicate = await rpc('sync_conversation',secret,{turns:[t1,t2]})
+  assert.equal(duplicate.payload?.appended_turns,0)
+  pass('actual-mcp-sync-anchor-and-idempotent-replay')
+
+  await page.setViewportSize({width:390,height:844})
+  await shot('connections-390-zh-active')
+  pass('mobile-390-zh-token-layout')
+  await page.getByRole('button',{name:'撤销',exact:true}).first().click()
+  await page.getByRole('button',{name:'撤销令牌',exact:true}).click()
+  await page.getByText('已撤销',{exact:true}).first().waitFor()
+  const after = await rpc('get_due_reviews',secret)
+  assert.equal(after.status,401)
+  pass('ui-revocation-immediately-blocks-next-mcp-request')
+
+  await closeSettings()
+  await page.evaluate(async () => {
+    const { apiFetch } = await import('/src/services/apiClient.ts')
+    await apiFetch('/api/auth/locale',{method:'PUT',body:JSON.stringify({locale:'en-US'})})
+    localStorage.setItem('mx_locale','en-US')
+  })
+  await page.reload({waitUntil:'domcontentloaded'})
+  await openSettings('connections')
+  await page.getByText('Connection tokens (MCP clients)',{exact:true}).waitFor()
+  await shot('connections-390-en-revoked')
+  await page.setViewportSize({width:1440,height:900})
+  await shot('connections-1440-en-revoked')
+  pass('bilingual-390-and-1440-layout-screenshots')
+
+  await closeSettings()
+  await page.goto(base + '/today',{waitUntil:'domcontentloaded'})
+  await shot('today-1440-en')
+  await page.goto(base + '/memory?tab=journal',{waitUntil:'domcontentloaded'})
+  await shot('journal-1440-en')
+  pass('today-and-journal-views-load-in-isolation')
+
+  assert.equal(browserErrors.length,0,'Unexpected browser JS errors')
+  assert.equal(apiErrors.length,0,'Unexpected server 5xx')
+  await writeFile(join(artifacts,'summary.json'),JSON.stringify({time:clock(),passed,browserErrors,apiErrors,screenshots,scope:'isolated/never-production'},null,2))
+  console.log(`STAGE7_BROWSER_PASS ${passed.length} checkpoints; screenshots in ${artifacts}`)
+} catch (err) {
+  await writeFile(join(artifacts,'failure.json'),JSON.stringify({time:clock(),passed,error:String(err?.message||err).slice(0,900),browserErrors,apiErrors},null,2))
+  if (page && !page.isClosed()) {
+    // A failure can happen while the once-only token dialog is open. Never
+    // save its raw bearer value into a diagnostic screenshot.
+    await page.evaluate(() => document.querySelectorAll('code[class*="tokenSecret"]').forEach(el => {el.textContent='[REDACTED]'})).catch(()=>{})
+    await page.screenshot({path:join(artifacts,'failure.png'),animations:'disabled'}).catch(()=>{})
+  }
+  throw err
+} finally {
+  if (browser) await browser.close().catch(()=>{})
+  for (const {child,output} of children.reverse()) {
+    if (child.pid && child.exitCode === null) {
+      try {process.kill(-child.pid,'SIGTERM')} catch {}
+      await new Promise(resolve => setTimeout(resolve,500))
+      if (child.exitCode === null) {try {process.kill(-child.pid,'SIGKILL')} catch {}}
+    }
+    output.end()
+  }
+  await rm(workspace,{recursive:true,force:true})
+  console.log('Disposable DB removed; screenshot directory:',artifacts)
+}
