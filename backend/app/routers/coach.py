@@ -550,14 +550,14 @@ async def get_yesterday_journal(
     from zoneinfo import ZoneInfo
     from app.models.coach_sleep import CoachJournalEntry
     from app.models.coach import CoachPreference
-    from app.services.coach_sleep_service import journal_dict
+    from app.services.coach_sleep_service import journal_response
     pref = await db.get(CoachPreference, int(current_user.id))
     zone = ZoneInfo(normalize_coach_time_zone(pref.time_zone if pref else "UTC"))
     yesterday = datetime.now(timezone.utc).astimezone(zone).date() - timedelta(days=1)
     row = await db.scalar(select(CoachJournalEntry).where(
         CoachJournalEntry.user_id == int(current_user.id),
         CoachJournalEntry.local_date == yesterday))
-    return journal_dict(row) if row else None
+    return await journal_response(db, row, int(current_user.id)) if row else None
 
 
 @router.get("/journal")
@@ -569,7 +569,7 @@ async def list_journal_entries(
 ):
     from sqlalchemy import func
     from app.models.coach_sleep import CoachJournalEntry
-    from app.services.coach_sleep_service import journal_dict
+    from app.services.coach_sleep_service import journal_response
     if not 1 <= limit <= 30 or offset < 0:
         raise HTTPException(status_code=422, detail="Invalid journal page")
     owner = int(current_user.id)
@@ -578,7 +578,7 @@ async def list_journal_entries(
             .where(CoachJournalEntry.user_id == owner)
             .order_by(CoachJournalEntry.local_date.desc(), CoachJournalEntry.id.desc())
             .limit(limit).offset(offset))).all()
-    return {"items": [journal_dict(row) for row in rows], "total": total or 0}
+    return {"items": [await journal_response(db, row, owner) for row in rows], "total": total or 0}
 
 
 @router.delete("/journal/{journal_id}")

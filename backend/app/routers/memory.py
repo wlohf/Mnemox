@@ -477,3 +477,28 @@ async def delete_memory(
     await delete_memory_declarations(db, user_id=current_user.id, memory_id=memory_id)
     await db.delete(row)
     return {"ok": True}
+
+
+@router.post('/memories/{memory_id}/restore-auto')
+async def restore_sleep_memory(memory_id: int, db: AsyncSession = Depends(get_db),
+                               current_user: User = Depends(get_current_user)):
+    """Restore an explicitly undone sleep memory; never restore unrelated rows."""
+    row = await db.scalar(select(UserMemory).where(
+        UserMemory.id == memory_id, UserMemory.user_id == current_user.id))
+    if not row:
+        raise HTTPException(404, '记忆不存在')
+    if row.source_type != 'sleep_consolidation' or row.confirmed_by != 'auto' or row.review_status != 'ignored':
+        raise HTTPException(409, '只能恢复撤销的睡眠整理记忆')
+    from datetime import timedelta
+    from app.utils.utc import utc_now_db
+    now = utc_now_db()
+    if not row.last_seen_at or now - row.last_seen_at > timedelta(minutes=5):
+        raise HTTPException(409, '恢复窗口已过期')
+    row.status, row.review_status = 'active', 'confirmed'
+    row.last_seen_at = now
+    await db.flush()
+    await sync_memory_declaration_review_status(
+        db, user_id=current_user.id, memory_id=memory_id,
+        review_status='confirmed', resolution_reason='user_restore_sleep_memory')
+    await db.commit()
+    return {'id': memory_id, 'status': 'active'}

@@ -140,18 +140,22 @@ async def create_template_sleep(db: AsyncSession, user_id: int, day: date, time_
     return run.status
 
 
-async def run_sleep_cycle(factory, *, now: datetime | None = None, limit: int = 12,
+async def run_sleep_cycle(factory, *, now: datetime | None = None, limit: int = 2,
                           after_user_id: int = 0) -> dict:
-    """Bounded polling loop; explicitly opt-in and never touches other jobs."""
+    """Bounded round-robin polling, no model call with an open DB transaction."""
+    from app.services.coach_sleep_model import process_sleep_day
     now = now or utc_now_db()
-    counts = {"done": 0, "skipped": 0, "already_exists": 0}
+    counts = {"done": 0, "skipped": 0, "already_exists": 0, "disabled": 0}
+    due = []
+    cursor = 0
     async with factory() as db:
         query = (select(CoachPreference).join(User, User.id == CoachPreference.user_id)
                  .where(CoachPreference.sleep_consolidation_enabled.is_(True), User.is_active.is_(True))
-                 .order_by(CoachPreference.user_id).limit(max(1, min(limit, 50))))
+                 .order_by(CoachPreference.user_id).limit(max(1, min(limit, 20))))
         users = (await db.scalars(query.where(CoachPreference.user_id > after_user_id))).all()
         if not users and after_user_id:
             users = (await db.scalars(query)).all()
+        cursor = int(users[-1].user_id) if users else 0
         for pref in users:
             zone = normalize_coach_time_zone(pref.time_zone)
             local = now.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(zone)) if now.tzinfo is None else now.astimezone(ZoneInfo(zone))
@@ -161,15 +165,44 @@ async def run_sleep_cycle(factory, *, now: datetime | None = None, limit: int = 
             completion = await db.scalar(select(DayCompletionAck.id).where(
                 DayCompletionAck.user_id == pref.user_id, DayCompletionAck.local_day == local.date()))
             target = eligible_day(now, zone, day_completed=bool(completion), last_day_ran=bool(prior))
-            if target is None or not await is_idle(db, pref.user_id, now=now):
-                continue
-            outcome = await create_template_sleep(db, pref.user_id, target, zone, now=now)
-            counts[outcome] += 1
-            await db.commit()
-    return {**counts, "cursor": int(users[-1].user_id) if users else 0}
+            if target is not None and await is_idle(db, pref.user_id, now=now):
+                due.append((int(pref.user_id), target, zone))
+    # All provider requests happen after the read-only scheduling session closes.
+    for user_id, day, zone in due:
+        outcome = await process_sleep_day(factory, user_id, day, zone, now=now)
+        counts[outcome] += 1
+    return {**counts, "cursor": cursor}
 
 
 def journal_dict(row: CoachJournalEntry) -> dict:
     return {"id": row.id, "local_date": row.local_date.isoformat(), "body": row.body,
             "mode": row.mode, "evidence_refs": row.evidence_refs or [],
             "remembered": [], "pending_count": 0, "created_at": row.created_at.isoformat() if row.created_at else None}
+
+
+async def journal_response(db: AsyncSession, row: CoachJournalEntry, owner_id: int) -> dict:
+    """Filter remembered/staged chips against current user-owned memory status."""
+    from app.models.memory import UserMemory
+    data = journal_dict(row)
+    if not row.sleep_run_id:
+        return data
+    run = await db.scalar(select(MemorySleepRun).where(
+        MemorySleepRun.id == row.sleep_run_id, MemorySleepRun.user_id == owner_id))
+    if run is None:
+        return data
+    ids = list(dict.fromkeys((run.created_memory_ids or []) + (run.staged_memory_ids or [])))
+    if not ids:
+        return data
+    memories = (await db.scalars(select(UserMemory).where(
+        UserMemory.user_id == owner_id, UserMemory.id.in_(ids)))).all()
+    by_id = {mem.id: mem for mem in memories}
+    for memory_id in run.created_memory_ids or []:
+        mem = by_id.get(memory_id)
+        if mem is not None and mem.status == "active" and mem.review_status == "confirmed":
+            data["remembered"].append({"id": mem.id, "value": mem.memory_value,
+                "evidence": mem.evidence})
+    data["pending_count"] = sum(
+        bool(mem is not None and mem.review_status == "staged")
+        for mem in (by_id.get(i) for i in (run.staged_memory_ids or []))
+    )
+    return data
