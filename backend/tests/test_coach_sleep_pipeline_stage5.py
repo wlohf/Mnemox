@@ -151,3 +151,26 @@ async def test_interrupted_model_receipt_recovers_as_template(dummy_factory, mon
         job = await db.get(AgentJob, 'a' * 32)
         assert job.status == 'failed'
         assert job.checkpoint['calls'][0]['state'] == 'failed'
+
+
+@pytest.mark.asyncio
+async def test_paid_model_default_off_even_if_key_configured(dummy_factory, monkeypatch):
+    import app.services.coach_sleep_model as sleep_model
+    from app.ai.factory import AIProviderFactory
+    async def fake_facts(*args, **kwargs):
+        return facts()
+    monkeypatch.setattr(sleep_model, 'replay_evidence', fake_facts)
+    import app.services.coach_sleep_service as sleep_service
+    monkeypatch.setattr(sleep_service, 'replay_evidence', fake_facts)
+    monkeypatch.setattr(sleep_model.settings, 'SLEEP_MODEL_ENABLED', False)
+    calls = []
+    async def forbidden_provider(*args, **kwargs):
+        calls.append(True)
+        raise AssertionError('provider should not initialize without paid opt-in')
+    monkeypatch.setattr(AIProviderFactory, 'create_provider', forbidden_provider)
+    result = await process_sleep_day(dummy_factory, 1, date(2026, 11, 7), 'Asia/Shanghai')
+    assert result == 'done'
+    assert not calls
+    async with dummy_factory() as db:
+        run = await db.scalar(select(MemorySleepRun).where(MemorySleepRun.local_date == date(2026, 11, 7)))
+        assert run.mode == 'template' and not run.created_memory_ids

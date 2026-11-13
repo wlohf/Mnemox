@@ -122,6 +122,13 @@ async def process_sleep_day(factory, user_id: int, day: date, time_zone: str,
             await db.commit()
             return state
         provider = provider_override
+        # Tests may inject a mock explicitly; unattended paid requests require
+        # separate operational opt-in, never just a saved API key.
+        if provider is None and not settings.SLEEP_MODEL_ENABLED:
+            from app.services.coach_sleep_service import create_template_sleep
+            state = await create_template_sleep(db, user_id, day, time_zone, now=now)
+            await db.commit()
+            return state
         if provider is None:
             try:
                 from app.ai.factory import AIProviderFactory
