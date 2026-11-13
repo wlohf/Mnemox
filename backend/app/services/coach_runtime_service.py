@@ -61,6 +61,7 @@ async def evaluate_coach_event(
     include_memories: bool = True,
     preferences: dict[str, Any] | None = None,
     snapshot: dict[str, Any] | None = None,
+    explicit_chat: bool | None = None,
 ) -> dict[str, Any]:
     """Evaluate one already-recorded event and create at most one nudge.
 
@@ -69,9 +70,14 @@ async def evaluate_coach_event(
     both requests and background workers.
     """
 
-    if event.get("source") == "agent_runtime":
-        from app.utils.mutation_lock import lock_user_mutation
-        await lock_user_mutation(db, user_id)
+    # One user-scoped lock protects policy reads, daily budget and nudge writes.
+    # Explicit chat can be trusted by internal callers; HTTP callers pass the
+    # separately verified explicit_chat flag, never an arbitrary source string.
+    from app.utils.mutation_lock import lock_user_mutation
+    await lock_user_mutation(db, user_id)
+    trusted_chat = (explicit_chat if explicit_chat is not None else
+                    event.get("source") == "chat" and str(event.get("event_type") or "").startswith("chat."))
+    event = {**event, "_automated": not trusted_chat}
     await expire_due_coach_nudges(db, user_id)
     event_id = str(event.get("id") or "")
     if event_id:
@@ -97,11 +103,15 @@ async def evaluate_coach_event(
                 "event": event,
             }
     active_preferences = preferences or await get_or_create_coach_preferences(db, user_id)
+    # Enforce the zero-model setting at this common entrypoint as well as at
+    # scheduled callers: legacy event-based nudges reach here independently.
+    include_memories = bool(include_memories and active_preferences.get("ai_judgement_enabled", False))
     active_snapshot = snapshot or await build_learning_snapshot(
         db,
         user_id,
         include_recent_notes=include_recent_notes,
         include_memories=include_memories,
+        allow_external_models=bool(active_preferences.get("ai_judgement_enabled", False)),
         now=utc_now_db(),
         time_zone=str(active_preferences.get("time_zone") or "UTC"),
         context_query=str((event.get("payload") or {}).get("text") or
@@ -109,11 +119,21 @@ async def evaluate_coach_event(
     )
     recent_feedback = await list_recent_coach_feedback(db, user_id, limit=30)
     skill_stats = await get_policy_skill_stats(db, user_id)
-    if event.get("source") == "agent_runtime":
-        from app.services.coach_proactivity_service import proactive_policy_context
+    if event["_automated"]:
+        from app.services.coach_proactivity_service import proactive_policy_context, schedule_context
         from app.services.coach_time_service import local_day_utc_bounds
         now = to_db_utc(datetime.fromisoformat(active_snapshot["generated_at"].replace("Z", "+00:00")))
-        context = await proactive_policy_context(db, user_id, now)
+        schedule = await schedule_context(db, user_id, active_preferences, now)
+        current_window = schedule["current"]
+        # Do not trust an old deduped event or caller supplied window metadata.
+        # Off-schedule reactive nudges share one bounded ad-hoc window per day.
+        payload = dict(event.get("payload") or {})
+        _, day_start, day_end = local_day_utc_bounds(now, time_zone=active_preferences.get("time_zone"))
+        local_day = str(active_snapshot.get("date") or now.date().isoformat())
+        payload.update(window_key=current_window["id"] if current_window else f"{local_day}:adhoc",
+                       evening_window=bool(current_window and "evening" in current_window["kinds"]))
+        event["payload"] = payload
+        context = await proactive_policy_context(db, user_id, now, time_zone=active_preferences.get("time_zone") or "UTC")
         _, day_start, day_end = local_day_utc_bounds(now, time_zone=active_preferences.get("time_zone"))
         context["today_proactive_count"] = sum(1 for n in context["recent_nudges"] if n["proactive"] and
             day_start <= to_db_utc(datetime.fromisoformat(n["created_at"].replace("Z", "+00:00"))) < day_end)
@@ -133,11 +153,16 @@ async def evaluate_coach_event(
     if not skill:
         raise ValueError("Coach skill 未注册")
 
-    if event.get("source") == "agent_runtime":
-        policy["proactive"] = {"source": "agent_runtime", "concept_id": (event.get("payload") or {}).get("concept_id"),
+    if event["_automated"]:
+        policy["proactive"] = {"source": "automatic", "origin": str(event.get("source") or "unknown"), "concept_id": (event.get("payload") or {}).get("concept_id"),
             "window_key": (event.get("payload") or {}).get("window_key"), "now": active_snapshot["generated_at"],
             "recent_nudges": (active_snapshot.get("coach") or {}).get("recent_nudges") or []}
-    coach_context = await retrieve_coach_context(db, user_id, event, active_snapshot)
+    # The context provider may evolve to perform semantic retrieval; skip it
+    # entirely in deterministic/zero-model mode, not just memory snapshots.
+    if active_preferences.get("ai_judgement_enabled", False):
+        coach_context = await retrieve_coach_context(db, user_id, event, active_snapshot)
+    else:
+        coach_context = {"query_terms": [], "sources": [], "wrapped_context": "", "context_manifest": {}}
     active_snapshot["coach_context"] = coach_context
     if skill_id in NOTE_QUOTE_SKILL_IDS:
         try:
@@ -209,10 +234,13 @@ async def run_proactive_review_debt_cycle(
     """
 
     current = to_db_utc(now) if now is not None else utc_now_db()
+    from app.utils.mutation_lock import lock_user_mutation
+    await lock_user_mutation(db, user_id)
     preference_row = await db.scalar(
         select(CoachPreference)
         .where(CoachPreference.user_id == user_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if preference_row is None:
         return {"status": "skipped", "reason": "not_opted_in", "nudge": None}
@@ -224,7 +252,9 @@ async def run_proactive_review_debt_cycle(
         db,
         user_id,
         include_recent_notes=False,
-        include_memories=True,
+        # Memory search can invoke external embedding/model providers.
+        include_memories=bool(preferences.get("ai_judgement_enabled", False)),
+        allow_external_models=bool(preferences.get("ai_judgement_enabled", False)),
         now=current,
         time_zone=str(preferences.get("time_zone") or "UTC"),
     )
@@ -237,6 +267,9 @@ async def run_proactive_review_debt_cycle(
             "nudge": None,
         }
 
+    from app.services.coach_proactivity_service import schedule_context
+    current_window = (await schedule_context(db, user_id, preferences, current))["current"]
+    window_key = current_window["id"] if current_window else f"{snapshot.get('date') or current.date().isoformat()}:adhoc"
     event = await record_coach_event(
         db,
         user_id,
@@ -246,11 +279,13 @@ async def run_proactive_review_debt_cycle(
             "origin": "server_scheduler",
             "due_review_count": due_review_count,
             "scenario": "review_debt_rescue_v1",
+            "window_key": window_key,
+            "evening_window": bool(current_window and "evening" in current_window["kinds"]),
         },
         severity="warning" if due_review_count >= 10 else "info",
         # One opportunity per day is enough.  If the user snoozes or rejects
         # it, the normal Coach policy should not keep creating pressure.
-        dedupe_key=f"agent-runtime:review-debt:{snapshot.get('date') or current.date().isoformat()}",
+        dedupe_key=f"agent-runtime:review-debt:{window_key}",
         occurred_at=current,
         dedupe_window_hours=24.0,
     )
@@ -259,7 +294,7 @@ async def run_proactive_review_debt_cycle(
         user_id,
         event,
         include_recent_notes=False,
-        include_memories=True,
+        include_memories=bool(preferences.get("ai_judgement_enabled", False)),
         preferences=preferences,
         snapshot=snapshot,
     )
@@ -338,10 +373,13 @@ async def run_proactive_learning_cycle(
 ) -> dict[str, Any]:
     """Evaluate one user for the single highest-value cognitive learning nudge."""
     current = to_db_utc(now) if now is not None else utc_now_db()
+    from app.utils.mutation_lock import lock_user_mutation
+    await lock_user_mutation(db, user_id)
     preference_row = await db.scalar(
         select(CoachPreference)
         .where(CoachPreference.user_id == user_id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if preference_row is None:
         return {"status": "skipped", "reason": "not_opted_in", "nudge": None, "scenario": "proactive_learning_v1"}
@@ -353,7 +391,9 @@ async def run_proactive_learning_cycle(
         db,
         user_id,
         include_recent_notes=False,
-        include_memories=True,
+        # Memory search can invoke external embedding/model providers.
+        include_memories=bool(preferences.get("ai_judgement_enabled", False)),
+        allow_external_models=bool(preferences.get("ai_judgement_enabled", False)),
         now=current,
         time_zone=str(preferences.get("time_zone") or "UTC"),
     )
@@ -387,7 +427,7 @@ async def run_proactive_learning_cycle(
                 "evening_window": "evening" in window["kinds"],
             },
             severity="warning" if due_review_count >= 10 else "info",
-            dedupe_key=f"agent-runtime:review-debt:{snapshot.get('date') or current.date().isoformat()}",
+            dedupe_key=f"agent-runtime:review-debt:{window['id']}",
             occurred_at=current,
             dedupe_window_hours=24.0,
         )
@@ -396,7 +436,7 @@ async def run_proactive_learning_cycle(
             user_id,
             event,
             include_recent_notes=False,
-            include_memories=True,
+            include_memories=bool(preferences.get("ai_judgement_enabled", False)),
             preferences=preferences,
             snapshot=snapshot,
         )
@@ -413,7 +453,6 @@ async def run_proactive_learning_cycle(
 
     payload = _proactive_candidate_payload(candidate, recommendations.get("model_version"))
     payload.update(window_key=window["id"], evening_window="evening" in window["kinds"])
-    local_date = str(snapshot.get("date") or current.date().isoformat())
     task_type = str(payload.get("task_type") or "unknown")
     concept_id = int(payload.get("concept_id") or 0)
     blocked_id = int(payload.get("blocked_concept_id") or 0)
@@ -425,7 +464,7 @@ async def run_proactive_learning_cycle(
         "agent_runtime",
         payload,
         severity="warning" if score >= PROACTIVE_LEARNING_HIGH_SCORE else "info",
-        dedupe_key=f"agent-runtime:learning-priority:{local_date}:{task_type}:{concept_id}:{blocked_id}",
+        dedupe_key=f"agent-runtime:learning-priority:{window['id']}:{task_type}:{concept_id}:{blocked_id}",
         occurred_at=current,
         dedupe_window_hours=24.0,
     )
@@ -434,7 +473,7 @@ async def run_proactive_learning_cycle(
         user_id,
         event,
         include_recent_notes=False,
-        include_memories=True,
+        include_memories=bool(preferences.get("ai_judgement_enabled", False)),
         preferences=preferences,
         snapshot=snapshot,
     )

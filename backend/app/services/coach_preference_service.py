@@ -74,8 +74,13 @@ async def get_or_create_coach_preferences(db: AsyncSession, user_id: int) -> dic
 
 
 async def update_coach_preferences(db: AsyncSession, user_id: int, patch: dict[str, Any]) -> dict[str, Any]:
+    # Serialize settings writes against onboarding completion. In particular,
+    # an explicit Quiet choice must not be reverted by an overlapping request.
+    from app.utils.mutation_lock import lock_user_mutation
+    await lock_user_mutation(db, user_id)
     await get_or_create_coach_preferences(db, user_id)
-    result = await db.execute(select(CoachPreference).where(CoachPreference.user_id == user_id))
+    result = await db.execute(select(CoachPreference).where(CoachPreference.user_id == user_id)
+                              .execution_options(populate_existing=True))
     row = result.scalar_one()
 
     if "persona_id" in patch:

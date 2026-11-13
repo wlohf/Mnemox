@@ -86,6 +86,27 @@ describe('immediate persona selection', () => {
     expect(useShell.getState().settingsSection).toBe('coach')
   })
 
+  it('preserves server-computed reminder status when persona PATCH omits it', async () => {
+    const actual = {
+      ...preferences, today_nudges_sent: 2, today_nudge_cap: 3,
+      ai_model_call_cap: 4, next_window_at: '2026-11-12T13:15:00Z',
+      study_window_time: '19:45', study_window_default: false,
+      windows: [{id:'2026-11-12:1185',time:'19:45',kinds:['study'],scheduled_at:'2026-11-12T13:15:00Z'}],
+    }
+    client.setQueryData(qk.coachPreferences, actual)
+    api.getCoachPreferences.mockResolvedValue(actual)
+    await render(<CoachPersonaSelector />)
+    await act(async () => radios()[1].click())
+    await settle()
+    const saved = client.getQueryData<CoachPreferences>(qk.coachPreferences)
+    expect(saved?.persona_id).toBe('tough-love')
+    expect(saved?.today_nudges_sent).toBe(2)
+    expect(saved?.today_nudge_cap).toBe(3)
+    expect(saved?.next_window_at).toBe('2026-11-12T13:15:00Z')
+    expect(saved?.study_window_time).toBe('19:45')
+    expect(saved?.windows).toHaveLength(1)
+  })
+
   it('shows the pending choice, blocks duplicate writes, and rolls back on failure', async () => {
     let finish!: (value: null) => void
     api.updateCoachPreferences.mockImplementation(() => new Promise(resolve => { finish = resolve }))

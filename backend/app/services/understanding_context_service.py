@@ -10,13 +10,15 @@ from app.utils.prompt_safety import wrap_untrusted_context
 from app.services.context_presentation import learner_context_view
 
 
-async def understanding_context(db, user_id, query='上次学习的卡点、尝试与结果、近期变化', *, request=None, use_graph=None):
+async def understanding_context(db, user_id, query='上次学习的卡点、尝试与结果、近期变化', *, request=None, use_graph=None, allow_external_models=True):
     pref = await db.get(UnderstandingPreference, user_id)
     if not settings.UNDERSTANDING_ENABLED or not pref or not pref.consume_enabled:
         return {}
     preference_revision = pref.revision
     from app.services.memory_retrieval_service import needs_associative_recall
-    if use_graph is None:
+    if not allow_external_models:
+        use_graph = False
+    elif use_graph is None:
         use_graph = not settings.MEMORY_GRAPH_ON_DEMAND or needs_associative_recall(query)
     if request is None:
         request = await request_for_user(db, user_id, query)
@@ -26,7 +28,7 @@ async def understanding_context(db, user_id, query='上次学习的卡点、尝�
         return {}
     if request is None:
         request = await request_for_user(db, user_id, query)
-    if settings.MEMORY_SEMANTIC_ENABLED:
+    if allow_external_models and settings.MEMORY_SEMANTIC_ENABLED:
         from app.services.memory_retrieval_service import semantic_candidates
         semantic, semantic_status = await semantic_candidates(db, user_id, request,
             kinds=("experience",), limit=12)

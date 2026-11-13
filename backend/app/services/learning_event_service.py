@@ -227,6 +227,12 @@ async def record_learning_event(
     # This happens before the caller commits, so the event and outbox cannot
     # become durable independently.
     await _ensure_projection_outbox(db, event)
+    # Routine study times are learned from recent activity. When new study
+    # evidence arrives, wake the worker to recompute its persisted schedule;
+    # otherwise the UI can show an earlier time than the worker actually polls.
+    if normalized_type.startswith(("pomodoro.", "session.", "study.")) or normalized_type in {"task.completed", "task.updated"}:
+        from app.services.coach_proactivity_service import refresh_proactivity_schedule
+        await refresh_proactivity_schedule(db, int(user_id))
     return learning_event_to_dict(event)
 
 

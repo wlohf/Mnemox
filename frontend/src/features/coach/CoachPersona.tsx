@@ -55,7 +55,19 @@ export function CoachPersonaSelector() {
     try {
       const updated = await updateCoachPreferences({ persona_id: id })
       if (!updated) throw new Error(tr('切换教练性格失败，请重试。'))
-      qc.setQueryData(qk.coachPreferences, updated)
+      // PATCH returns stored preferences, not calculated reminder state.
+      // Preserve the latter until the next GET recomputes it.
+      qc.setQueryData(qk.coachPreferences, (previous: typeof updated | undefined) => ({
+        ...previous, ...updated,
+        today_nudges_sent: previous?.today_nudges_sent,
+        today_nudge_cap: previous?.today_nudge_cap,
+        ai_model_call_cap: previous?.ai_model_call_cap,
+        next_window_at: previous?.next_window_at,
+        windows: previous?.windows,
+        study_window_time: previous?.study_window_time,
+        study_window_default: previous?.study_window_default,
+        dependency_notice_due: previous?.dependency_notice_due,
+      }))
       qc.setQueriesData<CoachPersona[]>({ queryKey: qk.coachPersonas },
         items => items?.map(item => ({ ...item, active: item.id === id })))
       const name = query.data?.find(item => item.id === id)?.name ?? ''

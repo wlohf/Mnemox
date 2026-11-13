@@ -195,6 +195,20 @@ async def evaluate_coach(
             "payload": {},
         }
 
+    # Source and channel fields in this public endpoint are user-controlled.
+    # A reactive chat event is exempt from automatic nudge quotas only if it
+    # refers to a conversation owned by the authenticated user.
+    from app.models.chat import ChatConversation
+    conversation_id = (event.get("payload") or {}).get("conversation_id")
+    verified_chat = bool(
+        event.get("source") == "chat"
+        and str(event.get("event_type") or "").startswith("chat.")
+        and type(conversation_id) is int
+        and await db.scalar(select(ChatConversation.id).where(
+            ChatConversation.id == conversation_id,
+            ChatConversation.user_id == user_id,
+        ))
+    )
     try:
         return await evaluate_coach_event(
             db,
@@ -202,6 +216,7 @@ async def evaluate_coach(
             event,
             include_recent_notes=body.include_recent_notes,
             include_memories=body.include_memories,
+            explicit_chat=verified_chat,
         )
     except ValueError as exc:
         raise HTTPException(status_code=500, detail=redact_sensitive_text(exc)) from exc

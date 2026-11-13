@@ -265,7 +265,8 @@ class CoachKernelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(created["nudge"]["suggested_action"]["task_type"], "prerequisite_gap")
         self.assertIn("先补", created["nudge"]["title"])
         self.assertEqual(repeated["status"], "skipped")
-        self.assertEqual(repeated["reason"], "event_already_nudged")
+        self.assertEqual(repeated["reason"], "skill_concept_cooldown")
+        self.assertNotEqual(created["event"]["id"], repeated["event"]["id"])
         async with self.sessionmaker() as session:
             rows = (
                 await session.scalars(select(CoachNudge).where(CoachNudge.user_id == user_id))
@@ -529,7 +530,7 @@ class CoachKernelTests(unittest.IsolatedAsyncioTestCase):
 
     def test_policy_respects_cooldown_daily_cap_and_disabled_skill(self):
         event = {"event_type": "pomodoro.interrupted", "source": "pomodoro", "severity": "info", "payload": {}}
-        prefs = default_coach_preferences()
+        prefs = ({**default_coach_preferences(), "proactive_enabled": True, "proactivity_level": "medium"})
         snapshot = {
             "generated_at": datetime.now().isoformat(),
             "review": {"due_review_count": 0},
@@ -569,7 +570,7 @@ class CoachKernelTests(unittest.IsolatedAsyncioTestCase):
             "severity": "info",
             "payload": {"task_type": "prerequisite_gap", "score": 0.42},
         }
-        proactive_blocked = evaluate_coach_policy(learning_event, snapshot, prefs, [])
+        proactive_blocked = evaluate_coach_policy(learning_event, snapshot, {**prefs, "proactive_enabled": False, "proactivity_level": "quiet"}, [])
         self.assertFalse(proactive_blocked["should_intervene"])
         self.assertEqual(proactive_blocked["reason"], "proactive_disabled")
 
@@ -593,7 +594,7 @@ class CoachKernelTests(unittest.IsolatedAsyncioTestCase):
             "coach": {"today_nudge_count": 0, "last_nudge_at": None},
         }
         event = {"event_type": "pomodoro.interrupted", "source": "pomodoro", "severity": "info", "payload": {}}
-        prefs = default_coach_preferences()
+        prefs = ({**default_coach_preferences(), "proactive_enabled": True, "proactivity_level": "medium"})
 
         snoozed = evaluate_coach_policy(
             event,
@@ -669,7 +670,7 @@ class CoachKernelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.route, "/pomodoro")
 
     def test_phase2_policy_routes_emotional_and_planning_events(self):
-        prefs = default_coach_preferences()
+        prefs = ({**default_coach_preferences(), "proactive_enabled": True, "proactivity_level": "medium"})
         snapshot = {
             "generated_at": datetime.now().isoformat(),
             "date": date.today().isoformat(),
@@ -1069,7 +1070,7 @@ class CoachKernelTests(unittest.IsolatedAsyncioTestCase):
             "risk_flags": {},
             "coach": {"today_nudge_count": 0, "last_nudge_at": None},
         }
-        prefs = default_coach_preferences()
+        prefs = ({**default_coach_preferences(), "proactive_enabled": True, "proactivity_level": "medium"})
         skill_stats = [
             {
                 "skill_id": "restart_after_interruption",
@@ -1127,7 +1128,7 @@ class CoachKernelTests(unittest.IsolatedAsyncioTestCase):
                 "risk_flags": {},
                 "coach": {"today_nudge_count": 0, "last_nudge_at": None},
             },
-            default_coach_preferences(),
+            ({**default_coach_preferences(), "proactive_enabled": True, "proactivity_level": "medium"}),
             [],
             skill_stats,
         )

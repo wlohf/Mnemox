@@ -19,7 +19,7 @@ from app.services.coach_proactivity_service import (
     proactive_policy_context, preference_status,
 )
 from app.services.coach_policy_engine import evaluate_coach_policy
-from app.services.coach_preference_service import get_or_create_coach_preferences, update_coach_preferences
+from app.services.coach_preference_service import get_or_create_coach_preferences, update_coach_preferences, coach_preferences_to_dict
 from app.services.coach_action_service import create_coach_nudge
 from app.services.coach_skills.base import CoachSkillResult
 
@@ -266,3 +266,460 @@ async def test_onboarding_claim_does_not_overwrite_a_concurrent_quiet_choice(db,
     result=await router.complete_proactivity_onboarding(db=db,current_user=await db.get(User,1))
     assert result['proactivity_level'] == 'quiet'
     assert result['proactivity_onboarded'] is True
+
+@pytest.mark.parametrize('local_day,study_minutes', [
+    (date(2026, 3, 8), 150),   # New York spring-forward gap, 02:30 absent
+    (date(2026, 11, 1), 90),   # New York fall-back fold, 01:30 twice
+])
+def test_dst_windows_have_real_positive_duration(local_day, study_minutes):
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    windows = routine_windows(1, local_day, 'America/New_York', 'medium', study_minutes)
+    study = next(w for w in windows if 'study' in w['kinds'])
+    assert 10 <= (study['end'] - study['wake']).total_seconds() / 60 <= 30
+    local_wake = study['wake'].replace(tzinfo=timezone.utc).astimezone(ZoneInfo('America/New_York'))
+    if local_day.month == 3:
+        assert local_wake.hour == 3
+    else:
+        assert local_wake.fold == 0
+
+
+@pytest.mark.asyncio
+async def test_schedule_includes_previous_local_day_after_midnight(monkeypatch):
+    import app.services.coach_proactivity_service as service
+    async def fixed_study(*_args):
+        return 23 * 60 + 55, False
+    monkeypatch.setattr(service, 'study_window_minutes', fixed_study)
+    for user_id in range(1, 100):
+        previous = routine_windows(user_id, date(2026, 11, 12), 'UTC', 'medium', 23*60+55)
+        study = next(w for w in previous if 'study' in w['kinds'])
+        if study['wake'].date() == date(2026, 11, 13):
+            now = study['wake'] + timedelta(minutes=1)
+            result = await schedule_context(None, user_id, {
+                'time_zone': 'UTC', 'proactive_enabled': True, 'proactivity_level': 'medium',
+            }, now)
+            assert result['current']['id'] == study['id']
+            break
+    else:
+        pytest.fail('Could not find deterministic cross-midnight jitter')
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cycle_name', [
+    'run_proactive_learning_cycle', 'run_proactive_review_debt_cycle',
+])
+async def test_no_memory_provider_retrieval_when_ai_judgement_disabled(db, monkeypatch, cycle_name):
+    import app.services.coach_runtime_service as runtime
+    db.add(CoachPreference(user_id=1, enabled=True, proactive_enabled=True,
+                           proactivity_level='medium', ai_judgement_enabled=False))
+    await db.flush()
+    calls = []
+
+    async def snapshot(_db, _user_id, **kwargs):
+        calls.append(kwargs)
+        assert kwargs['include_memories'] is False
+        return {'review': {'due_review_count': 0}, 'date': '2026-11-11'}
+
+    monkeypatch.setattr(runtime, 'build_learning_snapshot', snapshot)
+    result = await getattr(runtime, cycle_name)(db, 1, now=NOW)
+    assert calls and result['status'] == 'skipped'
+
+@pytest.mark.asyncio
+async def test_evening_review_dedup_uses_user_local_day(db):
+    from app.models.notification import UserNotification
+    # At 18:00Z the local day in Shanghai is already the next day.
+    sent = datetime(2026, 11, 11, 11, 0)  # Shanghai 19:00
+    db.add(UserNotification(user_id=1, kind='review', priority='normal',
+                            title='Review', body='Review now',
+                            dedupe_key='review_reminder:2026-11-11', created_at=sent))
+    await db.flush()
+    recent = await proactive_policy_context(db, 1, datetime(2026, 11, 11, 11, 25),
+                                            time_zone='Asia/Shanghai')
+    assert recent['recent_f11'] is True  # Exactly the product's last-hour rule
+    same_day_late = await proactive_policy_context(db, 1, datetime(2026, 11, 11, 14, 30),
+                                                   time_zone='Asia/Shanghai')
+    assert same_day_late['recent_f11'] is False  # Not an all-day ban
+    next_day = await proactive_policy_context(db, 1, datetime(2026, 11, 11, 17, 0),
+                                              time_zone='Asia/Shanghai')
+    assert next_day['recent_f11'] is False
+
+
+def test_explicit_quiet_blocks_legacy_focus_reminders_but_not_chat_reply():
+    from app.services.coach_policy_engine import default_coach_preferences
+    prefs = {**default_coach_preferences(), 'proactivity_level': 'quiet',
+             'proactive_enabled': False, 'proactivity_onboarded': True}
+    snapshot = {'generated_at': '2026-11-11T12:00:00+00:00',
+                'coach': {'today_nudge_count': 0, 'last_nudge_at': None},
+                'review': {'due_review_count': 0}, 'risk_flags': {}}
+    for event_type in ('pomodoro.completed', 'pomodoro.interrupted'):
+        result = evaluate_coach_policy({'event_type': event_type, 'source': 'pomodoro',
+                                        'severity': 'info', 'payload': {}},
+                                       snapshot, prefs, [])
+        assert result['should_intervene'] is False
+        assert result['reason'] == 'proactive_disabled'
+    conversational = evaluate_coach_policy({'event_type': 'chat.low_motivation_detected',
+                                             'source': 'chat', 'severity': 'info',
+                                             'payload': {}}, snapshot, prefs, [])
+    assert conversational['reason'] != 'proactive_disabled'
+
+@pytest.mark.asyncio
+async def test_new_study_event_recomputes_persisted_worker_next_window(db, monkeypatch):
+    from app.services.learning_event_service import record_learning_event
+    from app.services import coach_proactivity_service
+    observed_now = NOW.replace(hour=15)
+    monkeypatch.setattr(coach_proactivity_service, 'utc_now_db', lambda: observed_now)
+    cached = NOW + timedelta(days=1)
+    row = CoachPreference(user_id=1, enabled=True, proactive_enabled=True,
+                          proactivity_level='medium', proactive_next_evaluate_at=cached)
+    db.add(row)
+    await db.flush()
+    await record_learning_event(db, 1, 'pomodoro.completed', source='pomodoro_router',
+                                payload={'minutes': 25}, dedupe_key='schedule-test:pomodoro:1',
+                                occurred_at=NOW)
+    await db.refresh(row)
+    expected = await schedule_context(db, 1, coach_preferences_to_dict(row), observed_now)
+    assert row.proactive_next_evaluate_at == expected['next']
+    assert row.proactive_next_evaluate_at != cached
+
+@pytest.mark.asyncio
+async def test_legacy_focus_evaluation_never_retrieves_memories_in_zero_ai_mode(db, monkeypatch):
+    import app.services.coach_runtime_service as runtime
+    from app.services.coach_policy_engine import default_coach_preferences
+    calls = []
+
+    async def snapshot(_db, _user_id, **kwargs):
+        calls.append(kwargs)
+        assert kwargs['include_memories'] is False
+        return {'generated_at': '2026-11-11T12:00:00Z',
+                'review': {'due_review_count': 0}, 'risk_flags': {}, 'coach': {}}
+
+    monkeypatch.setattr(runtime, 'build_learning_snapshot', snapshot)
+    prefs = {**default_coach_preferences(), 'proactivity_level': 'quiet',
+             'proactive_enabled': False, 'ai_judgement_enabled': False}
+    event = {'event_type': 'pomodoro.completed', 'source': 'pomodoro',
+             'severity': 'info', 'payload': {}}
+    result = await runtime.evaluate_coach_event(db, 1, event, preferences=prefs)
+    assert calls and result['nudge'] is None
+    assert result['policy']['reason'] == 'proactive_disabled'
+
+@pytest.mark.asyncio
+async def test_medium_zero_ai_does_not_enter_semantic_coach_context(db, monkeypatch):
+    from unittest.mock import AsyncMock
+    import app.services.coach_runtime_service as runtime
+    from app.services.coach_policy_engine import default_coach_preferences
+    semantic = AsyncMock(side_effect=AssertionError('context retrieval must be skipped'))
+    monkeypatch.setattr(runtime, 'retrieve_coach_context', semantic)
+    monkeypatch.setattr(runtime, 'create_coach_nudge', AsyncMock(return_value=None))
+
+    async def snapshot(*_args, **kwargs):
+        assert kwargs['include_memories'] is False
+        return {'generated_at': '2026-11-11T12:00:00Z',
+                'review': {'due_review_count': 0}, 'risk_flags': {},
+                'coach': {'today_nudge_count': 0, 'last_nudge_at': None}}
+
+    monkeypatch.setattr(runtime, 'build_learning_snapshot', snapshot)
+    prefs = {**default_coach_preferences(), 'proactivity_level': 'medium',
+             'proactive_enabled': True, 'ai_judgement_enabled': False}
+    event = {'event_type': 'pomodoro.interrupted', 'source': 'pomodoro',
+             'severity': 'info', 'payload': {'task_name': 'Math'}}
+    await runtime.evaluate_coach_event(db, 1, event, preferences=prefs)
+    semantic.assert_not_awaited()
+
+@pytest.mark.asyncio
+async def test_zero_ai_status_exposes_zero_model_budget(db):
+    prefs = {'proactive_enabled': True, 'proactivity_level': 'medium',
+             'ai_judgement_enabled': False, 'time_zone': 'UTC'}
+    status = await preference_status(db, 1, prefs, NOW)
+    assert status['today_nudge_cap'] == 3
+    assert status['ai_model_call_cap'] == 0
+
+@pytest.mark.asyncio
+async def test_real_snapshot_with_understanding_disabled_ai_never_reaches_model_boundary(db, monkeypatch):
+    """Exercise real SQL snapshot + enabled understanding, not a stub snapshot."""
+    import socket
+    from unittest.mock import AsyncMock
+    from app.models.understanding import UnderstandingPreference
+    from app.services import coach_runtime_service
+    from app.services.memory_embedding_service import ChromaMemoryIndex
+    from app.config import settings
+
+    # No accidental TCP connections, including from newly introduced providers.
+    original_connect = socket.socket.connect
+    def deny_tcp(sock, address):
+        if sock.family in (socket.AF_INET, socket.AF_INET6):
+            raise AssertionError('zero-model test attempted a TCP connection')
+        return original_connect(sock, address)
+    monkeypatch.setattr(socket.socket, 'connect', deny_tcp)
+    db.add(CoachPreference(user_id=1, enabled=True, proactive_enabled=True,
+                           proactivity_level='medium', ai_judgement_enabled=False))
+    db.add(UnderstandingPreference(user_id=1, consume_enabled=True,
+                                  analysis_enabled=False, graph_enabled=True))
+    await db.flush()
+    calls = []
+    class Model:
+        def get_text_embedding(self, text):
+            calls.append(text)
+            return [0.0, 1.0]
+    class Collection:
+        def query(self, **kwargs):
+            return {'metadatas': [[]], 'distances': [[]]}
+    index = ChromaMemoryIndex()
+    index._model = Model()
+    index._collection = Collection()
+    index._fingerprint = 'offline-test'
+    monkeypatch.setattr(index, '_ready', AsyncMock())
+    monkeypatch.setattr('app.services.memory_embedding_service.get_memory_index', lambda: index)
+    monkeypatch.setattr(settings, 'MEMORY_SEMANTIC_ENABLED', True)
+    monkeypatch.setattr(settings, 'UNDERSTANDING_ENABLED', True)
+    monkeypatch.setattr(coach_runtime_service, 'list_learning_recommendations',
+                        AsyncMock(return_value={'items': []}))
+    result = await coach_runtime_service.run_proactive_learning_cycle(db, 1, now=NOW)
+    assert result['reason'] == 'no_high_value_learning_candidate'
+    assert calls == []
+    # SQL-only understanding still returns the user's provisional context.
+    from app.services.learning_snapshot_service import build_learning_snapshot
+    snapshot = await build_learning_snapshot(db, 1, now=NOW,
+            include_memories=False, allow_external_models=False)
+    assert 'continuous_memory' in snapshot['understanding']
+    assert 'tasks' in snapshot and 'review' in snapshot
+
+@pytest.mark.asyncio
+async def test_mixed_automatic_sources_share_one_cooldown_window_and_api_count(db, monkeypatch):
+    """Original counterexample: three focus prompts then worker = four nudges."""
+    from unittest.mock import AsyncMock
+    from sqlalchemy import func, select
+    from app.models.notification import UserNotification
+    from app.services.coach_event_service import record_coach_event
+    from app.services.coach_runtime_service import evaluate_coach_event, run_proactive_learning_cycle
+    import app.services.coach_runtime_service as runtime
+    from app.services.learning_snapshot_service import build_learning_snapshot
+
+    db.add(CoachPreference(user_id=1, enabled=True, proactive_enabled=True,
+        proactivity_level='medium', ai_judgement_enabled=False,
+        max_nudges_per_day=3, min_minutes_between_nudges=0, time_zone='UTC'))
+    await db.flush()
+    prefs = await get_or_create_coach_preferences(db, 1)
+    observed = []
+    for index in range(3):
+        event = await record_coach_event(db, 1, 'pomodoro.interrupted', 'pomodoro',
+            {'task_name': 'Math', 'pomodoro_id': index},
+            dedupe_key=f'mixed-focus:{index}', occurred_at=NOW)
+        snap = await build_learning_snapshot(db, 1, now=NOW, include_memories=False,
+                                              allow_external_models=False)
+        result = await evaluate_coach_event(db, 1, event, preferences=prefs, snapshot=snap)
+        observed.append(result)
+    assert sum(bool(item['nudge']) for item in observed) == 1
+    assert observed[1]['policy']['reason'] in ('skill_concept_cooldown', 'window_cap_reached')
+    before = await preference_status(db, 1, prefs, NOW)
+    assert (before['today_nudges_sent'], before['today_nudge_cap']) == (1, 3)
+    monkeypatch.setattr(runtime, 'list_learning_recommendations', AsyncMock(return_value={
+        'items': [{'concept_id': 991, 'concept_name': 'Concurrency',
+            'task_type': 'targeted_practice', 'score': 0.6,
+            'reason': 'weak evidence', 'suggested_action': 'practice'}]}))
+    worker_result = await run_proactive_learning_cycle(db, 1, now=NOW)
+    assert worker_result['nudge'] is None
+    assert worker_result['reason'] == 'window_cap_reached'
+    assert await db.scalar(select(func.count(CoachNudge.id)).where(CoachNudge.user_id == 1)) == 1
+    assert await db.scalar(select(func.count(UserNotification.id)).where(
+        UserNotification.user_id == 1, UserNotification.kind == 'coach')) == 1
+
+
+@pytest.mark.asyncio
+async def test_f11_is_outside_automatic_nudge_quota(db):
+    from app.models.notification import UserNotification
+    db.add(CoachPreference(user_id=1, enabled=True, proactive_enabled=True,
+        proactivity_level='medium', ai_judgement_enabled=False, time_zone='UTC'))
+    db.add(UserNotification(user_id=1, kind='review', priority='normal', title='Review',
+        body='Review', dedupe_key='review_reminder:2026-11-11', created_at=NOW))
+    await db.flush()
+    status = await preference_status(db, 1, await get_or_create_coach_preferences(db, 1), NOW)
+    assert status['today_nudges_sent'] == 0
+    assert status['today_nudge_cap'] == 3
+
+
+@pytest.mark.asyncio
+async def test_reevaluated_same_kind_after_study_time_drift_is_not_claimed(db, monkeypatch):
+    from app.models.agent import AgentJob
+    from app.services.agent_runtime_worker import AgentRuntimeWorker
+    from app.services import coach_proactivity_service
+    current = datetime(2026, 11, 11, 19, 15)
+    db.add(CoachPreference(user_id=1, enabled=True, proactive_enabled=True,
+        proactivity_level='medium', ai_judgement_enabled=False,
+        proactive_next_evaluate_at=current, time_zone='UTC'))
+    db.add(AgentJob(id='j_same_kind_test', user_id=1, agent='runtime',
+        task='proactive_learning', status='skipped',
+        scenario='proactive_learning_v1', run_key='proactive-learning:2026-11-11:1135',
+        payload={'window_kinds': ['study'], 'window_id': '2026-11-11:1135'}))
+    await db.commit()
+    async def fixed_study(*_args):
+        return 1140, False
+    monkeypatch.setattr(coach_proactivity_service, 'study_window_minutes', fixed_study)
+    engine = db.bind
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    result = await AgentRuntimeWorker(factory)._run_user(1, current)
+    assert not result['claimed'] and not result['nudge_created']
+    await db.refresh(await db.get(CoachPreference, 1))
+    assert (await db.get(CoachPreference, 1)).proactive_next_evaluate_at > current
+
+
+@pytest.mark.asyncio
+async def test_public_source_spoof_cannot_bypass_quiet_and_verified_chat_can(db):
+    from app.models.chat import ChatConversation
+    from app.routers.coach import evaluate_coach, CoachEvaluateRequest, CoachEventCreateRequest
+    user = await db.get(User, 1)
+    db.add(CoachPreference(user_id=1, enabled=True, proactive_enabled=False,
+        proactivity_level='quiet', ai_judgement_enabled=False))
+    await db.flush()
+    spoof = await evaluate_coach(body=CoachEvaluateRequest(event=CoachEventCreateRequest(
+        event_type='chat.low_motivation_detected', source='chat', payload={'text':'Hard'})),
+        db=db, current_user=user)
+    assert spoof['nudge'] is None
+    assert spoof['policy']['reason'] == 'proactive_disabled'
+    conversation = ChatConversation(user_id=1, title='Real chat')
+    db.add(conversation)
+    await db.flush()
+    real = await evaluate_coach(body=CoachEvaluateRequest(event=CoachEventCreateRequest(
+        event_type='chat.low_motivation_detected', source='chat',
+        payload={'text':'Hard', 'conversation_id':conversation.id})),
+        db=db, current_user=user)
+    assert real['policy']['reason'] != 'proactive_disabled'
+
+@pytest.mark.asyncio
+async def test_real_start_task_session_replans_worker_and_does_not_repeat_claim(db, monkeypatch):
+    """Original 19:14->17:05 missed-scan reproduction using the real service."""
+    from unittest.mock import AsyncMock
+    from app.models.session import StudySession
+    from app.models.goal import Goal, Task
+    from app.models.agent import AgentJob
+    from app.services.study_session_service import start_task_session
+    from app.services.agent_runtime_worker import AgentRuntimeWorker
+    from app.services import coach_proactivity_service
+    from app.services.coach_proactivity_service import refresh_proactivity_schedule
+    from app.utils.utc import to_db_utc
+    from sqlalchemy import select, func
+
+    today = datetime(2026, 11, 13, 12, 55)
+    db.add(CoachPreference(user_id=1, enabled=True, proactive_enabled=True,
+        proactivity_level='medium', ai_judgement_enabled=False, time_zone='UTC',
+        proactive_next_evaluate_at=today.replace(hour=19, minute=14)))
+    db.add(StudySession(user_id=1, started_at=today - timedelta(days=1) +
+        timedelta(hours=6, minutes=35), ended_at=today - timedelta(days=1) +
+        timedelta(hours=7, minutes=5)))
+    goal = Goal(user_id=1, title='Study schedule')
+    db.add(goal)
+    await db.flush()
+    task = Task(goal_id=goal.id, title='Learn Agent', status='pending')
+    db.add(task)
+    await db.commit()
+    old_next = today.replace(hour=19, minute=14)
+    await start_task_session(db, 1, task.id, now=today.replace(hour=15, minute=30))
+    await db.commit()
+    row = await db.get(CoachPreference, 1, populate_existing=True)
+    api = await preference_status(db, 1, coach_preferences_to_dict(row),
+                                  today.replace(hour=15, minute=35))
+    from datetime import timezone
+    saved = row.proactive_next_evaluate_at
+    assert saved != old_next
+    assert to_db_utc(datetime.fromisoformat(api['next_window_at'].replace('Z','+00:00'))) == saved
+    assert saved.hour == 17
+    factory = async_sessionmaker(db.bind, expire_on_commit=False)
+    worker = AgentRuntimeWorker(factory)
+    monkeypatch.setattr('app.services.review_reminders.run_review_reminder_cycle', AsyncMock())
+    first = await worker.run_once(now=today.replace(hour=17,minute=25))
+    assert first['scanned'] == 1 and first['failed'] == 0
+    rows = (await db.scalars(select(AgentJob).where(AgentJob.user_id == 1,
+        AgentJob.run_key.like('proactive-learning:%')))).all()
+    assert len(rows) == 1 and 'study' in (rows[0].payload or {}).get('window_kinds', [])
+    # Same study kind moves slightly but must not be claimed twice that day.
+    async def shifted_study(*_args):
+        return 17*60 + 6, False
+    monkeypatch.setattr(coach_proactivity_service, 'study_window_minutes', shifted_study)
+    await refresh_proactivity_schedule(db, 1, now=today.replace(hour=17, minute=26))
+    await db.commit()
+    again = await worker.run_once(now=today.replace(hour=17, minute=27))
+    assert again['scanned'] == 0
+    assert await db.scalar(select(func.count(AgentJob.id)).where(
+        AgentJob.user_id == 1, AgentJob.run_key.like('proactive-learning:%'))) == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_worker_window_retries_without_consuming_success_claim(db, monkeypatch):
+    from unittest.mock import AsyncMock
+    import app.services.coach_runtime_service as runtime
+    from app.services.agent_runtime_worker import AgentRuntimeWorker
+    from app.models.agent import AgentJob
+    from sqlalchemy import select, func
+    db.add(CoachPreference(user_id=1, enabled=True, proactive_enabled=True,
+        proactivity_level='medium', ai_judgement_enabled=False,
+        time_zone='UTC', proactive_next_evaluate_at=None))
+    await db.commit()
+    attempts = 0
+    async def recommendations(*_args, **_kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError('synthetic local recommendation failure')
+        return {'items': []}
+    monkeypatch.setattr(runtime, 'list_learning_recommendations', recommendations)
+    monkeypatch.setattr('app.services.review_reminders.run_review_reminder_cycle', AsyncMock())
+    worker = AgentRuntimeWorker(async_sessionmaker(db.bind, expire_on_commit=False),
+                                retry_interval_seconds=60)
+    result1 = await worker.run_once(now=NOW)
+    assert result1['failed'] == 1
+    result2 = await worker.run_once(now=NOW + timedelta(minutes=1))
+    assert result2['failed'] == 0 and result2['scanned'] == 1
+    assert attempts == 2
+    assert await db.scalar(select(func.count(AgentJob.id)).where(
+        AgentJob.user_id == 1, AgentJob.run_key.like('proactive-learning:2026-11-11:%'))) == 1
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('with_candidate', [False, True])
+async def test_f11_evening_window_blocks_review_in_both_learning_branches(db, monkeypatch, with_candidate):
+    from unittest.mock import AsyncMock
+    from app.models.notification import UserNotification
+    from app.services import coach_runtime_service as runtime
+    now = NOW.replace(hour=21, minute=55)
+    db.add(CoachPreference(user_id=1, enabled=True, proactive_enabled=True,
+        proactivity_level='medium', ai_judgement_enabled=False,
+        proactivity_onboarded=True, time_zone='UTC', max_nudges_per_day=3))
+    db.add(UserNotification(user_id=1, kind='review', priority='normal',
+        title='F11', body='Time to review',
+        dedupe_key='review_reminder:2026-11-11', created_at=now - timedelta(minutes=25)))
+    await db.flush()
+    snapshot = {'generated_at': now.isoformat()+'Z', 'date': str(now.date()),
+        'review': {'due_review_count': 6}, 'coach': {}, 'tasks': {},
+        'daily_plan': {}, 'risk_flags': {}, 'learning': {}}
+    monkeypatch.setattr(runtime, 'build_learning_snapshot', AsyncMock(return_value=snapshot))
+    candidate = [{'task_type':'review_due','concept_id':888,'concept_name':'Recall',
+        'score':0.64,'reason':'review evidence','suggested_action':'recall'}] if with_candidate else []
+    monkeypatch.setattr(runtime, 'list_learning_recommendations',
+                        AsyncMock(return_value={'items': candidate}))
+    result = await runtime.run_proactive_learning_cycle(db, 1, now=now)
+    assert result['nudge'] is None
+    assert result['reason'] == 'recent_review_reminder'
+    assert result['event']['payload']['evening_window'] is True
+    assert result['event']['payload']['window_key'] == f'{now.date()}:1290'
+
+
+@pytest.mark.asyncio
+async def test_final_localized_copy_dedup_applies_across_automatic_skills(db):
+    from app.models.notification import UserNotification
+    from sqlalchemy import select, func
+    from app.services.coach_action_service import create_coach_nudge
+    from app.services.coach_skills.base import CoachSkillResult
+    from app.utils.utc import to_utc_iso
+    words = '今天花十分钟回顾上次的知识点。'
+    result = CoachSkillResult(title='复习建议', body=words,
+        suggested_action={'type':'route','route':'/today','label':'查看'},route='/today')
+    params = {'channel':'in_app_nudge','reason':'policy_allowed','priority':'medium'}
+    first = await create_coach_nudge(db, 1, event_id=None, skill_id='skill_one',
+        policy={**params, 'proactive': {'source':'automatic','now':to_utc_iso(NOW),
+        'recent_nudges': []}}, result=result)
+    assert first is not None
+    second_policy = {**params,'proactive': {'source':'automatic','now':to_utc_iso(NOW),
+        'recent_nudges': [{'body':first['body'],'created_at':to_utc_iso(NOW)}]}}
+    second = await create_coach_nudge(db, 1, event_id=None, skill_id='skill_two',
+        policy=second_policy, result=result)
+    assert second is None and second_policy['reason'] == 'duplicate_content'
+    assert await db.scalar(select(func.count(CoachNudge.id)).where(CoachNudge.user_id == 1)) == 1
+    assert await db.scalar(select(func.count(UserNotification.id)).where(
+        UserNotification.user_id == 1, UserNotification.kind=='coach')) == 1

@@ -203,10 +203,15 @@ class AgentRuntimeWorker:
         """Claim and evaluate one user under the preference-row lock."""
 
         async with self._session_factory() as session:
+            # All preference writers follow User -> CoachPreference lock order.
+            # This must precede SELECT FOR UPDATE (including skip_locked).
+            from app.utils.mutation_lock import lock_user_mutation
+            await lock_user_mutation(session, user_id)
             preference = await session.scalar(
                 select(CoachPreference)
                 .where(CoachPreference.user_id == user_id)
                 .with_for_update(skip_locked=True)
+                .execution_options(populate_existing=True)
             )
             if preference is None or not preference.enabled or not preference.proactive_enabled:
                 return {"claimed": False, "nudge_created": False}
@@ -237,6 +242,12 @@ class AgentRuntimeWorker:
                     "quiet_until": quiet_until,
                 }
 
+            from app.services.coach_proactivity_service import window_already_evaluated
+            if await window_already_evaluated(session, user_id, schedule["current"]):
+                preference.proactive_next_evaluate_at = schedule["next"] or now + timedelta(days=1)
+                await session.commit()
+                return {"claimed": False, "nudge_created": False}
+
             # Atomic compare-and-set protects SQLite too, whose FOR UPDATE is a no-op.
             from sqlalchemy import update
             previous_next = preference.proactive_next_evaluate_at
@@ -259,7 +270,8 @@ class AgentRuntimeWorker:
                 attempt_count=int(preference.proactive_failure_count or 0) + 1,
                 scheduled_for=now,
                 started_at=now,
-                payload={"automatic_write": False},
+                payload={"automatic_write": False, "window_kinds": list(schedule["current"]["kinds"]),
+                         "window_id": schedule["current"]["id"]},
             )
             session.add(job)
             await session.flush()
@@ -321,6 +333,8 @@ class AgentRuntimeWorker:
 
         try:
             async with self._session_factory() as session:
+                from app.utils.mutation_lock import lock_user_mutation
+                await lock_user_mutation(session, user_id)
                 preference = await session.scalar(
                     select(CoachPreference)
                     .where(CoachPreference.user_id == user_id)

@@ -146,6 +146,8 @@ async def start_task_session(
     await db.flush()
     await db.refresh(session)
     await db.refresh(task)
+    from app.services.coach_proactivity_service import refresh_proactivity_schedule
+    await refresh_proactivity_schedule(db, user_id, now=current)
     return session, task, ended_info
 
 

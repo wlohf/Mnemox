@@ -54,6 +54,20 @@ async def study_window_minutes(db, user_id: int, now: datetime, zone: str) -> tu
     return (int(statistics.median(minutes)) - 30) % 1440, False
 
 
+def _resolve_local_wall_time(value: datetime, zone: str) -> datetime:
+    """Resolve a local wall time deterministically through DST gaps/folds.
+
+    During a spring-forward gap, shift the nonexistent wall time forward by
+    the DST gap. During a fall-back fold, use the first occurrence (fold=0).
+    """
+    tz = ZoneInfo(zone)
+    candidate = value.replace(tzinfo=tz, fold=0)
+    roundtrip = to_utc(candidate).astimezone(tz)
+    if roundtrip.replace(tzinfo=None) != value:
+        return roundtrip
+    return candidate
+
+
 def routine_windows(user_id: int, local_day, zone: str, level: str, study_minutes: int) -> list[dict]:
     """Stable per-user/day random offset; repeated polling cannot move a window."""
     from datetime import time
@@ -74,10 +88,12 @@ def routine_windows(user_id: int, local_day, zone: str, level: str, study_minute
         minute = point["minute"]
         seed = f"{user_id}:{local_day}:{zone}:{minute}".encode()
         offset = int.from_bytes(hashlib.sha256(seed).digest()[:4], "big") % 21
-        base = datetime.combine(local_day, time(minute // 60, minute % 60), ZoneInfo(zone))
-        wake = to_db_utc(base + timedelta(minutes=offset))
-        # Five-minute worker polling has ten minutes of grace after the latest offset.
-        end = to_db_utc(base + timedelta(minutes=30))
+        wall = datetime.combine(local_day, time(minute // 60, minute % 60))
+        base_utc = to_db_utc(_resolve_local_wall_time(wall, zone))
+        # Jitter and the 30-minute window are elapsed durations in UTC;
+        # applying them as wall-clock arithmetic can invert the bounds on DST.
+        wake = base_utc + timedelta(minutes=offset)
+        end = base_utc + timedelta(minutes=30)
         windows.append({"id": f"{local_day}:{minute}", "time": f"{minute // 60:02}:{minute % 60:02}",
                         "kinds": point["kinds"], "wake": wake, "end": end})
     return windows
@@ -92,7 +108,9 @@ async def schedule_context(db, user_id: int, prefs: dict, now: datetime | None =
     today = routine_windows(user_id, day, zone, level, study)
     upcoming = []
     current_window = None
-    for delta in range(3):
+    # A late study slot can spill into the next civil day. Include yesterday
+    # when looking for a window active just after midnight.
+    for delta in range(-1, 3):
         for window in routine_windows(user_id, day + timedelta(days=delta), zone, level, study):
             if window["wake"] <= current < window["end"]:
                 current_window = window
@@ -108,7 +126,7 @@ def concept_id_for(nudge, event=None):
     return metadata.get("concept_id") or ((event.payload or {}).get("concept_id") if event else None)
 
 
-async def proactive_policy_context(db, user_id: int, now: datetime) -> dict:
+async def proactive_policy_context(db, user_id: int, now: datetime, *, time_zone: str = "UTC") -> dict:
     rows = (await db.execute(select(CoachNudge, CoachEvent).outerjoin(CoachEvent,
         (CoachEvent.id == CoachNudge.event_id) & (CoachEvent.user_id == user_id)).where(
             CoachNudge.user_id == user_id, CoachNudge.created_at >= now - timedelta(days=14),
@@ -116,8 +134,8 @@ async def proactive_policy_context(db, user_id: int, now: datetime) -> dict:
     nudges = [{"skill_id": n.skill_id, "concept_id": concept_id_for(n, e), "body": n.body,
                "created_at": to_utc_iso(n.created_at),
                "window_key": ((n.explainability or {}).get("proactive") or {}).get("window_key"),
-               "proactive": bool(((n.explainability or {}).get("proactive") or {}).get("source") == "agent_runtime"
-                                  or (e and e.source == "agent_runtime"))} for n, e in rows]
+               "proactive": bool(((n.explainability or {}).get("proactive") or {}).get("source") in {"agent_runtime", "automatic"}
+                                  or (e and e.source != "chat") or (not e and n.channel != "chat_inline"))} for n, e in rows]
     feedback = []
     events = (await db.scalars(select(LearningEvent).where(LearningEvent.user_id == user_id,
         LearningEvent.source == "coach", LearningEvent.timestamp >= now - timedelta(days=14),
@@ -154,12 +172,59 @@ async def preference_status(db, user_id: int, prefs: dict, now: datetime | None 
     current = to_db_utc(now) if now else utc_now_db()
     schedule = await schedule_context(db, user_id, prefs, current)
     _, start, end = local_day_utc_bounds(current, time_zone=prefs.get("time_zone"))
-    context = await proactive_policy_context(db, user_id, current)
+    context = await proactive_policy_context(db, user_id, current, time_zone=prefs.get("time_zone") or "UTC")
     count = sum(1 for n in context["recent_nudges"] if n["proactive"] and
                 start <= to_db_utc(datetime.fromisoformat(n["created_at"].replace("Z", "+00:00"))) < end)
     return {"today_nudges_sent": count, "today_nudge_cap": nudge_cap(prefs),
-            "ai_model_call_cap": MODEL_CAPS[proactivity_level(prefs)],
+            "ai_model_call_cap": MODEL_CAPS[proactivity_level(prefs)] if prefs.get("ai_judgement_enabled", True) else 0,
             "next_window_at": to_utc_iso(schedule["next"]) if schedule["next"] else None,
             "windows": [{"id": w["id"], "time": w["time"], "kinds": w["kinds"],
                          "scheduled_at": to_utc_iso(w["wake"])} for w in schedule["windows"]],
             "study_window_time": schedule["study_window_time"], "study_window_default": schedule["study_window_default"]}
+
+
+async def window_already_evaluated(db, user_id: int, window: dict) -> bool:
+    """A routine opportunity is one-shot even if new evidence moves its clock.
+
+    An evaluated merged window claims every contained kind for that local day.
+    The AgentJob row is the durable ownership record; no model call is needed.
+    """
+    from app.models.agent import AgentJob
+    day = str(window['id']).split(':', 1)[0]
+    rows = (await db.scalars(select(AgentJob).where(
+        AgentJob.user_id == user_id,
+        AgentJob.scenario == 'proactive_learning_v1',
+        AgentJob.run_key.like(f'proactive-learning:{day}:%'),
+        AgentJob.status.in_(('completed', 'skipped')),
+    ))).all()
+    for job in rows:
+        if job.run_key == f"proactive-learning:{window['id']}":
+            return True
+        if set((job.payload or {}).get('window_kinds') or ()) & set(window['kinds']):
+            return True
+    return False
+
+
+async def refresh_proactivity_schedule(db, user_id: int, *, now: datetime | None = None) -> None:
+    """Persist the same schedule displayed by GET after authoritative evidence writes.
+
+    Caller must hold the user's mutation lock before changing study evidence;
+    taking it again is safe and keeps direct callers serialized as well.
+    """
+    from app.models.coach import CoachPreference
+    from app.utils.mutation_lock import lock_user_mutation
+    from app.services.coach_preference_service import coach_preferences_to_dict
+    await lock_user_mutation(db, user_id)
+    preference = await db.get(CoachPreference, user_id, populate_existing=True)
+    if preference is None or not preference.enabled or not preference.proactive_enabled:
+        return
+    current = to_db_utc(now) if now is not None else utc_now_db()
+    schedule = await schedule_context(db, user_id, coach_preferences_to_dict(preference), current)
+    current_window = schedule['current']
+    if (current_window and
+            not await window_already_evaluated(db, user_id, current_window)):
+        # Due immediately, but never recreate a previously evaluated window.
+        preference.proactive_next_evaluate_at = current
+    else:
+        preference.proactive_next_evaluate_at = schedule['next'] or current + timedelta(days=1)
+    await db.flush()

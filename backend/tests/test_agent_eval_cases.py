@@ -139,7 +139,7 @@ class AgentEvalCasesTests(unittest.IsolatedAsyncioTestCase):
                 result = evaluate_coach_policy(
                     (case.get("input") or {}).get("event") or {},
                     self._policy_snapshot(),
-                    default_coach_preferences(),
+                    {**default_coach_preferences(), **((case.get("input") or {}).get("preferences") or {})},
                     (case.get("input") or {}).get("recent_feedback") or [],
                     self._seeded_policy_stats(case.get("seed") or {}),
                 )

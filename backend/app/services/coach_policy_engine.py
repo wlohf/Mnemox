@@ -93,9 +93,9 @@ def _select_channel(event: dict[str, Any], preferences: dict[str, Any], skill_id
     event_type = str(event.get("event_type") or "")
     source = str(event.get("source") or "")
     requested = str(event.get("channel") or "")
-    if requested:
+    if requested and not event.get("_automated", False):
         channel = requested
-    elif source == "chat" or event_type.startswith("chat."):
+    elif source == "chat" and event_type.startswith("chat.") and not event.get("_automated", False):
         channel = "chat_inline"
     elif source in {"agent", "agent_panel"}:
         channel = "agent_panel"
@@ -210,7 +210,12 @@ def evaluate_coach_policy(
             "requires_confirmation": False,
         }
 
-    if str(event.get("source") or "") == "agent_runtime" and not prefs.get("proactive_enabled", False):
+    # Quiet applies to every unsolicited Coach nudge, not only worker-origin
+    # nudges. The legacy focus-completed event path must obey it too.
+    is_chat_event = (str(event.get("source") or "") == "chat" and
+                     str(event.get("event_type") or "").startswith("chat.") and
+                     not event.get("_automated", False))
+    if not is_chat_event and not prefs.get("proactive_enabled", False):
         return {
             "should_intervene": False,
             "intervention_type": "nudge",
@@ -266,7 +271,7 @@ def evaluate_coach_policy(
         }
 
     channel = _select_channel(event, prefs, skill_id)
-    is_reactive_chat = channel == "chat_inline" or str(event.get("event_type") or "").startswith("chat.")
+    is_reactive_chat = is_chat_event and channel == "chat_inline"
     if channel == "desktop_notification":
         if not prefs.get("desktop_notifications_enabled"):
             channel = "in_app_nudge"
@@ -316,7 +321,7 @@ def evaluate_coach_policy(
                 "requires_confirmation": False,
             }
 
-    is_proactive = str(event.get("source") or "") == "agent_runtime"
+    is_proactive = bool(event.get("_automated", str(event.get("source") or "") != "chat"))
     if is_proactive:
         from app.services.coach_proactivity_service import nudge_cap
         payload = event.get("payload") or {}
@@ -335,7 +340,7 @@ def evaluate_coach_policy(
                 reason = reason or "window_cap_reached"
         if coach_state.get("recent_f11") and payload.get("evening_window") and (skill_id == "review_debt_rescue" or payload.get("task_type") == "review_due"):
             reason = reason or "recent_review_reminder"
-        if int(coach_state.get("today_proactive_count") or 0) >= nudge_cap(prefs):
+        if int(coach_state.get("today_proactive_count", coach_state.get("today_nudge_count")) or 0) >= nudge_cap(prefs):
             reason = "daily_cap_reached"
         if reason:
             return {"should_intervene": False, "intervention_type": "nudge", "priority": priority,
@@ -344,7 +349,9 @@ def evaluate_coach_policy(
 
     today_count = int(coach_state.get("today_nudge_count") or 0)
     max_per_day = max(1, int(prefs.get("max_nudges_per_day") or 3))
-    if not is_proactive and today_count >= max_per_day and priority != "high" and not is_reactive_chat:
+    # Safety/priority classification must not bypass the user's hard daily
+    # budget for unsolicited notifications (including legacy focus nudges).
+    if not is_proactive and today_count >= max_per_day and not is_reactive_chat:
         return {
             "should_intervene": False,
             "intervention_type": "nudge",
