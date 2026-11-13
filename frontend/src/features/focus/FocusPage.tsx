@@ -29,7 +29,7 @@ import { getApiErrorMessage, withAuthQuery } from '../../services/apiClient'
 import { evaluateCoach } from '../../services/coachApi'
 import { usePageChrome } from '../../app/shell/shellStore'
 import { qk } from '../../app/queryClient'
-import { fromLocalDay, localDay } from '../../lib/dates'
+import { fromLocalDay, localDay, parseServerTime } from '../../lib/dates'
 import s from './focus.module.css'
 
 /* Reuse the account-scoped keys from the previous focus page. */
@@ -226,6 +226,11 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
       toast.success('休息结束')
       return
     }
+    if (st.cancelAccidentalStart()) {
+      setStopOpen(false)
+      toast.info(en ? 'Cancelled accidental start (not recorded)' : '已取消误触，不计入专注记录')
+      return
+    }
     setStopReason('early_done')
     setStopOpen(true)
   }
@@ -283,6 +288,8 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
   const stats = st.getStats()
   const cumulative = st.getCumulativeStats()
   const distribution = st.getTaskDistribution(range).slice(0, 5)
+  const recentRecords = st.getRecordsByRange(range).slice()
+    .sort((a, b) => (parseServerTime(b.completedAt)?.getTime() ?? 0) - (parseServerTime(a.completedAt)?.getTime() ?? 0)).slice(0, 12)
   const maxDay = Math.max(1, ...stats.weeklyData.map(d => d.minutes))
   const todayIso = localDay()
 
@@ -580,6 +587,24 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
                 </span>
               ))}
             </div>
+            {recentRecords.length > 0 && (
+              <div className={s.history}>
+                <h3 className={s.historyTitle}>{en ? 'Recent sessions' : '最近专注'}</h3>
+                <ul className={s.historyList}>
+                  {recentRecords.map(r => (
+                    <li key={r.id} className={s.historyRow}>
+                      <div className={s.historyInfo}>
+                        <strong title={r.taskName}>{r.taskName}</strong>
+                        <span>{parseServerTime(r.completedAt)?.toLocaleString(en ? 'en-US' : 'zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) ?? r.date} · {r.duration} {en ? 'min' : '分钟'} · {r.completed === false ? (en ? 'Interrupted' : '未完成') : (en ? 'Session done' : '本轮完成')}</span>
+                      </div>
+                      <Button size="sm" variant="secondary" disabled={active} onClick={() => start(r.taskName, r.plannedDuration ?? Math.max(1, Math.ceil(r.duration)), r.taskId ?? undefined)}>
+                        <RotateCcw size={14} /> {en ? 'Continue task' : '继续此任务'}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {distribution.length > 0 && (
               <ul className={s.dist}>
                 {distribution.map(d => (

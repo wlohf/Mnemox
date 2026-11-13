@@ -14,6 +14,8 @@ export interface PomodoroStartResponse {
   started_at: string
   ended_at: string | null
   duration: number
+  planned_duration?: number | null
+  actual_duration?: number | null
   completed: boolean
   note: string | null
   coach_action_attempt_id?: string | null

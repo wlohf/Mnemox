@@ -46,6 +46,31 @@ it('loads separate task lists when switching accounts and leaves unowned old sto
   expect(localStorage.getItem('mnemox_pomodoro_focus_tasks')).toBe(legacy)
   expect(localStorage.getItem('mnemox_pomodoro_focus_tasks:user:101')).toContain('账号一任务')
 })
+it('restarts an unfinished task from history using its planned minutes and linked task ID', async () => {
+  const start = vi.fn()
+  usePomodoroStore.setState({ startTimer: start, records: [{
+    id: 'r-40', taskName: '未完成练习', duration: 18, plannedDuration: 40,
+    taskId: 47, completed: false, completedAt: new Date().toISOString(), date: new Date().toLocaleDateString('en-CA'),
+  }] })
+  // Date format in records uses the local day. Override the fixture date explicitly.
+  usePomodoroStore.setState(state => ({ records: state.records.map(r => ({ ...r, date: `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}` })) }))
+  await render()
+  expect(host.textContent).toContain('未完成练习')
+  await act(async () => { [...host.querySelectorAll('button')].find(b => b.textContent?.includes('继续此任务'))?.click() })
+  expect(start).toHaveBeenLastCalledWith('未完成练习', 40, 47, null)
+})
+
+it('cancels a timer opened by mistake without asking for a stop reason', async () => {
+  const cancelAccidentalStart = vi.fn(() => true)
+  usePomodoroStore.setState({ isRunning: true, timerMode: 'focus', currentTask: '点错的任务', remainingTime: 1_490, duration: 25, cancelAccidentalStart })
+  await render()
+  const stopButton = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === '结束')
+  expect(stopButton).toBeTruthy()
+  await act(async () => { stopButton!.click() })
+  expect(cancelAccidentalStart).toHaveBeenCalledOnce()
+  expect(host.textContent).not.toContain('这一轮为什么停下')
+})
+
 it('exposes a retry that sends pending records before refreshing history', async () => {
   const steps: string[] = []
   usePomodoroStore.setState({ lastSyncError: '连接中断',

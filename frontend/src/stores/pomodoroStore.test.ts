@@ -34,6 +34,27 @@ describe('pomodoro desktop reminder sync', () => {
     const id = usePomodoroStore.getState().currentStartRequestKey
     usePomodoroStore.getState().startTimer('Read', 25)
     expect(usePomodoroStore.getState().currentStartRequestKey).toBe(id)
+    expect(pomodoroApiMock.startPomodoro).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(5_000)
+    expect(pomodoroApiMock.startPomodoro).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops an accidental start without a backend session, local record or native reminder', () => {
+    usePomodoroStore.getState().startTimer('Misclick', 40, 47)
+    vi.advanceTimersByTime(4_999)
+    expect(usePomodoroStore.getState().cancelAccidentalStart()).toBe(true)
+    expect(usePomodoroStore.getState().records).toHaveLength(0)
+    expect(usePomodoroStore.getState().currentTaskId).toBeNull()
+    expect(reminderMock.clearPomodoroReminder).toHaveBeenCalled()
+    vi.advanceTimersByTime(10_000)
+    expect(pomodoroApiMock.startPomodoro).not.toHaveBeenCalled()
+    expect(pomodoroApiMock.batchCreatePomodoros).not.toHaveBeenCalled()
+  })
+
+  it('requires a normal stop once the 5-second grace period ends', () => {
+    usePomodoroStore.getState().startTimer('Real work', 40)
+    vi.advanceTimersByTime(5_000)
+    expect(usePomodoroStore.getState().cancelAccidentalStart()).toBe(false)
     expect(pomodoroApiMock.startPomodoro).toHaveBeenCalledTimes(1)
   })
 
@@ -82,6 +103,7 @@ describe('pomodoro desktop reminder sync', () => {
     let finish!: (value: { id: number }) => void
     pomodoroApiMock.startPomodoro.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     usePomodoroStore.getState().startTimer('A private timer', 25)
+    vi.advanceTimersByTime(5_000)
     usePomodoroStore.getState().addRecord('A offline record', 5)
     setApiSessionUser(8)
     await switchPomodoroAccount(8)
@@ -120,6 +142,7 @@ describe('pomodoro desktop reminder sync', () => {
   it('keeps the server session on the completed focus and isolates its summary on account switch', async () => {
     pomodoroApiMock.startPomodoro.mockResolvedValueOnce({ id: 9, session_id: 44 })
     usePomodoroStore.getState().startTimer('Chapter', 25, 12)
+    vi.advanceTimersByTime(5_000)
     await Promise.resolve(); await Promise.resolve()
     expect(usePomodoroStore.getState().currentStudySessionId).toBe(44)
     vi.advanceTimersByTime(25 * 60 * 1000)

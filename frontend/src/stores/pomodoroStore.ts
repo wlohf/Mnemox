@@ -92,6 +92,7 @@ interface PomodoroState {
 
   // Actions
   startTimer: (taskName: string, duration: number, taskId?: number | null, coachActionAttemptId?: string | null) => void
+  cancelAccidentalStart: () => boolean
   startBreakTimer: (durationOverride?: number) => void
   setBreakDuration: (duration: number) => void
   pauseTimer: () => void
@@ -121,6 +122,7 @@ interface PomodoroState {
 
 const getDateString = (date: Date = new Date()) => localDay(date)
 
+export const ACCIDENTAL_START_GRACE_MS = 5_000
 const MAX_RECORDS = 500
 const BACKEND_REFRESH_LIMIT = 500
 export const POMODORO_BACKGROUND_PREFERENCE_KEY = 'pomodoro.background'
@@ -213,6 +215,7 @@ const toRecord = (pomodoro: PomodoroStartResponse, completedAtOverride?: string)
     studySessionId: pomodoro.session_id,
     taskName: pomodoro.task_name?.trim() || '专注学习',
     duration: pomodoro.duration,
+    plannedDuration: pomodoro.planned_duration ?? undefined,
     completedAt,
     date: getDateFromIso(completedAt),
     synced: true,
@@ -300,8 +303,14 @@ export const usePomodoroStore = create<PomodoroState>()(
         })
         scheduleDesktopReminder(taskName, nextDuration, 'focus')
 
-        void pomodoroApi.startPomodoro(taskName, nextDuration, taskId, coachActionAttemptId,
-          startRequestKey, epochIso(now), scope.session)
+        // Defer persistence during the accidental-click grace period: a quick cancellation
+        // must not leave an orphaned backend session, learning event, or focus record.
+        setTimeout(() => {
+          const current = get()
+          if (!scope.current() || current.currentStartRequestKey !== startRequestKey ||
+              (!current.isRunning && !current.isPaused)) return
+          void pomodoroApi.startPomodoro(taskName, nextDuration, taskId, coachActionAttemptId,
+            startRequestKey, epochIso(now), scope.session)
           .then((res) => {
             if (!scope.current()) return
             set((state) => ({
@@ -313,6 +322,15 @@ export const usePomodoroStore = create<PomodoroState>()(
           })
           .then(() => { if (scope.current()) void queryClient.invalidateQueries({ queryKey: qk.currentStudySession }) })
           .catch(() => { if (scope.current()) set({ backendOnline: false }) })
+        }, ACCIDENTAL_START_GRACE_MS)
+      },
+
+      cancelAccidentalStart: () => {
+        const state = get()
+        if (state.timerMode !== 'focus' || (!state.isRunning && !state.isPaused) ||
+            state.startedAt === null || Date.now() - state.startedAt >= ACCIDENTAL_START_GRACE_MS) return false
+        get().resetTimer()
+        return true
       },
 
       startBreakTimer: (durationOverride?: number) => {
