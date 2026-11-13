@@ -20,6 +20,7 @@ import { formatStamp, shortDate } from '../../../lib/dates'
 import { lifetimeLabel, scopeShort } from '../../oauth/oauthText'
 import { Group, Row, Rows } from '../SettingsDialog'
 import c from './connections.module.css'
+import { PersonalTokensSection } from './PersonalTokensSection'
 
 const QUERY_KEY = ['oauth', 'grants'] as const
 
@@ -257,6 +258,7 @@ export function ConnectionsSection() {
         )}
       </Group>
       {userId !== undefined && <MemorySourceSettings key={userId} userId={userId} />}
+      {userId !== undefined && <PersonalTokensSection key={`tokens:${userId}`} />}
       <Group title="连接一个新应用">
         <McpAddress />
       </Group>
