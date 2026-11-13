@@ -26,6 +26,14 @@ class TransactionOwner:
 
 
 TRANSACTION_OWNERS: dict[str, TransactionOwner] = {
+    'app.services.coach_proactive_judgement.prepare_proactive_judgement': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Reserves the user-scoped proactive AI call and shared daily budgets in a short owned transaction before making any external model request.',
+    ),
+    'app.services.coach_proactive_judgement._settle': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Owns a separate short session to settle the already committed model reservation after success, timeout or invalid output, without holding locks across network I/O.',
+    ),
     'app.services.coach_persona_import_service.reserve_preview': TransactionOwner(
         TransactionOwnerKind.DURABLE_WORKFLOW,
         'Persona preview checkpoint durably reserves both daily budgets before external model I/O so disconnects, failed calls and request rollbacks cannot refund paid attempts.',

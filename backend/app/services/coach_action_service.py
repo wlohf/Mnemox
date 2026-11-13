@@ -156,8 +156,11 @@ async def create_coach_nudge(
         db,
         user_id,
         kind="coach",
-        title=nudge.body[:120] or nudge.title,
-        body=evidence_text if labels else nudge.body,
+        # P4's message-as-title card is only for proactive nudges. Ordinary
+        # reactive Coach notices retain the pre-existing localized title/body
+        # contract used by the notification bell and other clients.
+        title=(nudge.body[:120] or nudge.title) if proactive else nudge.title,
+        body=evidence_text if proactive and labels else nudge.body,
         route=nudge.route,
         priority="high" if nudge.priority == "high" else "normal",
         action_label=(nudge.suggested_action or {}).get("label"),
