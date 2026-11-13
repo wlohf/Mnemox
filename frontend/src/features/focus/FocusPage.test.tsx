@@ -76,3 +76,61 @@ it('starts the URL task and daily task with their real task IDs', async () => {
   await act(async () => daily.click())
   expect(start).toHaveBeenLastCalledWith('今日练习', 25, 47, null)
 })
+
+async function clickFocusButton(label: string) {
+  const button = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === label)
+  if (!button) throw new Error(`Missing focus button: ${label}`)
+  await act(async () => button.click())
+}
+
+async function enterCustomMinutes(value: string) {
+  const input = host.querySelector<HTMLInputElement>('#focus-custom-minutes')
+  if (!input) throw new Error('Custom minutes input not open')
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    setter.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+it('sets a custom duration before starting a new focus timer, without editing an existing task', async () => {
+  const start = vi.fn()
+  usePomodoroStore.setState({ startTimer: start })
+  await render()
+  await clickFocusButton('自定义')
+  const startButton = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('开始专注')) as HTMLButtonElement
+  expect(startButton.disabled).toBe(true)
+  expect(start).not.toHaveBeenCalled()
+  await enterCustomMinutes('20')
+  await clickFocusButton('应用')
+  expect(host.textContent).toContain('20:00')
+  expect(startButton.disabled).toBe(false)
+  await act(async () => startButton.click())
+  expect(start).toHaveBeenLastCalledWith('专注学习', 20, undefined, null)
+})
+
+it.each(['0', '121', '2.5', ''])('rejects invalid custom duration %j without silently clamping', async value => {
+  const start = vi.fn()
+  usePomodoroStore.setState({ startTimer: start })
+  await render()
+  await clickFocusButton('自定义')
+  await enterCustomMinutes(value)
+  await clickFocusButton('应用')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('1～120')
+  expect(host.querySelector<HTMLInputElement>('#focus-custom-minutes')).not.toBeNull()
+  expect(host.textContent).toContain('25:00')
+  expect(start).not.toHaveBeenCalled()
+})
+
+it('allows switching back from an open custom editor to a preset duration', async () => {
+  const start = vi.fn()
+  usePomodoroStore.setState({ startTimer: start })
+  await render()
+  await clickFocusButton('自定义')
+  await enterCustomMinutes('35')
+  await clickFocusButton('45 分钟')
+  expect(host.querySelector('#focus-custom-minutes')).toBeNull()
+  expect(host.textContent).toContain('45:00')
+  await clickFocusButton('开始专注')
+  expect(start).toHaveBeenLastCalledWith('专注学习', 45, undefined, null)
+})

@@ -76,6 +76,7 @@ function readJson<T>(key: string, fallback: T): T {
 }
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
 const clampMinutes = (n: number) => Math.max(1, Math.min(120, Math.floor(Number(n) || 25)))
+const FOCUS_PRESETS = [15, 25, 45, 60]
 const norm = (t: string) => t.trim().toLowerCase()
 
 function clock(seconds: number) {
@@ -120,6 +121,9 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
 
   const [taskName, setTaskName] = useState('')
   const [minutes, setMinutes] = useState(suggestedMinutes ?? st.focusDuration ?? 25)
+  const [customOpen, setCustomOpen] = useState(false)
+  const [customMinutes, setCustomMinutes] = useState('')
+  const [customError, setCustomError] = useState('')
   const [stopOpen, setStopOpen] = useState(false)
   const [stopReason, setStopReason] = useState<StopReason>('early_done')
   const [range, setRange] = useState<DateRange>('week')
@@ -161,6 +165,18 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
   const shown = active ? remainingTime : minutes * 60
   const ringColor = isBreak ? 'var(--mx-success)' : 'var(--mx-ink)'
   const photo = backgroundImage ? withAuthQuery(backgroundImage) : null
+
+  const applyCustomMinutes = () => {
+    const raw = customMinutes.trim()
+    const value = Number(raw)
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < 1 || value > 120) {
+      setCustomError(en ? 'Enter a whole number from 1 to 120.' : '请输入 1～120 的整数分钟数')
+      return
+    }
+    setMinutes(value)
+    setCustomError('')
+    setCustomOpen(false)
+  }
 
   const guard = () => {
     if (active) {
@@ -346,22 +362,66 @@ function AccountFocusPage({ accountId }: { accountId: number | 'guest' }) {
               aria-label="这次专注做什么"
               value={taskName}
               onChange={e => setTaskName(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && start()}
+              onKeyDown={e => e.key === 'Enter' && !customOpen && start()}
             />
-            <div className={s.presets} role="radiogroup" aria-label="专注时长">
-              {[15, 25, 45, 60].map(m => (
-                <Chip key={m} selected={minutes === m} onClick={() => setMinutes(m)}>
-                  {m} 分钟
+            <div className={s.presets} role="group" aria-label={en ? 'Focus duration' : '专注时长'}>
+              {FOCUS_PRESETS.map(m => (
+                <Chip key={m} selected={minutes === m && !customOpen} onClick={() => {
+                  setMinutes(m)
+                  setCustomOpen(false)
+                  setCustomError('')
+                }}>
+                  {m} {en ? 'min' : '分钟'}
                 </Chip>
               ))}
+              <Chip selected={customOpen || !FOCUS_PRESETS.includes(minutes)} onClick={() => {
+                if (!customOpen) {
+                  setCustomMinutes(String(minutes))
+                  setCustomError('')
+                }
+                setCustomOpen(!customOpen)
+              }}>
+                {en ? 'Custom' : '自定义'}
+              </Chip>
             </div>
+            {customOpen && (
+              <div className={s.customDuration}>
+                <label htmlFor="focus-custom-minutes">{en ? 'Minutes' : '分钟数'}</label>
+                <Input
+                  id="focus-custom-minutes"
+                  wrapperClassName={s.customMinutesInput}
+                  type="number"
+                  min={1}
+                  max={120}
+                  step={1}
+                  value={customMinutes}
+                  autoFocus
+                  invalid={!!customError}
+                  aria-describedby={customError ? 'focus-custom-error' : 'focus-custom-hint'}
+                  onChange={e => {
+                    setCustomMinutes(e.target.value)
+                    setCustomError('')
+                  }}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') applyCustomMinutes()
+                    if (e.key === 'Escape') {
+                      setCustomOpen(false)
+                      setCustomError('')
+                    }
+                  }}
+                />
+                <Button size="sm" variant="secondary" onClick={applyCustomMinutes}>{en ? 'Apply' : '应用'}</Button>
+                <p id="focus-custom-hint" className={s.customHint}>{en ? '1–120 min' : '1～120 分钟'}</p>
+                {customError && <p id="focus-custom-error" className={s.customError} role="alert">{customError}</p>}
+              </div>
+            )}
           </div>
         )}
 
         <div className={s.controls}>
           {!active ? (
             <>
-              <Button variant="primary" size="lg" icon={<Play />} className={s.big} disabled={!!linkedTaskId && (!linkedTask.data || linkedTask.data.status === 'completed')} onClick={() => start()}>
+              <Button variant="primary" size="lg" icon={<Play />} className={s.big} disabled={customOpen || (!!linkedTaskId && (!linkedTask.data || linkedTask.data.status === 'completed'))} onClick={() => start()}>
                 开始专注
               </Button>
               <Button variant="secondary" size="lg" icon={<Coffee />} onClick={() => guard() && st.startBreakTimer(breakDuration)}>
