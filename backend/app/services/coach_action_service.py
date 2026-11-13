@@ -20,6 +20,27 @@ from app.services.notification_service import record_notification
 from app.utils.utc import to_utc_iso, utc_now_db
 
 
+def _evidence_label(value: str | int, locale: str) -> str:
+    kind, _, identifier = str(value).partition(":")
+    english = locale == "en-US"
+    if kind == "review_due_count":
+        return f"{identifier} due reviews" if english else f"{identifier} 条到期复习"
+    if kind == "activity":
+        return "Recent study activity" if english else "最近学习活动"
+    if kind == "hypothesis":
+        return "Learning insight" if english else "学习经验"
+    names = {
+        "goal": ("Goal", "目标"), "task": ("Task", "任务"),
+        "evaluation": ("Assessment", "评估记录"), "concept": ("Concept", "知识点"),
+        "chapter_quiz": ("Chapter quiz", "章节小测"),
+        "event": ("Learning event", "学习事件"),
+    }
+    name = names.get(kind)
+    if not name:
+        return "Learning evidence" if english else "学习依据"
+    return f"{name[0] if english else name[1]} #{identifier[:32]}"
+
+
 def coach_nudge_to_dict(row: CoachNudge, *, action_attempt: dict[str, Any] | None = None) -> dict[str, Any]:
     result = {
         "id": row.id,
@@ -62,6 +83,13 @@ async def create_coach_nudge(
     experiment = build_coach_experiment_assignment(user_id)
     locale = await user_locale(db, user_id)
     title, body, localized_action = localize_coach_result(skill_id, result, locale)
+    verified = (result.explainability or {}).get("p2_verified_copy") or {}
+    if (isinstance(verified, dict) and verified.get("locale") == locale
+            and isinstance(verified.get("message"), str)):
+        # Model only controls bounded copy; tool routing, confirmed draft and
+        # permissions remain owned by the original deterministic skill.
+        body = verified["message"]
+        title = "A learning suggestion" if locale == "en-US" else "学习建议"
     # Guard the whole display copy before persistence and notification delivery.
     _, blocked = guard_generated_copy("\n".join([title, body, str(localized_action.get("label") or "")]), "")
     if blocked:
@@ -117,12 +145,19 @@ async def create_coach_nudge(
         nudge,
         CanonicalEventType.COACH_NUDGE_CREATED,
     )
+    evidence = (nudge.explainability or {}).get("p2_verified_copy") or {}
+    evidence_ids = evidence.get("evidence_ids") if isinstance(evidence, dict) else None
+    sources = (nudge.explainability or {}).get("sources") or []
+    labels = ([_evidence_label(value, locale) for value in (evidence_ids or [])[:4]] if evidence_ids else
+              [str(item.get("title") or item.get("type") or "") for item in sources[:4]
+               if isinstance(item, dict)])
+    evidence_text = ("Evidence: " if locale == "en-US" else "依据：") + " · ".join(labels)
     await record_notification(
         db,
         user_id,
         kind="coach",
-        title=nudge.title,
-        body=nudge.body,
+        title=nudge.body[:120] or nudge.title,
+        body=evidence_text if labels else nudge.body,
         route=nudge.route,
         priority="high" if nudge.priority == "high" else "normal",
         action_label=(nudge.suggested_action or {}).get("label"),

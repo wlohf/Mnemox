@@ -62,6 +62,7 @@ async def evaluate_coach_event(
     preferences: dict[str, Any] | None = None,
     snapshot: dict[str, Any] | None = None,
     explicit_chat: bool | None = None,
+    p2_judgement: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Evaluate one already-recorded event and create at most one nudge.
 
@@ -105,13 +106,15 @@ async def evaluate_coach_event(
     active_preferences = preferences or await get_or_create_coach_preferences(db, user_id)
     # Enforce the zero-model setting at this common entrypoint as well as at
     # scheduled callers: legacy event-based nudges reach here independently.
-    include_memories = bool(include_memories and active_preferences.get("ai_judgement_enabled", False))
+    include_memories = bool(include_memories and active_preferences.get("ai_judgement_enabled", False)
+                            and not event["_automated"])
     active_snapshot = snapshot or await build_learning_snapshot(
         db,
         user_id,
         include_recent_notes=include_recent_notes,
         include_memories=include_memories,
-        allow_external_models=bool(active_preferences.get("ai_judgement_enabled", False)),
+        allow_external_models=bool(active_preferences.get("ai_judgement_enabled", False)
+                                   and not event["_automated"]),
         now=utc_now_db(),
         time_zone=str(active_preferences.get("time_zone") or "UTC"),
         context_query=str((event.get("payload") or {}).get("text") or
@@ -159,7 +162,11 @@ async def evaluate_coach_event(
             "recent_nudges": (active_snapshot.get("coach") or {}).get("recent_nudges") or []}
     # The context provider may evolve to perform semantic retrieval; skip it
     # entirely in deterministic/zero-model mode, not just memory snapshots.
-    if active_preferences.get("ai_judgement_enabled", False):
+    # Proactive model judgement is already budgeted and executed before this
+    # user-locked transaction (P2). Automated events must not start a second,
+    # unmetered embedding/model request while holding the database lock.
+    # Reactive chat requests keep their existing semantic context behavior.
+    if active_preferences.get("ai_judgement_enabled", False) and not event["_automated"]:
         coach_context = await retrieve_coach_context(db, user_id, event, active_snapshot)
     else:
         coach_context = {"query_terms": [], "sources": [], "wrapped_context": "", "context_manifest": {}}
@@ -187,6 +194,23 @@ async def evaluate_coach_event(
             recent_feedback=recent_feedback,
         )
     )
+    # Model judgement is validated outside this locked transaction. The
+    # template skill still owns actions, route and permissions; only a bounded
+    # copy override or its already-confirmation-only draft may be selected.
+    if p2_judgement and active_preferences.get("ai_judgement_enabled", False):
+        from dataclasses import replace
+        decision = str(p2_judgement.get("decision") or "")
+        if decision in {"suggest", "propose_plan"}:
+            if decision != "propose_plan" or (generated.draft is not None and generated.requires_confirmation):
+                proof = {
+                    "message": p2_judgement["message"],
+                    "evidence_ids": list(p2_judgement["evidence_ids"]),
+                    "decision": decision,
+                    "locale": p2_judgement.get("locale", "zh-CN"),
+                }
+                generated = replace(generated, explainability={
+                    **(generated.explainability or {}), "p2_verified_copy": proof,
+                })
     nudge = await create_coach_nudge(
         db,
         user_id,
@@ -370,6 +394,7 @@ async def run_proactive_learning_cycle(
     user_id: int,
     *,
     now: datetime | None = None,
+    p2_prepared: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Evaluate one user for the single highest-value cognitive learning nudge."""
     current = to_db_utc(now) if now is not None else utc_now_db()
@@ -391,9 +416,10 @@ async def run_proactive_learning_cycle(
         db,
         user_id,
         include_recent_notes=False,
-        # Memory search can invoke external embedding/model providers.
-        include_memories=bool(preferences.get("ai_judgement_enabled", False)),
-        allow_external_models=bool(preferences.get("ai_judgement_enabled", False)),
+        # Prescreen is always free. Embedding/model calls belong exclusively to
+        # P2's separately reserved, bounded phase outside the worker DB lock.
+        include_memories=False,
+        allow_external_models=False,
         now=current,
         time_zone=str(preferences.get("time_zone") or "UTC"),
     )
@@ -404,6 +430,52 @@ async def run_proactive_learning_cycle(
         return {"status": "skipped", "reason": "outside_routine_window", "nudge": None, "scenario": "proactive_learning_v1"}
     recommendations = await list_learning_recommendations(db, user_id, limit=20, as_of=current)
     candidate = _select_proactive_learning_candidate(recommendations)
+    from app.services.coach_proactive_judgement import rule_candidates, additional_rule_candidates
+    chosen_rule = None
+    selected_copy = None
+    # A prepared decision is untrusted until its evidence, settings, and actual
+    # window are rechecked under the same lock as the final policy gate.
+    if (p2_prepared and p2_prepared.get("user_id") == int(user_id)
+            and preferences.get("ai_judgement_enabled")
+            and p2_prepared.get("window") == window["id"]):
+        available = await rule_candidates(db, user_id, current, str(preferences.get("time_zone") or "UTC"))
+        output = p2_prepared.get("output") or {}
+        if available and output.get("decision") == "none":
+            return {"status": "skipped", "reason": "model_judged_no_nudge", "nudge": None,
+                    "scenario": "proactive_learning_v1"}
+        matched = next((c for c in available if c["candidate_id"] == output.get("candidate_id")), None)
+        if matched and set(map(str, output.get("evidence_ids") or [])).issubset(
+            set(map(str, matched["evidence_ids"]))
+        ):
+            chosen_rule = matched
+            selected_copy = {**output, "locale": p2_prepared.get("locale", "zh-CN")}
+    if chosen_rule and chosen_rule["kind"] == "recommendation":
+        candidate = next((item for item in recommendations.get("items") or [] if
+            f"recommendation:{item.get('task_type')}:{item.get('concept_id')}" == chosen_rule["candidate_id"]), candidate)
+    if chosen_rule and chosen_rule["kind"] == "review_debt":
+        candidate = None
+    extra = (chosen_rule if chosen_rule and chosen_rule["kind"] not in ("recommendation", "review_debt")
+             else None)
+    if candidate is None and extra is None:
+        due_count = int((snapshot.get("review") or {}).get("due_review_count") or 0)
+        if due_count < PROACTIVE_REVIEW_DEBT_THRESHOLD:
+            extras = await additional_rule_candidates(db, user_id, current,
+                str(preferences.get("time_zone") or "UTC"))
+            extra = extras[0] if extras else None
+    if extra is not None:
+        payload = {**extra["payload"], "origin": "server_scheduler", "scenario": "proactive_learning_v1",
+                   "candidate_id": extra["candidate_id"], "evidence_ids": extra["evidence_ids"],
+                   "window_key": window["id"], "evening_window": "evening" in window["kinds"]}
+        event = await record_coach_event(db, user_id, extra["event_type"], "agent_runtime", payload,
+            severity="info", dedupe_key=f"agent-runtime:p2-rule:{window['id']}:{extra['candidate_id']}",
+            occurred_at=current, dedupe_window_hours=24.0)
+        result = await evaluate_coach_event(db, user_id, event, include_recent_notes=False,
+            include_memories=False, preferences=preferences, snapshot=snapshot,
+            p2_judgement=selected_copy)
+        return {"status": "nudge_created" if result.get("nudge") else "skipped",
+                "reason": str((result.get("policy") or {}).get("reason") or "policy_blocked"),
+                "candidate_type": extra["kind"], "candidate_score": None,
+                "scenario": "proactive_learning_v1", **result}
     if candidate is None:
         due_review_count = int((snapshot.get("review") or {}).get("due_review_count") or 0)
         if due_review_count < PROACTIVE_REVIEW_DEBT_THRESHOLD:
@@ -439,6 +511,7 @@ async def run_proactive_learning_cycle(
             include_memories=bool(preferences.get("ai_judgement_enabled", False)),
             preferences=preferences,
             snapshot=snapshot,
+            p2_judgement=selected_copy,
         )
         return {
             "status": "nudge_created" if result.get("nudge") else "skipped",
@@ -476,6 +549,7 @@ async def run_proactive_learning_cycle(
         include_memories=bool(preferences.get("ai_judgement_enabled", False)),
         preferences=preferences,
         snapshot=snapshot,
+        p2_judgement=selected_copy,
     )
     return {
         "status": "nudge_created" if result.get("nudge") else "skipped",

@@ -41,6 +41,7 @@ import { asEvaluationTask, requiresTaskEvaluation } from '../learning/taskEvalua
 import { useCompanion } from '../companion/companionStore'
 import { EvidencePanel } from './EvidencePanel'
 import { TodayDataNotices } from './TodayDataNotices'
+import { CoachSuggestion } from './CoachSuggestion'
 import { DayProgressCard, ProgressTags, useDayProgress } from './DayProgressCard'
 import { trf } from '../../i18n'
 import { shouldOfferFocusTimer, useTodayData, type Candidate, type DraftCard, type QueueItem } from './useTodayData'
@@ -138,10 +139,11 @@ export function TodayPage() {
       <Greeting data={data} />
       <TodayDataNotices data={data} />
       <DayProgressCard nextTitle={current?.title} />
+      <CoachSuggestion />
       <OneThing data={data} current={current} pick={pick} onPick={() => setPick(p => p + 1)} activeCite={activeCite} onCite={openCite} />
       <div className={s.below}>
         <Queue data={data} />
-        <Drafts data={data} onCite={openCite} />
+        <div id="drafts"><Drafts data={data} onCite={openCite} /></div>
         <DailyQuote data={data} />
       </div>
     </div>

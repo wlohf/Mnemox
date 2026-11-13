@@ -200,8 +200,15 @@ class AgentRuntimeWorker:
         return totals
 
     async def _run_user(self, user_id: int, now: datetime) -> dict[str, Any]:
-        """Claim and evaluate one user under the preference-row lock."""
+        """Claim and evaluate one user under the preference-row lock.
 
+        Model judgement, when eligible, happens in a separate short reservation
+        transaction followed by a lock-free provider request. The final worker
+        transaction rechecks the window, quiet setting, evidence and policy.
+        """
+
+        from app.services.coach_proactive_judgement import prepare_proactive_judgement
+        p2_prepared = await prepare_proactive_judgement(self._session_factory, user_id, now)
         async with self._session_factory() as session:
             # All preference writers follow User -> CoachPreference lock order.
             # This must precede SELECT FOR UPDATE (including skip_locked).
@@ -276,7 +283,8 @@ class AgentRuntimeWorker:
             session.add(job)
             await session.flush()
 
-            cycle = await run_proactive_learning_cycle(session, user_id, now=now)
+            cycle = await run_proactive_learning_cycle(session, user_id, now=now,
+                                                      p2_prepared=p2_prepared)
             nudge = cycle.get("nudge") if isinstance(cycle, dict) else None
             created = isinstance(nudge, dict)
             reason = str(cycle.get("reason") or "unknown")
