@@ -22,7 +22,7 @@ from app.models.question import ReviewSchedule
 from app.models.pomodoro import Pomodoro
 from app.models.memory import ConversationSummary, ChatMemoryEvent
 from app.models.chat import ChatConversation, ChatMessage
-from app.models.daily_feedback import DayCompletionAck
+from app.models.goal import Goal, Task
 from app.models.user import User
 from app.services.coach_time_service import normalize_coach_time_zone
 from app.services.memory_consolidation_service import is_idle
@@ -146,6 +146,7 @@ async def run_sleep_cycle(factory, *, now: datetime | None = None, limit: int = 
     from app.services.coach_sleep_model import process_sleep_day
     now = now or utc_now_db()
     counts = {"done": 0, "skipped": 0, "already_exists": 0, "disabled": 0}
+    counts["recovered"] = await recover_stale_sleep_runs(factory, now=now)
     due = []
     cursor = 0
     async with factory() as db:
@@ -162,9 +163,15 @@ async def run_sleep_cycle(factory, *, now: datetime | None = None, limit: int = 
             yesterday = local.date() - timedelta(days=1)
             prior = await db.scalar(select(MemorySleepRun.id).where(
                 MemorySleepRun.user_id == pref.user_id, MemorySleepRun.local_date == yesterday))
-            completion = await db.scalar(select(DayCompletionAck.id).where(
-                DayCompletionAck.user_id == pref.user_id, DayCompletionAck.local_day == local.date()))
-            target = eligible_day(now, zone, day_completed=bool(completion), last_day_ran=bool(prior))
+            # A display acknowledgement is not task completion; always check
+            # actual goal-owned tasks so an undone task prevents early replay.
+            total, done = (await db.execute(select(
+                func.count(Task.id), func.count(Task.id).filter(Task.status == "completed")
+            ).join(Goal, Goal.id == Task.goal_id).where(
+                Goal.user_id == pref.user_id, Task.planned_date == local.date()
+            ))).one()
+            day_completed = bool(total and total == done)
+            target = eligible_day(now, zone, day_completed=day_completed, last_day_ran=bool(prior))
             if target is not None and await is_idle(db, pref.user_id, now=now):
                 due.append((int(pref.user_id), target, zone))
     # All provider requests happen after the read-only scheduling session closes.
@@ -206,3 +213,59 @@ async def journal_response(db: AsyncSession, row: CoachJournalEntry, owner_id: i
         for mem in (by_id.get(i) for i in (run.staged_memory_ids or []))
     )
     return data
+
+
+async def recover_stale_sleep_runs(factory, *, now: datetime | None = None,
+                                   limit: int = 12, grace_seconds: int = 180) -> int:
+    """Close an interrupted model attempt using evidence-only templates.
+
+    The original model reservation remains counted as a failed call. Never
+    issue a second provider request for the same user/day after a crash.
+    """
+    from app.models.agent import AgentJob
+    from app.services.agent_budget_service import settle_understanding_call
+    from app.utils.mutation_lock import lock_user_mutation
+    now = now or utc_now_db()
+    cutoff = now - timedelta(seconds=max(120, grace_seconds))
+    count = 0
+    async with factory() as db:
+        rows = (await db.scalars(select(MemorySleepRun).where(
+            MemorySleepRun.status == "running", MemorySleepRun.started_at <= cutoff)
+            .order_by(MemorySleepRun.started_at, MemorySleepRun.id).limit(max(1, min(limit, 50))))).all()
+        ids = [(int(row.id), int(row.user_id)) for row in rows]
+    for run_id, owner in ids:
+        async with factory() as db:
+            await lock_user_mutation(db, owner)
+            run = await db.scalar(select(MemorySleepRun).where(
+                MemorySleepRun.id == run_id, MemorySleepRun.user_id == owner,
+                MemorySleepRun.status == "running").with_for_update())
+            if run is None or run.started_at > cutoff:
+                continue
+            pref = await db.get(CoachPreference, owner)
+            zone = normalize_coach_time_zone(pref.time_zone if pref else "UTC")
+            evidence = await replay_evidence(db, owner, run.local_date, zone)
+            already = await db.scalar(select(CoachJournalEntry.id).where(
+                CoachJournalEntry.user_id == owner, CoachJournalEntry.local_date == run.local_date))
+            if evidence and already is None and (pref is None or pref.sleep_consolidation_enabled):
+                db.add(CoachJournalEntry(user_id=owner, local_date=run.local_date,
+                    body=template_journal(evidence), mode="template", sleep_run_id=run.id,
+                    evidence_refs=[{k:e[k] for k in ("source", "version", "label")}
+                                   for e in evidence[:12]]))
+                run.status = "done"
+            else:
+                run.status = "skipped"
+            run.mode = "template"
+            run.error_summary = "model_call_interrupted"
+            run.finished_at = now
+            job = await db.scalar(select(AgentJob).where(
+                AgentJob.user_id == owner,
+                AgentJob.run_key == f"sleep:{owner}:{run.local_date}",
+                AgentJob.scenario == "memory_sleep_v1"))
+            if job is not None and job.status == "running":
+                if (job.checkpoint or {}).get("calls"):
+                    await settle_understanding_call(db, job, 0, {}, False)
+                job.status = "failed"
+                job.finished_at = now
+            await db.commit()
+            count += 1
+    return count

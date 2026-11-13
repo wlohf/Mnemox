@@ -52,7 +52,7 @@ export const STATE_META: Record<MemoryState, { label: string; tone: 'success' | 
   superseded: { label: '已被取代', tone: 'neutral' },
 }
 
-export type MemoryView = 'active' | 'staged' | 'archive'
+export type MemoryView = 'active' | 'staged' | 'archive' | 'journal'
 
 export function viewOf(m: MemoryItem): MemoryView {
   const st = stateOf(m)

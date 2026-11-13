@@ -120,3 +120,34 @@ async def test_invalid_or_failed_model_is_template_only(dummy_factory, monkeypat
 
 async def _async_facts():
     return facts()
+
+
+@pytest.mark.asyncio
+async def test_interrupted_model_receipt_recovers_as_template(dummy_factory, monkeypatch):
+    from datetime import timedelta
+    import app.services.coach_sleep_service as sleep_service
+    async def model_evidence(*args, **kwargs):
+        return facts()
+    monkeypatch.setattr(sleep_service, 'replay_evidence', model_evidence)
+    old = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=6)
+    async with dummy_factory() as db:
+        run = MemorySleepRun(user_id=1, local_date=date(2026, 11, 9), status='running',
+                             mode='model', input_fingerprint='abc', created_memory_ids=[],
+                             staged_memory_ids=[], suppressed_fingerprints=[], started_at=old)
+        db.add(run)
+        db.add(AgentJob(id='a' * 32, user_id=1, agent='understanding', task='sleep',
+                        scenario='memory_sleep_v1', run_key='sleep:1:2026-11-09',
+                        status='running', checkpoint={'calls': [{'date': '2026-11-13', 'category': 'sleep',
+                           'reserved_tokens': 500, 'state': 'reserved', 'usage': None}]}))
+        await db.commit()
+    assert await sleep_service.recover_stale_sleep_runs(dummy_factory, now=datetime.now(timezone.utc).replace(tzinfo=None)) == 1
+    assert await sleep_service.recover_stale_sleep_runs(dummy_factory, now=datetime.now(timezone.utc).replace(tzinfo=None)) == 0
+    async with dummy_factory() as db:
+        run = await db.scalar(select(MemorySleepRun).where(MemorySleepRun.local_date == date(2026, 11, 9)))
+        assert (run.status, run.mode, run.error_summary) == ('done', 'template', 'model_call_interrupted')
+        journal = await db.scalar(select(CoachJournalEntry).where(CoachJournalEntry.user_id == 1))
+        assert journal.mode == 'template'
+        assert not (await db.scalars(select(UserMemory))).all()
+        job = await db.get(AgentJob, 'a' * 32)
+        assert job.status == 'failed'
+        assert job.checkpoint['calls'][0]['state'] == 'failed'

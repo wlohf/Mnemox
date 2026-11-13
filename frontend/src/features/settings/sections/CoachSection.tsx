@@ -96,6 +96,15 @@ export function CoachSection() {
       <SwitchField label="每天晚上提醒我复习" description="还有到期复习时提醒，遵守免打扰时段。" checked={p.review_reminder_enabled} onCheckedChange={v => set({review_reminder_enabled:v})} />
       <Field label="提醒时间"><Input type="time" value={p.review_reminder_time || '20:00'} disabled={!p.review_reminder_enabled} onChange={e => set({review_reminder_time:e.target.value})} /></Field>
     </div></Rows></Group>
+    <Group title="睡眠整理" desc="每天结束时整理真实学习记录。">
+      <Rows><div className={s.row}><SwitchField label="睡眠整理" checked={p.sleep_consolidation_enabled ?? true}
+        description={!(p.sleep_consolidation_enabled ?? true)
+          ? '已关闭：晚上不整理，也不写手记。'
+          : hasAI ? '每晚整理当天的学习：进展和卡点直接记住，其他信息先等你确认。每天最多调用 1 次模型。'
+            : '当前没有配置模型：只写模板手记，不新增记忆。'}
+        onCheckedChange={v => set({sleep_consolidation_enabled:v})} /></div></Rows>
+      {!hasAI && <Button variant="ghost" size="sm" onClick={() => useShell.getState().openSettings('ai')}>去配置模型</Button>}
+    </Group>
     <Group title="教练悬浮球" desc="页面角落那个会眨眼的小球。重要的提醒由它来说，点它可以随时提问。">
       <Rows><div className={s.row}><SwitchField label="显示教练悬浮球" description="可以拖到屏幕任意一边。关掉后，重要提醒改为普通弹窗，所有提醒仍在铃铛里。" checked={orbEnabled} onCheckedChange={setOrbEnabled} /></div></Rows>
     </Group>

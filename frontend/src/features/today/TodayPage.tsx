@@ -42,6 +42,7 @@ import { useCompanion } from '../companion/companionStore'
 import { EvidencePanel } from './EvidencePanel'
 import { TodayDataNotices } from './TodayDataNotices'
 import { CoachSuggestion } from './CoachSuggestion'
+import { JournalStrip } from './JournalStrip'
 import { DayProgressCard, ProgressTags, useDayProgress } from './DayProgressCard'
 import { trf } from '../../i18n'
 import { shouldOfferFocusTimer, useTodayData, type Candidate, type DraftCard, type QueueItem } from './useTodayData'
@@ -138,6 +139,7 @@ export function TodayPage() {
     <div className={s.page}>
       <Greeting data={data} />
       <TodayDataNotices data={data} />
+      <JournalStrip />
       <DayProgressCard nextTitle={current?.title} />
       <CoachSuggestion />
       <OneThing data={data} current={current} pick={pick} onPick={() => setPick(p => p + 1)} activeCite={activeCite} onCite={openCite} />

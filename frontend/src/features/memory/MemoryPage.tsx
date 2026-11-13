@@ -1,4 +1,8 @@
 import { useMemo, useState, type CSSProperties } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { JournalList } from './JournalList'
+import { useAuthStore } from '../../stores/authStore'
+import { listCoachJournals } from '../../services/coachJournalApi'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Brain, CircleDot, History, Lock, LockOpen, MoreHorizontal, Pencil, RotateCcw, ScanSearch, Sparkles, Trash2, Undo2, X } from 'lucide-react'
 import { Button, Confirm, Empty, IconButton, Menu, Notice, Skeleton, Tabs, toast, type MenuEntry } from '../../ui'
@@ -32,9 +36,12 @@ import s from './memory.module.css'
 
 export function MemoryPage() {
   const qc = useQueryClient()
+  const userId = useAuthStore(st => st.user?.id)
   const list = useQuery({ queryKey: qk.memories, queryFn: listMemories, staleTime: 30_000 })
   const conflicts = useQuery({ queryKey: qk.memoryConflicts, queryFn: listMemoryConflicts, staleTime: 30_000 })
-  const [view, setView] = useState<MemoryView>('active')
+  const [search, setSearch] = useSearchParams()
+  const [view, setView] = useState<MemoryView>(search.get('tab') === 'journal' ? 'journal' : search.get('tab') === 'staged' ? 'staged' : 'active')
+  const journals = useQuery({ queryKey: ['coach', 'journal', 'list', userId, 0], queryFn: () => listCoachJournals(0), enabled: userId != null, staleTime: 30_000 })
   const [busy, setBusy] = useState<Record<number, boolean>>({})
   const [provenance, setProvenance] = useState<MemoryItem | null>(null)
   const [editing, setEditing] = useState<MemoryItem | null>(null)
@@ -138,16 +145,19 @@ export function MemoryPage() {
       <Tabs
         className={s.tabs}
         value={view}
-        onValueChange={setView}
+        onValueChange={v => { setView(v); setSearch(v === 'active' ? {} : { tab: v }, { replace: true }) }}
         ariaLabel="记忆视图"
         items={[
           { value: 'active', label: '生效中', count: active.length },
           { value: 'staged', label: '待确认', count: pendingCount },
           { value: 'archive', label: '已归档', count: archive.length },
+          { value: 'journal', label: '手记', count: journals.data?.total ?? 0 },
         ]}
       />
 
-      {loading ? (
+      {view === 'journal' ? (
+        <JournalList />
+      ) : loading ? (
         <div className={s.skel} aria-busy="true" aria-label="正在加载记忆">
           {[0, 1, 2, 3].map(i => (
             <Skeleton key={i} height={52} radius={10} />
@@ -402,7 +412,7 @@ function Ledger({
               <div className={s.meta}>
                 {st !== 'active' && <span style={{ fontWeight: 560 }}>{STATE_META[st].label}</span>}
                 <span>{confidenceLabel(m.confidence)}</span>
-                <span>{sourceLabel(m.source_type)}</span>
+                <span>{m.source_type === 'sleep_consolidation' ? `睡眠整理 · ${String(m.source_id ?? '').split(':')[1] ?? ''}` : sourceLabel(m.source_type)}</span>
                 {m.last_seen_at && <span>{shortDate(m.last_seen_at)}</span>}
                 {m.expires_at && <span>到 {shortDate(m.expires_at)} 失效</span>}
                 <button

@@ -237,6 +237,7 @@ export const acknowledgeDependencyNotice = () =>
 export interface CoachPreferences {
   proactivity_level?: 'quiet' | 'medium' | 'active'
   ai_judgement_enabled?: boolean
+  sleep_consolidation_enabled?: boolean
   proactivity_onboarded?: boolean
   today_nudges_sent?: number
   today_nudge_cap?: number
