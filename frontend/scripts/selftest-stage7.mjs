@@ -134,6 +134,38 @@ try {
   })
   pass('isolated-login-and-authenticated-shell')
 
+  // Regression: focus must be directly reachable without opening a Plan hub.
+  const directFocus = page.getByRole('navigation', {name:'页面'}).getByRole('button',{name:'番茄钟',exact:true})
+  await directFocus.click()
+  await page.waitForURL('**/pomodoro')
+  assert.equal(await page.getByRole('button',{name:'番茄钟',exact:true}).count() >= 1,true)
+  pass('focus-is-visible-as-a-primary-navigation-action')
+
+  // Reproduce the exact legacy structures from the memory screenshot in a
+  // disposable account. Never write sample data into the production database.
+  await page.evaluate(async () => {
+    const {apiFetch} = await import('/src/services/apiClient.ts')
+    const create = (memory_key, memory_value, category) => apiFetch('/api/memory/memories', {
+      method:'POST', body:JSON.stringify({memory_key,memory_value,category,confidence:0.75}),
+    })
+    await create('agent_recent_learning_activity',
+      '最近新增 6 条学习事件，最常见事件是 coach.nudge.created（3 次）。','pattern')
+    await create('agent_dominant_learning_category', '近期学习行为以 interaction 类为主。','pattern')
+    await create('agent_time_investment_pattern',
+      '本批事件实际时长以 pomodoro.interrupted 最多，共 10.9 分钟。','pattern')
+    await create('agent_feedback_synthetic',JSON.stringify({
+      action_id:'make_today_minimum_plan',outcome:'accepted',
+      notes:'已创建任务：完成今日最小行动',recorded_at:'2026-11-13T23:30:29Z',
+    }),'agent_feedback')
+    await create('learner_real_goal','我正在学习 RAG 与 Agent。','goal')
+  })
+  await page.goto(base+'/memory',{waitUntil:'domcontentloaded'})
+  await page.getByText('我正在学习 RAG 与 Agent。',{exact:true}).waitFor()
+  await page.getByText(/对教练建议「制定今日最小行动计划」的反馈：已采纳/).waitFor()
+  assert.equal(await page.getByText(/coach\.nudge\.created|pomodoro\.interrupted|"action_id"/).count(),0)
+  await shot('memory-1440-zh-readable')
+  pass('memory-hides-telemetry-and-formats-structured-feedback')
+
   await openSettings('connections')
   await page.getByText('连接令牌（通用 MCP 客户端）', {exact:true}).waitFor()
   await page.getByRole('button',{name:'创建连接令牌'}).click()

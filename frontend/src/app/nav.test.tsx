@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest'
 import { ALL_NAV, PAGE_DESTINATIONS, findActiveEntry, findActiveTab } from './nav'
 
-it('shows six entries in the sidebar', () => {
-  expect(ALL_NAV.map(entry => entry.label)).toEqual(['今天', '教练对话', '复习', '资料', '计划', '洞察'])
+it('exposes focus as an independent first-level navigation entry', () => {
+  expect(ALL_NAV.map(entry => entry.label)).toEqual(['今天', '教练对话', '番茄钟', '复习', '资料', '计划', '洞察'])
+  expect(findActiveEntry('/pomodoro')?.key).toBe('focus')
 })
 
 it.each([
@@ -14,7 +15,6 @@ it.each([
   ['/notes', '资料', '笔记'],
   ['/plans', '计划', '学习计划'],
   ['/goals', '计划', '目标'],
-  ['/pomodoro', '计划', '专注'],
   ['/eda', '洞察', '学习报告'],
   ['/profile', '洞察', '学习报告'],
   ['/mastery', '洞察', '掌握度'],
@@ -27,7 +27,7 @@ it.each([
   expect(findActiveTab(path, entry)?.label).toBe(tab)
 })
 
-it.each([['/today', '今天'], ['/agent', '今天'], ['/', '教练对话'], ['/conversations/5', '教练对话']])(
+it.each([['/today', '今天'], ['/agent', '今天'], ['/', '教练对话'], ['/conversations/5', '教练对话'], ['/pomodoro', '番茄钟']])(
   'maps %s to %s without tabs', (path, label) => {
     const entry = findActiveEntry(path)
     expect(entry?.label).toBe(label)
