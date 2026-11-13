@@ -35,6 +35,8 @@
 
 ### 步骤三：前端与双语入口
 
+提交：`e413ae5`，后续增强和授权保护分别见 `5394f50`、`8649a02`、`19ac1f2`。
+
 - 今天页：`昨天的手记`可折叠，用户＋当地日期首次展开，后续默认收起；显示手记正文、证据标识、昨晚记住的条目、撤销和 5 秒撤回、待确认跳转。
 - 记忆页：新增 `手记`页签，支持每页 30 条、继续加载、删除确认、空状态、模板／AI 标识；已生效记忆表标注睡眠整理来源。
 - 教练设置：新增独立的默认开启睡眠整理开关；说明只有另行授权才会实际调用 AI，未开启时只写模板手记，并可打开模型设置；复用原设置保存和失败回退。
@@ -43,12 +45,12 @@
 ## 验证记录
 
 - 早期基线／U3 专项：`76 passed`、`exit 0`（`tests/test_coach_sleep_stage5.py` 等六组）。
-- 模型／记忆专项：`15 passed`、`exit 0`（阶段五 storage、候选、fake provider pipeline、完成状态证据过滤）；另含 U3 专项 `33 passed`、`exit 0`。
+- 模型／记忆专项：`15 passed`、`exit 0`（阶段五 storage、候选、fake provider pipeline、完成状态证据过滤）；包含新增手记接口跨账号读写与事务架构的回归 `18 passed`、`exit 0`；另含 U3 专项 `33 passed`、`exit 0`。
 - 独立临时 PostgreSQL 16：新迁移的建表、唯一约束、外键删除和回滚 `1 passed`、`exit 0`；测试实例独立于现有 Mnemox 容器。
 - 前端新增交互：今天手记首次展开、撤销／空态、列表／分页 `6 passed`、`exit 0`；全量前端另有 631 passed，exit 0。
 - 前端新增后单独串行全量：`106 files / 631 passed`、`exit 0`；验证日志 `/tmp/mnemox_stage5_front_serial.log`。
 - Chroma U3 原先与其他全量测试并行时遭遇资源争抢，顺序单独复测 `4 passed`、`exit 0`。
-- 后端首轮单独串行全量：`1906 passed / 60 skipped / 1 failed / 223 subtests passed`，退出码 `1`；唯一失败 `test_transaction_ownership_architecture.py` 因新增三处服务提交未在 `transaction_policy.TRANSACTION_OWNERS` 登记。已补全独立事务所有权登记，随后专项重测；完整复跑结果单独记录。
+- 后端首轮单独串行全量：`1906 passed / 60 skipped / 1 failed / 223 subtests passed`，退出码 `1`；唯一失败 `test_transaction_ownership_architecture.py` 因新增三处服务提交未在 `transaction_policy.TRANSACTION_OWNERS` 登记。已补全独立事务所有权登记。随后含阶段五、事务架构和手记用户隔离的专项重测 `18 passed / exit 0`，尚未再次执行整个耗时较长的后端全量。
 - 前端 `tsc --noEmit`、`lint`、`i18n:audit`、`npm run build` 均通过；i18n 校验 2609 项用户文案。
 - 额外端到端风险：并行执行后端 pytest 与前端 Vitest 会耗尽测试环境的进程/Chroma 资源，曾出现 Chroma `Resource temporarily unavailable` 和 Vitest `EAGAIN`；改为串行测试后前端全量及 Chroma 专项均为 exit 0。
 
@@ -59,7 +61,7 @@
 - 没有真实浏览器 1440px／390px 的视觉截图验收；移动端布局目前只通过 CSS 规则／构建。
 - 已补充 `recover_stale_sleep_runs`：中断超过 180 秒的 `running` 收据只能补写模板（若证据尚在），绝不发起第二次模型请求；原预算预留按失败结算。对应独立 SQLite mock 专项通过。仍需在跨进程真实 PostgreSQL 竞争下验证恢复锁行为。
 - 尚未使用临时 PostgreSQL 执行三进程并发的真正竞态压测；唯一键和 SQLite 竞态行为有约束，但不能代替 PG 并发压测。
-- 后端 1906 个通过用例与架构修复后的 10 个通过用例是两个运行结果，不能合并为一次 exit 0 的全量测试。
+- 后端首轮完整运行的 1906 个通过用例与修复后的 18 个专项通过用例是不同运行结果，不能合并为一次 `exit 0` 的完整全量测试；此项仍列为待复验。
 - 全量后端测试如出现 Chroma `Resource temporarily unavailable`，需注意它可能来自同时运行的测试争抢本地向量库资源。以隔离单跑结论为准，不能将失败笼统标为通过。
 
 ## 用户可体验路径（需要以后单独部署才可见）

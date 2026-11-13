@@ -157,7 +157,8 @@ async def test_memory_write_a_b_conflict_lock_and_suppress():
             conflict = await db.get(UserMemory, new_result["staged_memory_ids"][0])
             conflict.status = "ignored"
             conflict.review_status = "ignored"
-            conflict.last_seen_at = datetime.utcnow()
+            from app.utils.utc import utc_now_db
+            conflict.last_seen_at = utc_now_db()
             await db.commit()
             recent = await apply_sleep_candidates(db, user_id=1, local_date=date(2026, 11, 16),
                                                    verified=verified, evidence=evidence)
