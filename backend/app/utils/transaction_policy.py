@@ -26,6 +26,30 @@ class TransactionOwner:
 
 
 TRANSACTION_OWNERS: dict[str, TransactionOwner] = {
+    "app.services.coach_sleep_model.process_sleep_day": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Owns a short user-scoped reservation and final journal/memory transaction; it commits the checkpoint before any optional provider request and never holds a database lock across network I/O.",
+    ),
+    "app.services.coach_sleep_model._finalize_template": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Owns an independent transaction that turns a failed, unauthorized or over-budget overnight model attempt into a truthful template and settles the earlier reserved usage.",
+    ),
+    "app.services.coach_sleep_service.recover_stale_sleep_runs": TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        "Owns isolated recovery commits for expired overnight receipts so interrupted attempts cannot retry paid requests or lose the evidence-only journal.",
+    ),
+    'app.services.coach_sleep_model.process_sleep_day': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Owns user-scoped local-day sleep receipts and daily model-budget reservations in short transactions before provider I/O, then commits guarded journal and memory results only after source revalidation.',
+    ),
+    'app.services.coach_sleep_model._finalize_template': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Owns an independent failure-settlement transaction for the pre-reserved sleep model attempt, writing only a template journal and never creating new memories after a provider error.',
+    ),
+    'app.services.coach_sleep_service.recover_stale_sleep_runs': TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        'Owns user-locked recovery of abandoned sleep receipts in a standalone short transaction, settling the original model reservation without issuing another paid call.',
+    ),
     'app.services.coach_proactive_judgement.prepare_proactive_judgement': TransactionOwner(
         TransactionOwnerKind.DURABLE_WORKFLOW,
         'Reserves the user-scoped proactive AI call and shared daily budgets in a short owned transaction before making any external model request.',
