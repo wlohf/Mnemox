@@ -303,3 +303,33 @@
 - 1066 个源码/测试文件在最终验证开始至结束期间哈希一致。精确结果、修改文件哈希和日志 SHA256：`2026-11-11_proactivity-step9-verification.json`。
 - 验证期间核对了另一个 AI 的 `9bbc7a3`：仅新增 M7/手记的两份设计文档，第 9 步要求与源码未变；本轮未修改或暂存这两份设计文档。
 - 日志及状态目录：`/tmp/mnemox-step9-20261111/`。完成后只提交本轮文件，停在第 9 步等 Claude 审查；不 push、不部署、不操作运行中的容器或线上数据库。
+
+## 2026-11-13 第 9 步独立复审后的封闭修复（未进入第 10 步）
+
+本节以 `/tmp/mnemox-step9-rereview-ha6LpakS/review.md` 的真实复现为起点。在 HEAD `e7b73c0` 上保留原 11 项未提交修改；不推翻原有三档作息/设置框架，也不实现新模型判断、调用预算扣减、新送达或 M7 手记。所有运行均使用临时 SQLite/Unix-socket PostgreSQL，外部模型由边界替身或网络禁止规则隔离；不操作现有服务和线上数据。
+
+1. **事务顺序**：`AgentRuntimeWorker._run_user`、失败日志与两条主动周期统一先锁 `User`，再锁 `CoachPreference`，读锁后的最新行；`update_coach_preferences` 与首次引导维持相同顺序，学习事件的计划重排也先持账户锁。`evaluate_coach_event` 以账户锁保护统计、策略、最终写入的原子边界。隔离 PostgreSQL 真复现含两个独立 Session、同步栅栏和完整 worker/cycle/nudge 链：原 `40P01` 不再出现，设置最终为 quiet、单窗口不重复领取。
+2. **零模型**：`build_learning_snapshot(allow_external_models=False)` 向 `understanding_context` 显式传播约束；禁用 semantic_candidates 与 Graphiti 外部图搜索，仍保留 SQL 经验、假设与学习证据。记忆检索、Coach 语义上下文及旧事件路径共用关闭策略。开启 `UnderstandingPreference.consume_enabled` 和语义开关、执行真实快照/周期，仅替换 embedding 边界并禁止 TCP，模型调用计数为零。
+3. **P3/P5 统一**：所有非明确聊天请求的 Coach 建议均受安静、强度次数、每日/窗口上限、同类/概念反馈冷却与最终本地化文案去重约束，而非仅 `source=agent_runtime`；元数据与 API 统计覆盖旧专注入口。公开 `/coach/evaluate` 的聊天豁免须对应当前用户真实会话，客户端伪造 source/channel 无效。F11 是独立提醒，不计入主动次数。
+4. **F11 与窗口归属**：原定的发送后 60 分钟抑制恢复。当前窗口由服务端实时日程决定，不再信任旧事件里的 `window_key`/`evening_window`。学习候选和复习债务兜底两类记录都把实际窗口写入幂等键；午间拦下的事件在晚间重新评估，同时受 F11 抑制。不同候选在同窗口不能绕过预算。
+5. **真实学习证据与调度**：`start_task_session` 在真实 `StudySession` 落库时立即重排持久下次检查时间，规范学习事件则共用 `refresh_proactivity_schedule`；GET 和 worker 读取同一 `schedule_context`。成功/skipped 的 `AgentJob` 记录被评估的窗口种类；证据变化导致时段漂移时，相同窗口种类不再重复领取。保留跨午夜及 DST 修复、失败窗口重试。
+6. **R4 小范围补丁**：只修复复审提出的否定范围、引号跨行、英文 AI 职业名词边界和 Unicode 变化选择符样例，避免将它扩展为额外人格功能研发。
+
+**可复用回归**：`backend/tests/test_coach_proactivity.py`、`test_coach_redlines.py` 和新增仅在 `MNEMOX_STEP9_EPHEMERAL_PG=1` 且 `MNEMOX_TEST_POSTGRES_URL` 指向 `/tmp` 独立 PostgreSQL Unix socket 时执行的 `test_coach_step9_postgres.py`。后者含真实 worker↔quiet PATCH、并发自动来源与双 worker 原子领取 3 例。定向复审探针与临时数据库证据保存在 `/tmp/mnemox-step9-fixprobe-20261113/` 和 `/tmp/mnemox-step9-fixpg-20261113/`。本节只记录修复与可复现方法；全量测试退出码、源码哈希及最后的 PostgreSQL 停机确认以独立验证日志为准。
+
+- **最终全量回归的旧基线说明**：首次后端全量出现 4 个策略评测断言失败，原因是这些合成测试使用 `default_coach_preferences()`（第 9 步默认安静），却期待进入主动建议的睡眠时段或反馈冷却分支。未放宽安静限制，而是在这 4 个评测场景里显式设置 medium/主动启用，使测试按所测功能的前提运行。该组定向复验 `4 passed、54 subtests passed`；最终完整回归结果见独立日志。
+
+## 2026-11-13 阶段三（§8 第 9 步）收口核对及 DSH 顺序调整
+
+**口径**：阶段三对应 P1 作息唤醒、P3 闸门、P5 档位，不包含第 10 步的模型判断/新送达、第 11 步 M6/M7 或第 12 步 DSH。11-13 用户决定将 DSH 插件改为上线前必做；已同步修订主方案 §0、§6、§8、§10、前端令牌设计和 10-10 上线计划。修改的是实施安排，**未提前实现 DSH**。
+
+**状态：功能与工程验收通过，已提交到本地 `main`（`583636c`）**。基于复审提出的 6 类问题逐项核对修复代码：统一账户/偏好锁顺序；零模型禁外部语义检索；所有自动来源共用 quiet/配额/窗口/去重闸门；F11 60 分钟抑制与实际窗口幂等；真实学习会话/事件重排；R4 对抗句边界修正。复审原报告仍在 `/tmp/mnemox-step9-rereview-ha6LpakS/review.md`，该报告记录的是**修复前失败**，不能引用其结论代替修复后验收。
+
+**修复后的已核验证据**（只针对第 9 步对应版本，不含新增 DSH 文档）：
+- 完整后端回归：`/tmp/mnemox-step9-fixpg-20261113/backend-full-final.exit` = 0；日志为 **1867 passed、59 skipped、223 subtests passed**。同批次前端 Vitest **102 文件、613 passed**；frontend build 首次失败后同源码 retry 退出码 0，Lint、i18n 均 0。
+- 隔离 PostgreSQL 并发专项：`pg-tests.log` **3 passed**；包含 worker↔quiet PATCH、两个自动入口配额共享及双 worker 原子领取。复现场景确认无 `40P01`，重复窗口只认领一次；`pg-stop.log` 为 `server stopped`。测试未使用现有线上 PG。
+- 收口记录修改前，读取保存于 `source-hashes.final-before` 的 **22 个文件 SHA-256** 并逐一对比（其中 21 个是源码/测试，另一个是当时的本实施记录），全部 OK；因此前述完整回归与当前第 9 步源码一致。**本次新增了本收口记录，因此实施文档的哈希随后正常变化；源码/测试 21 个哈希未变**。**本次没有重复执行约 13 分钟的后端全量**，不将旧日志伪称为本次重跑。
+- 本次另在现有隔离测试配置下重跑后端 `test_coach_proactivity.py`、`test_coach_redlines.py`、`test_coach_kernel.py`、`test_coach_behavior_user_profiles.py`、`test_agent_eval_cases.py`：**180 passed、58 subtests passed**；前端 `CoachPersona.test.tsx`：**9 passed**；`git diff --check` 无输出。
+- **本次最终复验（11-13）**：后端上述定向测试再次 **180 passed、58 subtests passed**；前端全量 **102 文件、613 passed**；`npm run build`、`npm run lint` 和 `npm run i18n:audit` 均通过。完整后端回归沿用修复后且源码哈希相同的 1867 passed 日志（未虚称重新全量运行）。21 个源文件和测试文件的 SHA256 再次核对全部一致。代码/测试仅按核对名单提交 `583636c`，提交后工作区仅剩 4 份本轮计划与实施记录文档修改。
+
+**边界及待处理（11-13 更新）**：本轮用户明确要求开始落实阶段三，已在此前全部修复与测试证据可复核、21 个文件哈希一致的前提下，将第 9 步源码/测试独立提交到本地 `main`：`583636c`（父提交 `e7b73c0`）。本轮未 push、部署，也未操作现有 Docker 运行容器/线上数据库；第 10–13 步未开工。M 部分旧评测的首字延迟 p50 超过阈值 80.55 ms，属于最终放行前单列的未关闭指标，不因第 9 步回归通过而消失。
