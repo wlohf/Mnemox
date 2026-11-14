@@ -38,6 +38,16 @@ export interface RoadmapNode {
   evidence: RoadmapEvidence[]
   evidence_counts: { direct: number; indirect_or_manual: number; independent_high_confidence: number }
   task_count: number
+  diagnostic_evidence?: {
+    run_id: number | null
+    answer_event_id: number | null
+    verdict: 'correct' | 'partial' | 'incorrect' | 'unverified' | null
+    score: number | null
+    reliability: number | null
+    feedback: string | null
+    dimension: string | null
+    hint_used: boolean | null
+  }
 }
 
 export interface RoadmapStage {
@@ -57,7 +67,7 @@ export interface LearningRoadmap {
     key: 'ai_application' | 'english' | 'general'
     title: string
     kind: 'curated_pilot' | 'conservative_fallback'
-    is_preview: true
+    is_preview: boolean
     reason: string
   }
   goal: { id: number; title: string } | null
@@ -73,6 +83,14 @@ export interface LearningRoadmap {
     progress_denominator: string
   }
   limitations: string[]
+  confirmed?: boolean
+  active_version?: {
+    id: number
+    version: number
+    direction_key: string
+    confirmed_at: string | null
+    auto_shift_unlocked: boolean
+  } | null
 }
 
 export type RoadmapChoice = 'auto' | 'ai_application' | 'english' | 'general' | `goal:${number}`
@@ -86,4 +104,146 @@ export function roadmapQuery(choice: RoadmapChoice) {
 
 export async function getLearningRoadmap(choice: RoadmapChoice = 'auto'): Promise<LearningRoadmap> {
   return apiFetch<LearningRoadmap>(roadmapQuery(choice))
+}
+
+
+export interface RoadmapDiagnostic {
+  id: number
+  goal_id: number
+  goal_title: string | null
+  conversation_id: number | null
+  status: 'active' | 'completed' | 'cancelled'
+  direction_key: 'ai_application' | 'english' | 'general'
+  coverage: Record<string, unknown>
+  progress: { answered: number; asked: number; total: number }
+  revision: number
+  prompt_version: string
+  started_at: string
+  finished_at: string | null
+}
+
+export interface RoadmapDiagnosticQuestion {
+  done: boolean
+  node_key?: string
+  stage_key?: string
+  stage_title?: string
+  node_title?: string
+  question?: string
+  rubric?: string
+  dimension?: string
+  generated_by?: string
+  progress?: { answered: number; asked: number; total: number }
+}
+
+export interface RoadmapDiagnosticAnswer {
+  created: boolean
+  node_key: string
+  evaluation: {
+    verdict: 'correct' | 'partial' | 'incorrect' | 'unverified'
+    score: number | null
+    feedback: string
+    reliability: number
+    graded_by: string
+  } | null
+  evidence_recorded?: boolean
+  progress: { answered: number; asked: number; total: number }
+}
+
+export interface RoadmapDraft {
+  id: number
+  goal_id: number
+  diagnostic_run_id: number | null
+  base_version_id: number | null
+  version: number
+  status: 'draft' | 'active' | 'archived' | 'dismissed' | 'superseded'
+  direction_key: string
+  target_level: string | null
+  template_version: string
+  generation_reason: string
+  preview_hash: string
+  content_hash: string
+  ai_summary: string | null
+  auto_shift_unlocked: boolean
+  revision: number
+  created_at: string
+  confirmed_at: string | null
+  route: {
+    direction: LearningRoadmap['direction']
+    stages: RoadmapStage[]
+    summary: LearningRoadmap['summary']
+    limitations: string[]
+  }
+  diff: {
+    direction_changed: boolean
+    from_direction: string | null
+    to_direction: string | null
+    added_node_keys: string[]
+    removed_node_keys: string[]
+    order_changed: boolean
+  } | null
+}
+
+export async function startRoadmapDiagnostic(
+  goalId: number,
+  directionKey: 'auto' | 'ai_application' | 'english' | 'general' = 'auto',
+): Promise<RoadmapDiagnostic> {
+  return apiFetch<RoadmapDiagnostic>('/api/learning-roadmaps/diagnostics', {
+    method: 'POST',
+    body: JSON.stringify({ goal_id: goalId, direction_key: directionKey }),
+  })
+}
+
+export async function nextRoadmapDiagnosticQuestion(runId: number): Promise<RoadmapDiagnosticQuestion> {
+  return apiFetch<RoadmapDiagnosticQuestion>(`/api/learning-roadmaps/diagnostics/${runId}/question`, {
+    method: 'POST',
+  })
+}
+
+export async function submitRoadmapDiagnosticAnswer(
+  runId: number,
+  payload: { node_key: string; answer: string; hint_used: boolean; client_answer_id: string },
+): Promise<RoadmapDiagnosticAnswer> {
+  return apiFetch<RoadmapDiagnosticAnswer>(`/api/learning-roadmaps/diagnostics/${runId}/answers`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function completeRoadmapDiagnostic(runId: number): Promise<RoadmapDiagnostic> {
+  return apiFetch<RoadmapDiagnostic>(`/api/learning-roadmaps/diagnostics/${runId}/complete`, {
+    method: 'POST',
+  })
+}
+
+export async function createRoadmapDraft(payload: {
+  goal_id: number
+  diagnostic_run_id?: number | null
+  direction_key?: 'auto' | 'ai_application' | 'english' | 'general'
+  use_ai_summary?: boolean
+}): Promise<RoadmapDraft> {
+  return apiFetch<RoadmapDraft>('/api/learning-roadmaps/drafts', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function confirmRoadmapDraft(
+  draftId: number,
+  payload: {
+    expected_revision: number
+    preview_hash: string
+    auto_shift_unlocked: boolean
+    direction_change_acknowledged: boolean
+  },
+): Promise<RoadmapDraft> {
+  return apiFetch<RoadmapDraft>(`/api/learning-roadmaps/drafts/${draftId}/confirm`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function dismissRoadmapDraft(draftId: number): Promise<RoadmapDraft> {
+  return apiFetch<RoadmapDraft>(`/api/learning-roadmaps/drafts/${draftId}/dismiss`, {
+    method: 'POST',
+  })
 }

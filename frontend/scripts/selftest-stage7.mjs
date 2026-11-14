@@ -182,6 +182,58 @@ try {
   pass('roadmap-mobile-390-no-horizontal-overflow')
   await page.setViewportSize({width:1440,height:900})
 
+  // Stage A: diagnostic -> validated draft -> explicit confirmation. The answer
+  // is deliberately "不知道" so this browser test never calls a paid model.
+  await page.getByRole('button', {name:'AI 摸底并确认路线', exact:true}).click()
+  await page.getByText('默认保持当前方向。只有你主动选择其他方向，确认草案时才会修改长期方向。', {exact:true}).waitFor()
+  await page.getByRole('button', {name:'开始摸底', exact:true}).click()
+  await page.getByRole('region', {name:'摸底对话'}).waitFor()
+  const diagnosticBox = page.getByRole('region', {name:'摸底对话'})
+  await diagnosticBox.locator('textarea').fill('不知道')
+  await diagnosticBox.getByRole('button', {name:'提交回答', exact:true}).click()
+  await diagnosticBox.getByText('本题暴露了一个学习缺口', {exact:true}).waitFor()
+  assert((await diagnosticBox.textContent()).includes('不能单次认证'))
+  pass('roadmap-stage-a-diagnostic-answer-is-audited-without-fake-mastery')
+
+  await diagnosticBox.getByRole('button', {name:'结束摸底并生成草案', exact:true}).click()
+  const draftPreview = page.getByRole('region', {name:'路线草案预览'})
+  await draftPreview.waitFor()
+  await draftPreview.getByText('学习方向不变', {exact:true}).waitFor()
+  assert((await draftPreview.textContent()).includes('AI 路线说明'))
+  const draftSnapshot = await page.evaluate(async goalId => {
+    const { apiFetch } = await import('/src/services/apiClient.ts')
+    const route = await apiFetch('/api/learning-roadmaps/current?goal_id=' + goalId)
+    const tasks = await apiFetch('/api/goals/' + goalId + '/tasks')
+    return {route, tasks}
+  }, roadmapGoals.ai)
+  assert.equal(draftSnapshot.route.confirmed, false)
+  assert.equal(Array.isArray(draftSnapshot.tasks), true)
+  assert.equal(draftSnapshot.tasks.length, 0)
+  pass('roadmap-stage-a-draft-does-not-create-tasks-or-confirm-itself')
+
+  await draftPreview.getByRole('button', {name:'确认并保存正式路线', exact:true}).click()
+  await page.getByText(/已确认路线 · v1|已确认路线 v1/).waitFor()
+  await page.getByText('方向已冻结；新证据只更新节点状态', {exact:true}).waitFor()
+  const confirmedRoadmap = await page.evaluate(async goalId => {
+    const { apiFetch } = await import('/src/services/apiClient.ts')
+    return apiFetch('/api/learning-roadmaps/current?goal_id=' + goalId)
+  }, roadmapGoals.ai)
+  assert.equal(confirmedRoadmap.confirmed, true)
+  assert.equal(confirmedRoadmap.direction.key, 'ai_application')
+  assert.equal(confirmedRoadmap.active_version.version, 1)
+  assert.equal(confirmedRoadmap.active_version.auto_shift_unlocked, false)
+  await shot('roadmap-stage-a-confirmed-1440')
+  pass('roadmap-stage-a-confirmation-freezes-direction-with-version')
+
+  await page.setViewportSize({width:390,height:844})
+  await shot('roadmap-stage-a-confirmed-390')
+  const stageAOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  )
+  assert(stageAOverflow <= 5, 'Confirmed Stage A roadmap caused horizontal overflow: ' + stageAOverflow)
+  pass('roadmap-stage-a-confirmed-mobile-no-overflow')
+  await page.setViewportSize({width:1440,height:900})
+
   // Regression: focus must be directly reachable without opening a Plan hub.
   const directFocus = page.getByRole('navigation', {name:'页面'}).getByRole('button',{name:'番茄钟',exact:true})
   await directFocus.click()

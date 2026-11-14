@@ -15,6 +15,7 @@ import {
 } from '../../services/learningRoadmapApi'
 import { tr } from '../../i18n'
 import s from './roadmap.module.css'
+import { RoadmapSetupPanel } from './RoadmapSetupPanel'
 
 const STATE_ICON: Record<RoadmapStatus, typeof CircleHelp> = {
   needs_diagnosis: CircleHelp,
@@ -100,6 +101,13 @@ function NodeDetails({ node, onNavigate }: { node: RoadmapNode; onNavigate: (pat
       </div>
       <div className={s.detailsSection}>
         <h3>{tr('可追溯学习证据')}</h3>
+        {node.diagnostic_evidence && (
+          <div className={s.diagnosticEvidence}>
+            <strong>{tr('摸底回答')}</strong>
+            <span>{node.diagnostic_evidence.feedback || tr('已记录摸底回答')}</span>
+            <small>{tr('摸底不会单次认证“已掌握”')} · {node.diagnostic_evidence.hint_used ? tr('使用过提示') : tr('未记录提示')}</small>
+          </div>
+        )}
         {node.evidence.length === 0 ? (
           <div className={s.emptyEvidence}>
             <LockKeyhole size={16} aria-hidden="true" />
@@ -189,7 +197,7 @@ export function RoadmapPage() {
           <>
             <section className={s.headCard} aria-label={tr('当前学习方向与下一步')}>
               <div className={s.headContent}>
-                <div className={s.overline}>{tr('当前学习方向')} · {tr('只读候选')}</div>
+                <div className={s.overline}>{tr('当前学习方向')} · {data.confirmed && data.active_version ? tr('已确认路线') + ' v' + data.active_version.version : tr('只读候选')}</div>
                 <div className={s.directionLine}>
                   <h2>{data.direction.title}</h2>
                   <label className={s.choiceLabel}>
@@ -204,6 +212,12 @@ export function RoadmapPage() {
                   </label>
                 </div>
                 <p className={s.headDescription}>{data.direction.reason}</p>
+                <div className={s.setupEntry}>
+                  <RoadmapSetupPanel roadmap={data} onConfirmed={() => query.refetch()} />
+                  {data.confirmed && data.active_version && (
+                    <span>{tr('方向已冻结；新证据只更新节点状态')}</span>
+                  )}
+                </div>
                 <div className={s.statRow} aria-label={tr('学习进度口径')}>
                   <span><strong>{data.summary.mastered}/{data.summary.required_total}</strong> {tr('有充分掌握证据的必修节点')}</span>
                   <span><strong>{data.summary.with_direct_evidence}/{data.summary.required_total}</strong> {tr('有直接练习证据的必修节点')}</span>
