@@ -341,6 +341,7 @@ def build_roadmap(
 async def current_roadmap(
     db: AsyncSession, user_id: int, *, goal_id: int | None = None,
     direction_key: str = "auto",
+    preserve_goal_binding: bool = False,
 ) -> dict[str, Any] | None:
     goals = (await db.scalars(select(Goal).where(Goal.user_id == user_id)
                               .order_by(Goal.created_at.desc(), Goal.id.desc()).limit(100))).all()
@@ -363,7 +364,9 @@ async def current_roadmap(
         direction_for_goal(selected_goal.title) if direction_key == "auto" and selected_goal
         else ("ai_application" if direction_key == "auto" else direction_key)
     )
-    if direction_key != "auto" and selected_goal and direction_for_goal(selected_goal.title) != direction:
+    if (direction_key != "auto" and selected_goal
+            and direction_for_goal(selected_goal.title) != direction
+            and not preserve_goal_binding):
         selected_goal = None
 
     # Restrict ALL observations to the current user, including aliases,
