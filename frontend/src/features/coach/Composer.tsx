@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowUp, AtSign, Check, ChevronDown, Cpu, ImagePlus, Square, X } from 'lucide-react'
 import { IconButton, Popover, PopoverClose, toast } from '../../ui'
 import { getAllProviders, AI_PROVIDERS_UPDATED_EVENT } from '../../services/aiSettingsApi'
-import { getProviderModels, getSelectableChatProviders } from './chatModelOptions'
+import { getProviderModels, getSelectableChatProviders, parseChatModelOverride } from './chatModelOptions'
 import { qk } from '../../app/queryClient'
 import { useShell } from '../../app/shell/shellStore'
 import s from './coach.module.css'
@@ -86,7 +86,7 @@ export const Composer = forwardRef<
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`
   }, [text])
 
-  const [providerName, modelName] = model === '__route__' ? [undefined, undefined] : model.split('::')
+  const { providerName, model: modelName } = parseChatModelOverride(model)
   const modelLabel = model === '__route__' ? '自动选择模型' : modelName
 
   const addFiles = (files: FileList | File[]) => {

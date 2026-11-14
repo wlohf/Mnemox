@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AIProvider } from '../../services/aiSettingsApi'
-import { getProviderModels, getSelectableChatProviders } from './chatModelOptions'
+import { getProviderModels, getSelectableChatProviders, parseChatModelOverride } from './chatModelOptions'
 
 function provider(overrides: Partial<AIProvider>): AIProvider {
   return {
@@ -27,6 +27,14 @@ describe('chat model selector helpers', () => {
     ]
 
     expect(getSelectableChatProviders(providers).map((item) => item.provider_name)).toEqual(['openai'])
+  })
+
+  it('does not treat a legacy plain model name as a provider override', () => {
+    expect(parseChatModelOverride('deepseek-v4.1-flash')).toEqual({ providerName: undefined, model: undefined })
+    expect(parseChatModelOverride('__route__')).toEqual({ providerName: undefined, model: undefined })
+    expect(parseChatModelOverride('deepseek::deepseek-v4.1-flash')).toEqual({
+      providerName: 'deepseek', model: 'deepseek-v4.1-flash',
+    })
   })
 
   it('deduplicates the default model and discovered models', () => {

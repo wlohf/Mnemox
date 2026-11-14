@@ -169,7 +169,8 @@ class AIProviderFactory:
                 api_key = user_provider_key(row)
                 if not api_key:
                     raise ValueError(
-                        f"{row.display_name or row.provider_name} 请在 AI 设置中重新填写自己的 API Key"
+                        f"{row.display_name or row.provider_name} API Key 未配置；"
+                        "请在 AI 设置中重新填写并保存自己的 API Key"
                     )
                 from app.utils.outbound_url import validate_ai_provider_url
 

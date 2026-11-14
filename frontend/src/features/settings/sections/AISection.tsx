@@ -403,7 +403,7 @@ function CoachToolPrivacyGroup() {
 /* ---------------------------------------------------------------------------
    Provider card
 --------------------------------------------------------------------------- */
-function ProviderCard({
+export function ProviderCard({
   provider,
   open,
   onToggle,
@@ -442,24 +442,30 @@ function ProviderCard({
 
   const keyPayload = () => (clearKey ? { api_key: '' } : apiKey.trim() ? { api_key: apiKey.trim() } : {})
 
+  const currentUpdatePayload = () => ({
+    ...keyPayload(),
+    api_protocol: apiProtocol,
+    base_url: baseUrl.trim(),
+    model: model.trim(),
+    available_models: splitModels(models),
+    max_context_tokens: numOrNull(ctxTokens),
+    max_output_tokens: numOrNull(outTokens),
+    input_price_per_million: inPrice.trim() ? Number(inPrice) : null,
+    output_price_per_million: outPrice.trim() ? Number(outPrice) : null,
+  })
+
+  const persistCurrent = async () => {
+    const saved = await updateProvider(provider.provider_name, currentUpdatePayload())
+    setApiKey('')
+    setClearKey(false)
+    await onSaved({ providerName: saved.provider_name, model: saved.model, availableModels: saved.available_models })
+    return saved
+  }
+
   const save = async () => {
     setBusy('save')
     try {
-      const available = splitModels(models)
-      const saved = await updateProvider(provider.provider_name, {
-        ...keyPayload(),
-        api_protocol: apiProtocol,
-        base_url: baseUrl.trim(),
-        model: model.trim(),
-        available_models: available,
-        max_context_tokens: numOrNull(ctxTokens),
-        max_output_tokens: numOrNull(outTokens),
-        input_price_per_million: inPrice.trim() ? Number(inPrice) : null,
-        output_price_per_million: outPrice.trim() ? Number(outPrice) : null,
-      })
-      setApiKey('')
-      setClearKey(false)
-      await onSaved({ providerName: saved.provider_name, model: saved.model, availableModels: saved.available_models })
+      await persistCurrent()
       toast.success(`${provider.display_name} 已保存`)
     } catch (e) {
       toast.error(getApiErrorMessage(e, '保存失败'))
@@ -472,8 +478,21 @@ function ProviderCard({
     setBusy('test')
     setResult(null)
     try {
-      const r = await testProvider(provider.provider_name, { ...keyPayload(), api_protocol: apiProtocol, base_url: baseUrl.trim() || undefined, model: targetModel || undefined })
-      setResult(r)
+      const tested = await testProvider(provider.provider_name, {
+        ...keyPayload(),
+        api_protocol: apiProtocol,
+        base_url: baseUrl.trim() || undefined,
+        model: targetModel || undefined,
+      })
+      if (!tested.success) {
+        setResult(tested)
+        return
+      }
+      await persistCurrent()
+      setResult({
+        ...tested,
+        message: `${tested.message} 配置已保存，可直接用于实际对话。`,
+      })
     } catch (e) {
       setResult({ success: false, message: getApiErrorMessage(e, '连接失败') })
     } finally {
