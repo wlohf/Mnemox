@@ -10,6 +10,7 @@ import type {
   AgentNegativeReasonCode,
 } from '../../services/agentApi'
 import type { AssociationRecallResponse, ConceptAssociation } from '../../services/associationApi'
+import { ConceptConnectionPractice } from './ConceptConnectionPractice'
 import { NEGATIVE_REASONS, PRIORITY, type NegativeOutcome } from './agentModel'
 import s from './agent.module.css'
 
@@ -402,6 +403,9 @@ export function AssociationRecall({
           <Button size="sm" variant="ghost" onClick={onDone}>
             已处理这次联想
           </Button>
+        )}
+        {result?.associations && result.associations.length > 0 && (
+          <ConceptConnectionPractice text={text} onNavigate={onNavigate} />
         )}
       </div>
     </section>
