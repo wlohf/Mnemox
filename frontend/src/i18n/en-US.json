@@ -3471,5 +3471,6 @@
   "这次要摸底的学习方向": "Learning direction to diagnose",
   "通用自定义学习目标": "General custom learning goal",
   "重新摸底 / 调整路线": "Re-diagnose / adjust route",
-  "默认保持当前方向。只有你主动选择其他方向，确认草案时才会修改长期方向。": "The current direction stays selected by default. The long-term direction changes only if you deliberately choose another direction and confirm the draft."
+  "默认保持当前方向。只有你主动选择其他方向，确认草案时才会修改长期方向。": "The current direction stays selected by default. The long-term direction changes only if you deliberately choose another direction and confirm the draft.",
+  "{0} 配置已保存，可直接用于实际对话。": "{0} Configuration saved and ready for actual chat."
 }
