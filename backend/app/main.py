@@ -641,6 +641,8 @@ app.include_router(system.router, prefix="/api/system", tags=["系统"])
 app.include_router(concepts.router, prefix="/api/concepts", tags=["概念图谱"])
 app.include_router(knowledge.router, prefix="/api/knowledge", tags=["Claim 抽取"])
 app.include_router(learner_model.router, prefix="/api/learner-model", tags=["学习者模型"])
+from app.routers import learning_roadmaps
+app.include_router(learning_roadmaps.router, prefix="/api/learning-roadmaps", tags=["学习路线图"])
 from app.routers import coach_answer_feedback
 app.include_router(coach_answer_feedback.router, prefix="/api/learner-model", tags=["练习反馈"])
 app.include_router(outbox_operations.router, prefix="/internal/outbox")
