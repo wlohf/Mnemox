@@ -31,7 +31,9 @@
 - 完成一次实际练习，稳定 UUID 重试不会创建第二条；撤销仅限本人；跨用户盗用边 ID、撤销他人练习均被拒绝；提交前后 `user_concept_state.mastery_estimate/attempt_count/correct_count` 不变。
 - 前端用真实 React/DOM 测三种基本交互、无来源时不出题、模型选用与撤销。
 - 后端 `test_concept_connection_p0.py`、原有 `test_association_engine.py`、`test_concept_graph.py`、`test_projection_outbox.py` **48 passed**；前端专项 **12 passed**，最终全量 **108 files / 645 passed**；ESLint、汉英 UI 审计 **2636 条**、生产构建全部通过。真实用户 Key、模型付费请求和线上数据库**没有用于 P0 测试**。
-- P0 Chromium 真实浏览器闭环**尚未验收通过**：在独立 Stage7 测试的两次尝试中，临时 `aiosqlite` 连接遭遇 `RuntimeError: can't start new thread`，先后阻断注册或旧版记忆种子流程，未能执行 P0 页面提交和撤销。该失败属于测试环境线程资源，**不能作为 P0 浏览器测试通过的证据**。实验性 Stage7 脚本修改已恢复，原有已提交测试脚本不受影响。
+- **真实 Chromium 浏览器闭环已通过：16 checkpoints passed，0 JS error，0 HTTP 5xx**。新增 P0 4 项：无来源拒绝出题、有确认关系/本人笔记证据才生成、浏览器真实填空提交返回评价、不修改掌握度及 DELETE 200 撤销/前端恢复、390px 手机端截图。原 Stage7 的记忆、番茄钟、MCP 令牌及同步等 12 项原有检查继续通过。测试只用独立临时用户和 SQLite，最后自动删除。
+- **此前阻塞的原因已确认并解决**：远程 devspace sidecar 的 cgroup `TasksMax=128`，E2E 同时启动 Python/Vite/Chromium 及 aiosqlite 工作线程时触发 `RuntimeError: can't start new thread`。测试现在放在测试期间才存在的独立 systemd transient scope 中（`TasksMax=320`），执行完成 scope 自动退出、生产服务设置未改。运行脚本：`systemd-run --scope --quiet --unit=mnemox-p0-browser-<唯一时间戳> --property=TasksMax=320 /bin/bash -c 'cd /home/cloudcli/projects/mnemox && MNEMOX_STAGE7_ALLOW_SYNTHETIC_WRITES=1 node frontend/scripts/selftest-stage7.mjs'`；不得设置外部测试 Base URL。原失败脚本结果不能计为通过，以最后真实验证记录为准。
+- 验收证据：`output/stage7-browser/run-1BRlq0/summary.json`，`connection-p0-1440-zh-answered.png`、`connection-p0-390-zh.png`。以上是隔离开发环境视觉/交互验收，不等于真实付费模型质量或生产用户数据验证。
 
 ## 4. 上线前／下次体验
 

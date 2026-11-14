@@ -166,6 +166,65 @@ try {
   await shot('memory-1440-zh-readable')
   pass('memory-hides-telemetry-and-formats-structured-feedback')
 
+  // P0: user-owned confirmed prerequisite AND note evidence are required.
+  // Both the negative gate and full learner flow use only this disposable DB.
+  const connectionSeed = await page.evaluate(async () => {
+    const { apiFetch } = await import('/src/services/apiClient.ts')
+    const post = (url, body) => apiFetch(url, { method: 'POST', body: JSON.stringify(body) })
+    const prior = await post('/api/concepts', { name: '条件概率' })
+    const target = await post('/api/concepts', { name: '贝叶斯定理' })
+    const edge = await post('/api/concepts/edges', {
+      from_concept_id: prior.id, to_concept_id: target.id, edge_type: 'prerequisite_of',
+    })
+    const missing = await post('/api/concepts/connection-practice/start', {
+      text: '贝叶斯定理', mode: 'cloze',
+    })
+    const note = await post('/api/notes', {
+      title: '条件概率先修笔记', content: '条件概率是理解贝叶斯定理的基础知识。',
+    })
+    const verified = await post('/api/concepts/connection-practice/start', {
+      text: '贝叶斯定理', mode: 'cloze',
+    })
+    return { edge, missing, verified, note_id: note.id }
+  })
+  assert.equal(connectionSeed.missing.available, false, 'An ungrounded edge must not produce an exercise')
+  assert.equal(connectionSeed.verified.available, true, 'Owned note evidence must unlock the confirmed prerequisite')
+  assert.equal(connectionSeed.verified.edge_id, connectionSeed.edge.id)
+  assert(connectionSeed.verified.evidence.some(e => e.kind === 'note' && e.id === connectionSeed.note_id))
+  pass('connection-p0-gated-by-confirmed-owned-sources')
+
+  await page.goto(base + '/agent', { waitUntil: 'domcontentloaded' })
+  const recallInput = page.getByRole('textbox', { name: '要联想的学习内容' })
+  await recallInput.waitFor()
+  await recallInput.fill('贝叶斯定理')
+  await page.getByRole('button', { name: '查找关联', exact: true }).click()
+  const practice = page.getByRole('region', { name: '知识关联练习' })
+  await practice.waitFor()
+  await practice.getByRole('button', { name: '填空回忆' }).click()
+  await practice.getByRole('button', { name: '基于当前内容生成一条' }).click()
+  await practice.getByRole('textbox', { name: '你的关联解释' }).fill('条件概率')
+  await practice.getByRole('button', { name: '只对照参考答案' }).click()
+  await practice.getByRole('status').getByText('本次回答符合关系依据').waitFor()
+  assert((await practice.textContent()).includes('先修笔记'))
+  assert((await practice.textContent()).includes('这不是对概念掌握度'))
+  await shot('connection-p0-1440-zh-answered')
+  pass('connection-p0-browser-answered-without-mastery-inflation')
+  const undoResponse = page.waitForResponse(response =>
+    response.url().includes('/api/concepts/connection-practice/attempts/') &&
+    response.request().method() === 'DELETE',
+  )
+  await practice.getByRole('button', { name: '撤销本次记录' }).click()
+  const undone = await undoResponse
+  assert.equal(undone.status(), 200)
+  assert.equal((await undone.json()).revoked, true)
+  await practice.getByRole('status').waitFor({ state: 'detached' })
+  pass('connection-p0-browser-undo')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await shot('connection-p0-390-zh')
+  pass('connection-p0-mobile-layout')
+  await page.setViewportSize({ width: 1440, height: 900 })
+
   await openSettings('connections')
   await page.getByText('连接令牌（通用 MCP 客户端）', {exact:true}).waitFor()
   await page.getByRole('button',{name:'创建连接令牌'}).click()
