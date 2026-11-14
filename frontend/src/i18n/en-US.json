@@ -3349,5 +3349,10 @@
   "部分正确，还缺一个关键条件": "Partly correct; a key condition is missing",
   "这次理解有偏差": "This explanation needs correction",
   "未自动判分，请对照参考关系自查": "Not automatically graded; compare with the reference",
-  "已审核关系证据": "Verified relationship evidence"
+  "已审核关系证据": "Verified relationship evidence",
+  "先到知识图谱确认先修关系，再写一条包含先修概念名称的学习笔记，系统才能依据真实来源出题。": "Confirm the prerequisite in your knowledge graph, then write a learning note containing the prerequisite concept name. Exercises require your own evidence.",
+  "查看知识图谱": "Open knowledge graph",
+  "打开学习笔记": "Open learning notes",
+  "没有找到带有学习来源的已确认先修关系，因此不生成练习，也不自动创建知识边。": "No confirmed prerequisite with supporting study evidence was found. No exercise or permanent knowledge link was created.",
+  "先输入当前正在学习的概念。": "Enter the concept you are currently studying first."
 }

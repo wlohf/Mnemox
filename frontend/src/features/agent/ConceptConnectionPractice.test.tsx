@@ -42,8 +42,8 @@ afterEach(() => {
   host.remove()
 })
 
-async function render(text = '今天学习贝叶斯定理') {
-  await act(async () => root.render(<ConceptConnectionPractice text={text} />))
+async function render(text = '今天学习贝叶斯定理', onNavigate?: (path: string) => void) {
+  await act(async () => root.render(<ConceptConnectionPractice text={text} onNavigate={onNavigate} />))
 }
 async function click(label: string) {
   const button = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === label)
@@ -66,6 +66,20 @@ it('requires a sourced confirmed relationship and does not offer fake examples',
   expect(api.start).toHaveBeenCalledWith('今天学习贝叶斯定理', 'explain')
   expect(host.textContent).toContain('没有已确认关系证据')
   expect(host.textContent).not.toContain('本次回答符合')
+})
+
+it('always explains why a grounded exercise is unavailable and links to real study sources', async () => {
+  const navigate = vi.fn()
+  api.start.mockResolvedValue({ available: false, reason: '没有找到带有学习来源的已确认先修关系，因此不生成练习，也不自动创建知识边。' })
+  await render('贝叶斯定理', navigate)
+  expect(host.textContent).toContain('练一次知识连接')
+  await click('基于当前内容生成一条')
+  expect(host.textContent).toContain('不生成练习')
+  expect(host.textContent).toContain('先到知识图谱确认先修关系')
+  await click('查看知识图谱')
+  expect(navigate).toHaveBeenCalledWith('/graph')
+  await click('打开学习笔记')
+  expect(navigate).toHaveBeenCalledWith('/notes')
 })
 
 it('shows a single sourced explanation and permits a cloze mode', async () => {

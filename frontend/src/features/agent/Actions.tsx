@@ -404,9 +404,7 @@ export function AssociationRecall({
             已处理这次联想
           </Button>
         )}
-        {result?.associations && result.associations.length > 0 && (
-          <ConceptConnectionPractice text={text} onNavigate={onNavigate} />
-        )}
+        <ConceptConnectionPractice text={text} onNavigate={onNavigate} />
       </div>
     </section>
   )

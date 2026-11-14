@@ -139,11 +139,22 @@ export function ConceptConnectionPractice({ text, onNavigate }: { text: string; 
       <Button size="sm" variant="secondary" loading={busy === 'start'} disabled={!text.trim() || busy !== null}
         onClick={() => void start()}>{tr('基于当前内容生成一条')}</Button>
 
-      {card && !card.available && <Notice tone="ink">{card.reason}</Notice>}
+      {card && !card.available && (
+        <div className={s.connectionFeedback}>
+          <Notice tone="ink">{tr(card.reason)}</Notice>
+          <p className={s.meta}>{tr('先到知识图谱确认先修关系，再写一条包含先修概念名称的学习笔记，系统才能依据真实来源出题。')}</p>
+          {onNavigate && (
+            <div className={s.connectionModes}>
+              <Button size="sm" variant="secondary" onClick={() => onNavigate('/graph')}>{tr('查看知识图谱')}</Button>
+              <Button size="sm" variant="ghost" onClick={() => onNavigate('/notes')}>{tr('打开学习笔记')}</Button>
+            </div>
+          )}
+        </div>
+      )}
       {active && (
         <div className={s.connectionCard}>
           <p className={s.connectionPrompt}>{active.prompt}</p>
-          <p className={s.meta}>关系：{active.prerequisite.name} → {active.target.name}（已确认先修关系）</p>
+          <p className={s.meta}>{tr('关系：')}{active.prerequisite.name} → {active.target.name}{tr('（已确认先修关系）')}</p>
           <div className={s.connectionEvidence}>
             <strong>{tr('来源依据')}</strong>
             {active.evidence.map(source => (

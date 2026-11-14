@@ -166,6 +166,18 @@ try {
   await shot('memory-1440-zh-readable')
   pass('memory-hides-telemetry-and-formats-structured-feedback')
 
+  // A learner with no confirmed source must still SEE the practice entry;
+  // the UI explains what evidence is missing instead of silently hiding P0.
+  await page.goto(base + '/agent', { waitUntil: 'domcontentloaded' })
+  const emptyPractice = page.getByRole('region', { name: '知识关联练习' })
+  await emptyPractice.waitFor()
+  await page.getByRole('textbox', { name: '要联想的学习内容' }).fill('尚未连接的知识概念')
+  await emptyPractice.getByRole('button', { name: '基于当前内容生成一条' }).click()
+  await emptyPractice.getByText(/没有找到带有学习来源的已确认先修关系/).waitFor()
+  assert.equal(await emptyPractice.getByRole('button', { name: '查看知识图谱' }).count(), 1)
+  assert.equal(await emptyPractice.getByRole('button', { name: '打开学习笔记' }).count(), 1)
+  pass('connection-p0-visible-even-when-no-evidence')
+
   // P0: user-owned confirmed prerequisite AND note evidence are required.
   // Both the negative gate and full learner flow use only this disposable DB.
   const connectionSeed = await page.evaluate(async () => {
