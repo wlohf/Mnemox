@@ -368,6 +368,12 @@ async def confirm_plan(
         goal=await db.get(Goal,row.goal_id)
         if not goal:
             raise PlanConflict("PROPOSAL_STALE","目标已不存在")
+        from app.services.learning_availability_service import adaptive_planning_enabled
+        if await adaptive_planning_enabled(db, user_id, int(goal.id)):
+            raise PlanConflict(
+                "ADAPTIVE_PLANNER_OWNS_GOAL",
+                "该目标已启用自适应日程，旧学习方案不能再确认并创建任务。",
+            )
         if goal.title != decision["goal_title"]:
             goal.title = decision["goal_title"]
             await record_learning_event(

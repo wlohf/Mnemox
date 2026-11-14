@@ -35,6 +35,23 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+async def _auto_shift_goal_after_commit(user_id: int, goal_id: int) -> None:
+    """Best-effort Stage B reschedule after reliable time commits."""
+    from app.database import async_session_maker
+    from app.services.adaptive_schedule_service import auto_shift_existing_tasks
+
+    async with async_session_maker() as session:
+        try:
+            await auto_shift_existing_tasks(session, user_id, goal_id)
+            await session.commit()
+        except Exception as exc:
+            await session.rollback()
+            logger.warning(
+                "番茄钟完成后的自适应日程刷新失败 user_id=%s goal_id=%s err=%s",
+                user_id, goal_id, safe_exception_summary(exc),
+            )
+
+
 async def _refresh_profile_after_commit(user_id: int) -> None:
     """Refresh a derived profile only after the request transaction commits."""
     from app.database import async_session_maker
@@ -351,6 +368,12 @@ async def complete_pomodoro(
     # Function-scoped get_db commits the domain/event/feedback unit before the
     # response and its BackgroundTasks; request scope would run this too early.
     background_tasks.add_task(_refresh_profile_after_commit, _uid)
+    if pomodoro.task_id and pomodoro.record_origin == "recorded" and pomodoro.actual_duration is not None:
+        goal_id = await db.scalar(select(Task.goal_id).join(Goal).where(
+            Task.id == int(pomodoro.task_id), Goal.user_id == _uid,
+        ))
+        if goal_id is not None:
+            background_tasks.add_task(_auto_shift_goal_after_commit, _uid, int(goal_id))
 
     return _response(pomodoro)
 
@@ -498,5 +521,20 @@ async def batch_create_pomodoros(
         ids.append(target_id)
     await db.flush()
     if background_tasks is not None and completed_tasks.tasks:
-        background_tasks.add_task(_refresh_profile_after_commit, int(current_user.id))
+        uid = int(current_user.id)
+        background_tasks.add_task(_refresh_profile_after_commit, uid)
+        if ids:
+            goal_ids = (await db.scalars(
+                select(Task.goal_id)
+                .join(Pomodoro, Pomodoro.task_id == Task.id)
+                .join(Goal, Goal.id == Task.goal_id)
+                .where(
+                    Pomodoro.id.in_(ids),
+                    Pomodoro.record_origin == "recorded",
+                    Pomodoro.actual_duration.is_not(None),
+                    Goal.user_id == uid,
+                )
+            )).all()
+            for goal_id in sorted({int(value) for value in goal_ids}):
+                background_tasks.add_task(_auto_shift_goal_after_commit, uid, goal_id)
     return BatchCreateResponse(created=created, ids=ids)

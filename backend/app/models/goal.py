@@ -1,5 +1,5 @@
 """学习目标相关模型"""
-from sqlalchemy import Column, Integer, String, Text, Date, DateTime, ForeignKey, text
+from sqlalchemy import Boolean, Column, Date, DateTime, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.database import Base
@@ -41,6 +41,9 @@ class Goal(Base):
 class Task(Base):
     """OKR 任务表"""
     __tablename__ = "tasks"
+    __table_args__ = (
+        Index("uq_tasks_goal_planning_key", "goal_id", "planning_idempotency_key", unique=True),
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     goal_id = Column(Integer, ForeignKey("goals.id"), nullable=False, index=True, comment="所属目标")
@@ -50,6 +53,13 @@ class Task(Base):
     description = Column(Text, comment="任务描述")
     task_type = Column(String(20), comment="任务类型: learn, review, practice, summarize")
     planned_date = Column(Date, index=True, comment="计划日期")
+    roadmap_version_id = Column(Integer, ForeignKey("learning_roadmap_versions.id", ondelete="SET NULL"), nullable=True, index=True)
+    roadmap_node_key = Column(String(100), nullable=True, index=True)
+    estimated_minutes = Column(Integer, nullable=True, comment="预计剩余工作量的初始总分钟数；不代表已完成")
+    estimate_source = Column(String(40), nullable=True, comment="估计来源，如 roadmap_default_v1 / user")
+    planner_origin = Column(String(30), nullable=True, index=True, comment="roadmap 表示 Stage B 规划器创建")
+    date_locked = Column(Boolean, nullable=False, default=False, server_default="false", comment="用户锁定后规划器不得移动日期")
+    planning_idempotency_key = Column(String(120), nullable=True)
     status = Column(String(20), default="pending", index=True, comment="状态: pending, in_progress, completed")
     completed_at = Column(DateTime, comment="完成时间")
     created_at = Column(DateTime, server_default=func.now(), comment="创建时间")

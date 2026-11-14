@@ -6,7 +6,7 @@ from datetime import date, datetime, timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select, func, and_, delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -63,6 +63,8 @@ class TaskCreate(BaseModel):
     planned_date: Optional[date] = None
     chapter_id: Optional[int] = None
     parent_task_id: Optional[int] = None
+    estimated_minutes: Optional[int] = Field(default=None, ge=1, le=10080)
+    date_locked: bool = False
 
 
 class TaskUpdate(BaseModel):
@@ -73,6 +75,8 @@ class TaskUpdate(BaseModel):
     chapter_id: Optional[int] = None
     parent_task_id: Optional[int] = None
     status: Optional[str] = None
+    estimated_minutes: Optional[int] = Field(default=None, ge=1, le=10080)
+    date_locked: Optional[bool] = None
 
 
 def _goal_item(g: Goal, material_title: Optional[str] = None) -> dict:
@@ -102,6 +106,12 @@ def _task_item(t: Task, chapter_title: Optional[str] = None) -> dict:
         "description": t.description,
         "task_type": t.task_type,
         "planned_date": t.planned_date.isoformat() if t.planned_date else None,
+        "roadmap_version_id": t.roadmap_version_id,
+        "roadmap_node_key": t.roadmap_node_key,
+        "estimated_minutes": t.estimated_minutes,
+        "estimate_source": t.estimate_source,
+        "planner_origin": t.planner_origin,
+        "date_locked": bool(t.date_locked),
         "status": t.status,
         "completed_at": to_utc_iso(t.completed_at) if t.completed_at else None,
         "created_at": to_utc_iso(t.created_at) if t.created_at else None,
@@ -256,13 +266,20 @@ async def update_task(
         task.description = body.description
     if body.task_type is not None:
         task.task_type = body.task_type
-    if body.planned_date is not None:
+    if "planned_date" in fields_set:
+        if task.planner_origin == "roadmap" and body.planned_date != task.planned_date:
+            task.date_locked = True
         task.planned_date = body.planned_date
+    if "estimated_minutes" in fields_set:
+        task.estimated_minutes = body.estimated_minutes
+        task.estimate_source = "user" if body.estimated_minutes is not None else None
+    if body.date_locked is not None:
+        task.date_locked = bool(body.date_locked)
     if body.status is not None and body.status != "completed":
         task.status = body.status
         task.completed_at = None
 
-    for field in ("description", "task_type", "planned_date", "chapter_id"):
+    for field in ("description", "task_type", "chapter_id"):
         if field in fields_set and getattr(body, field) is None:
             setattr(task, field, None)
     if body.status == "completed":
@@ -560,6 +577,9 @@ async def create_goal_task(
         description=body.description,
         task_type=body.task_type,
         planned_date=body.planned_date,
+        estimated_minutes=body.estimated_minutes,
+        estimate_source="user" if body.estimated_minutes is not None else None,
+        date_locked=bool(body.date_locked),
         status="pending",
     )
     db.add(task)
@@ -719,6 +739,13 @@ async def generate_next_week_tasks(
     goal = goal_result.scalar_one_or_none()
     if not goal:
         raise HTTPException(status_code=404, detail="目标不存在")
+
+    from app.services.learning_availability_service import adaptive_planning_enabled
+    if await adaptive_planning_enabled(db, int(current_user.id), int(goal_id)):
+        raise HTTPException(status_code=409, detail={
+            "code": "ADAPTIVE_PLANNER_OWNS_GOAL",
+            "message": "该目标已启用自适应日程，旧的下周计划器不能再创建任务。",
+        })
 
     if not goal.plan_start_date:
         raise HTTPException(status_code=400, detail="请先设定学习计划")

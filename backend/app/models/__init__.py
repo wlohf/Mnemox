@@ -17,6 +17,7 @@ from app.models.material import Material, Chapter  # noqa: F401
 from app.models.goal import Goal, Task  # noqa: F401
 from app.models.study_plan_proposal import StudyPlanProposal  # noqa: F401
 from app.models.learning_roadmap import DiagnosticRun, LearningRoadmapVersion  # noqa: F401
+from app.models.adaptive_schedule import LearningAvailability, LearningDayOverride, ManualStudyTimeEntry  # noqa: F401
 from app.models.session import StudySession, Conversation  # noqa: F401
 from app.models.question import Question, QuizRecord, WrongQuestion, ReviewSchedule  # noqa: F401
 from app.models.note import Note, NoteLink  # noqa: F401
@@ -86,6 +87,7 @@ OWNER_REQUIRED_MODELS = (
     ConversationSummary, ChatToolCall, ChatActionDraft, ChatMemoryEvent, DailyPlan, Goal, LearningEvent, Material, MotivationQuote,
     Note, Question, ReviewSchedule, StudySession, UserMemory, WrongQuestion,
     OutputEvaluation, ChapterQuizAttempt, DayCompletionAck, DiagnosticRun, LearningRoadmapVersion,
+    LearningAvailability, LearningDayOverride, ManualStudyTimeEntry,
 )
 
 
