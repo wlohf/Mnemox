@@ -16,6 +16,7 @@ import {
 import { tr } from '../../i18n'
 import s from './roadmap.module.css'
 import { RoadmapSetupPanel } from './RoadmapSetupPanel'
+import { AdaptivePlanPanel } from './AdaptivePlanPanel'
 
 const STATE_ICON: Record<RoadmapStatus, typeof CircleHelp> = {
   needs_diagnosis: CircleHelp,
@@ -240,7 +241,8 @@ export function RoadmapPage() {
               </div>
             </section>
 
-            <p className={s.caution}>{tr('路线状态只从本人现有证据派生；尚未创建计划任务，学习时长、自述与 AI Coding 结果不自动证明掌握。')}</p>
+            <p className={s.caution}>{tr('路线状态只从本人现有证据派生；学习时长、自述与 AI Coding 结果不自动证明掌握。')}</p>
+            <AdaptivePlanPanel roadmap={data} onTasksChanged={() => query.refetch()} />
             <div className={s.columns}>
               <section className={s.timeline} aria-label={tr('路线阶段与节点')}>
                 <div className={s.timelineHeading}>

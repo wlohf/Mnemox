@@ -2,7 +2,7 @@
 
 > 设计日期：2026-11-14
 >
-> **状态：技术方案已由用户确认。2026-11-14 已授权进入阶段 A 实施；本文件冻结为设计基线，具体代码与验收记录见 `2026-11-14_learning-roadmap-stage-a-implementation.md`。阶段 A 完成前不进入 B/C/D，未单独授权不部署生产。**
+> **状态：技术方案已由用户确认。Stage A 已完成并于 2026-11-14 上线；Stage B 已完成本地实现与隔离验收、尚未部署生产。具体记录见 `2026-11-14_learning-roadmap-stage-a-implementation.md` 与 `2026-11-14_learning-roadmap-stage-b-implementation.md`。Stage C/D 尚未实施。**
 >
 > 基于两份原始设计：docs/learning/2026-11-14_mnemox-adaptive-learning-roadmap-v1.md 与 docs/learning/2026-11-14_personalized-learning-roadmap-design-v1.md；并基于已上线的 M0/M2 路线图版本 a63e1fb，以及现有 Goal/Task、Pomodoro、LearnerEvidence、ReviewSchedule、StudyPlanProposal 的真实代码。
 >

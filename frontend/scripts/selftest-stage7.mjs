@@ -234,6 +234,72 @@ try {
   pass('roadmap-stage-a-confirmed-mobile-no-overflow')
   await page.setViewportSize({width:1440,height:900})
 
+
+  // Stage B: default budget + one-day override -> preview -> explicit task write.
+  const execution = page.getByRole('region', {name:'自适应执行计划'})
+  await execution.waitFor()
+  await execution.getByText('今日预算', {exact:true}).waitFor()
+  const stageBBefore = await page.evaluate(async goalId => {
+    const { apiFetch } = await import('/src/services/apiClient.ts')
+    const availability = await apiFetch('/api/goals/' + goalId + '/availability')
+    const plan = await apiFetch('/api/goals/' + goalId + '/adaptive-plan?days=7')
+    const tasks = await apiFetch('/api/goals/' + goalId + '/tasks')
+    await apiFetch('/api/goals/' + goalId + '/availability', {
+      method:'PUT',
+      body:JSON.stringify({
+        time_zone:'Asia/Shanghai',
+        default_minutes:120,
+        weekday_minutes:{},
+        auto_shift_unlocked:false,
+        expected_revision:availability.revision,
+      }),
+    })
+    await apiFetch('/api/goals/' + goalId + '/availability/dates/' + plan.from, {
+      method:'PUT',
+      body:JSON.stringify({available_minutes:60, expected_revision:0}),
+    })
+    const afterAvailability = await apiFetch('/api/goals/' + goalId + '/availability')
+    const afterPlan = await apiFetch('/api/goals/' + goalId + '/adaptive-plan?days=7')
+    return {beforeTasks:tasks, availability:afterAvailability, plan:afterPlan}
+  }, roadmapGoals.ai)
+  assert.equal(stageBBefore.beforeTasks.length, 0, 'Stage B preview must not create tasks')
+  assert.equal(stageBBefore.availability.default_minutes, 120)
+  assert.equal(stageBBefore.plan.daily[0].capacity_minutes, 60)
+  assert.equal(stageBBefore.plan.daily[1].capacity_minutes, 120)
+  pass('roadmap-stage-b-day-override-does-not-rewrite-default-budget')
+
+  await execution.getByRole('button', {name:'刷新计划', exact:true}).click()
+  await page.waitForFunction(() => {
+    const region = document.querySelector('[aria-label="自适应执行计划"]')
+    return region && region.textContent?.includes('60')
+  })
+  assert((await execution.textContent()).includes('时间只影响排程'))
+  pass('roadmap-stage-b-preview-is-visible-without-completion-or-mastery-claims')
+
+  await execution.getByRole('button', {name:'确认 7 天计划并启用', exact:true}).click()
+  await execution.getByText('自适应日程已启用', {exact:true}).waitFor()
+  const stageBAfter = await page.evaluate(async goalId => {
+    const { apiFetch } = await import('/src/services/apiClient.ts')
+    const availability = await apiFetch('/api/goals/' + goalId + '/availability')
+    const tasks = await apiFetch('/api/goals/' + goalId + '/tasks')
+    return {availability,tasks}
+  }, roadmapGoals.ai)
+  assert.equal(stageBAfter.availability.planning_mode, 'adaptive')
+  assert(stageBAfter.tasks.length > 0, 'Stage B confirmation should create planner-owned roadmap tasks')
+  assert(stageBAfter.tasks.every(task => task.planner_origin === 'roadmap'))
+  assert(stageBAfter.tasks.every(task => task.status === 'pending'))
+  pass('roadmap-stage-b-explicit-confirmation-creates-only-pending-planner-tasks')
+
+  await shot('roadmap-stage-b-adaptive-1440')
+  await page.setViewportSize({width:390,height:844})
+  await shot('roadmap-stage-b-adaptive-390')
+  const stageBOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  )
+  assert(stageBOverflow <= 5, 'Stage B roadmap caused horizontal overflow: ' + stageBOverflow)
+  pass('roadmap-stage-b-adaptive-mobile-no-overflow')
+  await page.setViewportSize({width:1440,height:900})
+
   // Regression: focus must be directly reachable without opening a Plan hub.
   const directFocus = page.getByRole('navigation', {name:'页面'}).getByRole('button',{name:'番茄钟',exact:true})
   await directFocus.click()
@@ -336,6 +402,31 @@ try {
   await shot('connection-p0-390-zh')
   pass('connection-p0-mobile-layout')
   await page.setViewportSize({ width: 1440, height: 900 })
+
+  // Stage B legitimately created tasks for the first synthetic user. Switch to a
+  // fresh browser context before MCP emptiness checks so IndexedDB/localStorage
+  // and server data both preserve the older regression's no-evidence precondition.
+  const mcpContext = await browser.newContext({viewport:{width:1440,height:900},timezoneId:'Asia/Shanghai'})
+  page = await mcpContext.newPage()
+  page.setDefaultTimeout(15000)
+  page.on('pageerror', err => browserErrors.push(err.message.slice(0,180)))
+  page.on('response', resp => {
+    if (new URL(resp.url()).pathname.startsWith('/api/') && resp.status() >= 500) apiErrors.push(resp.status())
+  })
+  await page.goto(base + '/login', {waitUntil:'domcontentloaded'})
+  await page.evaluate(async () => {
+    const { register } = await import('/src/services/authApi.ts')
+    const { useAuthStore } = await import('/src/stores/authStore.ts')
+    const username = `s7_mcp_${crypto.randomUUID().slice(0,8)}`
+    const password = 'Synthetic-only-' + crypto.randomUUID()
+    await register(username, username + '@example.com', password)
+    await useAuthStore.getState().login(username, password)
+  })
+  await page.getByRole('button', {name:'账户和设置',exact:true}).waitFor()
+  await page.evaluate(async () => {
+    const { useShell } = await import('/src/app/shell/shellStore.ts')
+    useShell.getState().setOnboardingOpen(false)
+  })
 
   await openSettings('connections')
   await page.getByText('连接令牌（通用 MCP 客户端）', {exact:true}).waitFor()
