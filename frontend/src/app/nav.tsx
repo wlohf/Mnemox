@@ -12,6 +12,7 @@ import {
   Library,
   Lightbulb,
   MessageSquareText,
+  Route,
   NotebookPen,
   Sunrise,
   Target,
@@ -57,6 +58,7 @@ export interface NavEntry {
 
 export const PRIMARY_NAV: NavEntry[] = [
   { key: 'today', path: '/today', label: '今天', icon: <Sunrise />, match: ['/dashboard', '/agent', '/intervention'] },
+  { key: 'roadmap', path: '/roadmap', label: '学习路线', icon: <Route /> },
   { key: 'coach', path: '/', label: '教练对话', icon: <MessageSquareText />, match: ['/conversations'] },
   { key: 'focus', path: '/pomodoro', label: '番茄钟', icon: <Timer /> },
 ]

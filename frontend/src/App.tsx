@@ -39,6 +39,7 @@ const MasteryPage = lazy(() => import('./features/mastery/MasteryPage').then(m =
 const GraphPage = lazy(() => import('./features/graph/GraphPage').then(m => ({ default: m.GraphPage })))
 const ReportPage = lazy(() => import('./features/report/ReportPage').then(m => ({ default: m.ReportPage })))
 const ProgressPage = lazy(() => import('./features/progress/ProgressPage').then(m => ({ default: m.ProgressPage })))
+const RoadmapPage = lazy(() => import('./features/roadmap/RoadmapPage').then(m => ({ default: m.RoadmapPage })))
 const AgentPage = lazy(() => import('./features/agent/AgentPage').then(m => ({ default: m.AgentPage })))
 const KnowledgeLabPage = lazy(() => import('./features/knowledgeLab/KnowledgeLabPage').then(m => ({ default: m.KnowledgeLabPage })))
 const ConsentPage = lazy(() => import('./features/oauth/ConsentPage').then(m => ({ default: m.ConsentPage })))
@@ -128,6 +129,7 @@ function App() {
               <Route path="/mastery" element={<MasteryPage />} />
               <Route path="/graph" element={<GraphPage />} />
               <Route path="/progress" element={<ProgressPage />} />
+              <Route path="/roadmap" element={<RoadmapPage />} />
               <Route path="/profile" element={<Navigate to="/eda#profile" replace />} />
               <Route path="/prompts" element={<SettingsRedirect section="prompts" />} />
               <Route path="/eda" element={<ReportPage />} />

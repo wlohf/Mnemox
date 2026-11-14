@@ -134,6 +134,54 @@ try {
   })
   pass('isolated-login-and-authenticated-shell')
 
+  // M0/M2: Same visual shell, different user goals and conservative evidence.
+  // All synthetic accounts/goals live in this throwaway SQLite database.
+  await page.goto(base + '/roadmap', { waitUntil: 'domcontentloaded' })
+  await page.getByRole('heading', { name: '学习路线图', exact: true }).waitFor()
+  await page.getByText('AI 应用开发 / Agent / RAG', { exact: true }).waitFor()
+  assert((await page.locator('body').innerText()).includes('待诊断'))
+  assert((await page.locator('body').innerText()).includes('有充分掌握证据的必修节点'))
+  await shot('roadmap-1440-empty-evidence')
+  pass('roadmap-visible-from-primary-navigation-with-honest-unknowns')
+
+  const roadmapGoals = await page.evaluate(async () => {
+    const { apiFetch } = await import('/src/services/apiClient.ts')
+    const make = title => apiFetch('/api/goals', {
+      method: 'POST', body: JSON.stringify({ title }),
+    })
+    const ai = await make('AI Agent 应用开发')
+    const english = await make('英语听说基础')
+    return { ai: ai.id, english: english.id }
+  })
+  await page.goto(base + '/roadmap?view=goal:' + roadmapGoals.english, { waitUntil: 'domcontentloaded' })
+  await page.getByText('英语学习与表达', { exact: true }).waitFor()
+  await page.getByText('基础句型与语法', { exact: true }).waitFor()
+  assert(!(await page.locator('body').innerText()).includes('Tool Calling / Schema 校验'))
+  await shot('roadmap-1440-english')
+  pass('roadmap-different-goal-produces-different-nodes')
+
+  await page.goto(base + '/roadmap?view=goal:' + roadmapGoals.ai, { waitUntil: 'domcontentloaded' })
+  await page.getByText('AI 应用开发 / Agent / RAG', { exact: true }).waitFor()
+  const currentRoadmap = await page.evaluate(async () => {
+    const { apiFetch } = await import('/src/services/apiClient.ts')
+    return apiFetch('/api/learning-roadmaps/current?direction_key=auto')
+  })
+  assert.equal(currentRoadmap.goal?.id, roadmapGoals.english)
+  const savedPath = page.url()
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  assert.equal(page.url(), savedPath)
+  await page.getByText('AI 应用开发 / Agent / RAG', { exact: true }).waitFor()
+  pass('roadmap-goal-query-persists-through-page-reload')
+
+  await page.setViewportSize({width:390,height:844})
+  await shot('roadmap-390-zh')
+  const roadmapOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  )
+  assert(roadmapOverflow <= 5, 'Roadmap caused horizontal overflow: ' + roadmapOverflow)
+  pass('roadmap-mobile-390-no-horizontal-overflow')
+  await page.setViewportSize({width:1440,height:900})
+
   // Regression: focus must be directly reachable without opening a Plan hub.
   const directFocus = page.getByRole('navigation', {name:'页面'}).getByRole('button',{name:'番茄钟',exact:true})
   await directFocus.click()
@@ -318,6 +366,8 @@ try {
 
   await closeSettings()
   await page.goto(base + '/today',{waitUntil:'domcontentloaded'})
+  await page.getByRole('button',{name:'Learning route · Next step'}).waitFor()
+  pass('today-page-exposes-next-roadmap-action')
   await shot('today-1440-en')
   await page.goto(base + '/memory?tab=journal',{waitUntil:'domcontentloaded'})
   await shot('journal-1440-en')

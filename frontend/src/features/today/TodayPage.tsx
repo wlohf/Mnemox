@@ -44,7 +44,7 @@ import { TodayDataNotices } from './TodayDataNotices'
 import { CoachSuggestion } from './CoachSuggestion'
 import { JournalStrip } from './JournalStrip'
 import { DayProgressCard, ProgressTags, useDayProgress } from './DayProgressCard'
-import { trf } from '../../i18n'
+import { tr, trf } from '../../i18n'
 import { shouldOfferFocusTimer, useTodayData, type Candidate, type DraftCard, type QueueItem } from './useTodayData'
 import s from './today.module.css'
 
@@ -195,6 +195,9 @@ function Greeting({ data }: { data: Data }) {
         )}
         <RhythmLine data={data} />
       </div>
+      <button type="button" className={s.roadmapLink} onClick={() => navigate('/roadmap')}>
+        {tr('学习路线 · 查看下一步')}
+      </button>
       {goal && (
         <button type="button" className={s.goalPill} onClick={() => navigate('/goals')}>
           <ProgressRing value={ratio} size={36} stroke={3} label={`今日安排完成 ${Math.round(ratio * 100)}%`}>
