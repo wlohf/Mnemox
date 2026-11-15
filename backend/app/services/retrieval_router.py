@@ -8,6 +8,7 @@ source alongside notes, confirmed memories, concepts, and learner state.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
@@ -28,6 +29,9 @@ from app.services.material_retrieval_backend import (
     create_material_retrieval_backend,
 )
 from app.services.memory_declaration_service import expire_memory_facts
+from app.utils.error_safety import safe_exception_summary
+
+logger = logging.getLogger(__name__)
 
 ROUTER_SOURCE_TYPES = ("material", "note", "memory", "concept", "learner_state")
 CONFIRMED_REVIEW_STATUS = "confirmed"
@@ -226,28 +230,45 @@ class RetrievalRouter:
         degraded: dict[str, str] = {}
         for source in requested:
             try:
-                if source == "material":
-                    hits = await self._search_materials(
+                # Optional retrieval must never poison the request transaction.
+                # PostgreSQL marks the whole transaction failed after a SQL error;
+                # isolate each source behind a SAVEPOINT so a degraded source can
+                # truly degrade while later reads/writes remain usable.
+                begin_nested = getattr(self.db, "begin_nested", None)
+                if callable(begin_nested):
+                    async with begin_nested():
+                        hits = await self._search_source(
+                            source,
+                            query,
+                            user_id=user_id,
+                            source_limit=source_limit,
+                            material_ids=material_ids,
+                            material_id_min=material_id_min,
+                            material_id_max=material_id_max,
+                            project_id=project_id,
+                        )
+                else:
+                    # Lightweight fake DBs used by unit tests do not expose
+                    # transaction APIs; preserve their existing contract.
+                    hits = await self._search_source(
+                        source,
                         query,
                         user_id=user_id,
-                        limit=source_limit,
+                        source_limit=source_limit,
                         material_ids=material_ids,
                         material_id_min=material_id_min,
                         material_id_max=material_id_max,
                         project_id=project_id,
                     )
-                elif source == "note":
-                    hits = await self._search_context_store(query, user_id, source, source_limit)
-                elif source == "memory":
-                    hits = await self._search_memories(query, user_id, source_limit)
-                elif source == "concept":
-                    hits = await self._search_concepts(query, user_id, source_limit)
-                else:
-                    hits = await self._search_learner_state(query, user_id, source_limit)
                 results[source] = hits
             except Exception as exc:
                 degraded[source] = type(exc).__name__
                 results[source] = []
+                logger.warning(
+                    "retrieval source degraded source=%s error=%s",
+                    source,
+                    safe_exception_summary(exc),
+                )
 
         non_empty = {source: hits for source, hits in results.items() if hits}
         if len(non_empty) <= 1:
@@ -272,6 +293,36 @@ class RetrievalRouter:
             fusion=fusion,
         )
         return RetrievalResponse(fused, diagnostics)
+
+    async def _search_source(
+        self,
+        source: str,
+        query: str,
+        *,
+        user_id: int,
+        source_limit: int,
+        material_ids: Optional[Sequence[int]],
+        material_id_min: int | None,
+        material_id_max: int | None,
+        project_id: int | None,
+    ) -> list[RetrievalHit]:
+        if source == "material":
+            return await self._search_materials(
+                query,
+                user_id=user_id,
+                limit=source_limit,
+                material_ids=material_ids,
+                material_id_min=material_id_min,
+                material_id_max=material_id_max,
+                project_id=project_id,
+            )
+        if source == "note":
+            return await self._search_context_store(query, user_id, source, source_limit)
+        if source == "memory":
+            return await self._search_memories(query, user_id, source_limit)
+        if source == "concept":
+            return await self._search_concepts(query, user_id, source_limit)
+        return await self._search_learner_state(query, user_id, source_limit)
 
     async def _search_materials(
         self,
