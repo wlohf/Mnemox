@@ -1,0 +1,18 @@
+# Audited false positives, scoped to exact historical findings.
+# Do not add real or unverified credentials here.
+
+# Mock onboarding provider input; no network provider is contacted by this test.
+eb12924245dd1953a602e5a1664ea1edd255d0ea:frontend/src/features/onboarding/ConnectAIPanel.test.tsx:generic-api-key:68
+eb12924245dd1953a602e5a1664ea1edd255d0ea:frontend/src/features/onboarding/ConnectAIPanel.test.tsx:generic-api-key:76
+
+# A 64-character SHA-256 source-file digest, not an API credential.
+e7b73c082f8ccd1367a832635bed6c34fcdb7513:docs/updates/2026/2026-11-11_proactivity-step9-verification.json:generic-api-key:78
+
+# Local test-user password used only by the isolated notification API fixture.
+dcd567f957d25b65a6fd17789f476e801655dd92:backend/tests/test_notifications.py:generic-api-key:56
+
+# Deliberate redaction-test input, not a working provider credential.
+be5c008de611a53b4add9c31031090fd155ea6bf:backend/tests/test_mcp_bridge.py:generic-api-key:269
+
+# Explicit fake provider configuration in the graph shadow test fixture.
+e2fe47b40ac829cd5ccb770bf50977e3234b402a:backend/tests/test_graph_shadow_stage6.py:generic-api-key:296
