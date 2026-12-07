@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Eye, FilePlus2, FolderSync, Import, Pencil, Save, Search, Trash2, Undo2, X } from 'lucide-react'
 import { Button, Chip, Confirm, Empty, IconButton, Input, Menu, Segmented, Skeleton, toast } from '../../ui'
@@ -34,10 +34,14 @@ export function NotesPage() {
   const [importOpen, setImportOpen] = useState(false)
   const [vaultOpen, setVaultOpen] = useState(false)
   const [vaultSupported, setVaultSupported] = useState(false)
+  const [vaultSchedules, setVaultSchedules] = useState(false)
   useEffect(() => {
     let cancelled = false
     getObsidianCapabilities().then(caps => {
-      if (!cancelled) setVaultSupported(caps.vault_sync)
+      if (!cancelled) {
+        setVaultSupported(caps.vault_sync)
+        setVaultSchedules(caps.vault_schedules === true)
+      }
     }).catch(() => { if (!cancelled) setVaultSupported(false) })
     return () => { cancelled = true }
   }, [])
@@ -55,23 +59,24 @@ export function NotesPage() {
     void ed.create()
   }, [])
 
-  // Ctrl+S saves
+  const save = useCallback(async () => {
+    if (!ed.active || !dirty || ed.saving) return
+    const saved = await ed.save()
+    if (saved) toast.success('已保存')
+    else toast.error('保存失败')
+  }, [dirty, ed])
+
+  // Ctrl+S saves only when there are unsaved changes and no save is in flight
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
-        void save()
+        if (dirty && !ed.saving) void save()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  })
-
-  const save = async () => {
-    const saved = await ed.save()
-    if (saved) toast.success('已保存')
-    else if (ed.active) toast.error('保存失败')
-  }
+  }, [dirty, ed.saving, save])
 
   const aside = useMemo(
     () => (
@@ -88,12 +93,8 @@ export function NotesPage() {
     [ed.active, dirty],
   )
 
-  usePageChrome({
-    title: '笔记',
-    bare: true,
-    aside,
-    asideLabel: '笔记助手',
-    actions: (
+  const actions = useMemo(
+    () => (
       <Menu
         align="end"
         trigger={
@@ -103,10 +104,19 @@ export function NotesPage() {
         }
         items={[
           { key: 'import', label: '导入 Markdown / Obsidian', icon: <Import />, onSelect: () => setImportOpen(true) },
-          ...(vaultSupported ? [{ key: 'vault', label: '同步 Obsidian Vault', icon: <FolderSync />, onSelect: () => setVaultOpen(true) }] : []),
+          ...(vaultSupported || vaultSchedules ? [{ key: 'vault', label: '同步 Obsidian Vault', icon: <FolderSync />, onSelect: () => setVaultOpen(true) }] : []),
         ]}
       />
     ),
+    [vaultSupported, vaultSchedules],
+  )
+
+  usePageChrome({
+    title: '笔记',
+    bare: true,
+    aside,
+    asideLabel: '笔记助手',
+    actions,
   })
 
   const folders: Array<{ key: FolderKey; label: string; count: number }> = [
@@ -118,10 +128,7 @@ export function NotesPage() {
 
   const uploadForEditor = async (file: File): Promise<MarkdownLiveEditorImageResult | null> => {
     const r = await uploadImage(file)
-    if (!r) {
-      toast.error('图片上传失败')
-      return null
-    }
+    if (!r) return null
     return { url: r.url, markdown: r.markdown, alt: r.original_name || r.filename }
   }
 
@@ -335,11 +342,12 @@ export function NotesPage() {
         onImported={async (items, warnings) => {
           let last = null
           for (const it of items) last = await ed.createNote({ title: it.title, content: it.content, note_type: 'general', tags: [] })
-          if (last) ed.open(last)
+          if (last) ed.openCreated(last)
           toast.success(`已导入 ${items.length} 篇笔记`, warnings ? { description: `有 ${warnings} 个提醒，比如找不到的图片附件。` } : undefined)
         }}
       />
-      {vaultSupported && <VaultDialog open={vaultOpen} onOpenChange={setVaultOpen} />}
+      {(vaultSupported || vaultSchedules) && <VaultDialog open={vaultOpen} onOpenChange={setVaultOpen}
+        manualSupported={vaultSupported} schedulesSupported={vaultSchedules} />}
     </div>
   )
 }
