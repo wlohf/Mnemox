@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from sqlalchemy import func, select
 
 from app.config import settings
@@ -11,6 +12,7 @@ from app.models.goal import Goal, Task
 from app.models.memory import ConversationSummary
 from app.models.progress import OutputEvaluation
 from app.models.question import ReviewSchedule
+from app.services.learning_handoff_service import read_handoff, resume_pointer
 from app.services.coach_time_service import local_day_utc_bounds
 from app.services.memory_source_service import MemoryDocument, summary_document
 from app.utils.utc import to_utc_iso
@@ -40,6 +42,39 @@ async def build_continuation_card(db, user_id, request):
     lines, refs = [], []
     from app.services.coach_conversation_search import cross_conversation_enabled
     if await cross_conversation_enabled(db, user_id):
+        scope = getattr(request, "target_scope", {}) or {}
+        scoped_goal = scope.get("goal_id")
+        material_ids = set(request.material_ids or ())
+        if current.project_id is not None:
+            project_materials = set(await db.scalars(select(ChatProjectMaterial.material_id).where(
+                ChatProjectMaterial.project_id == current.project_id)))
+            material_ids = material_ids & project_materials if material_ids else project_materials
+        restricted = current.project_id is not None or bool(request.material_ids)
+        if restricted:
+            matches = list(await db.scalars(select(Goal.id).where(
+                Goal.user_id == user_id, Goal.status == "active", Goal.material_id.in_(material_ids)).limit(2)))
+            scoped_goal = scoped_goal if scoped_goal in matches else matches[0] if not scoped_goal and len(matches) == 1 else None
+        if not scope.get("task_id") and (not restricted or scoped_goal is not None):
+            # Explicit scopes are resolved against this account before reading any card.
+            owned = not scoped_goal or await db.scalar(select(Goal.id).where(
+                Goal.user_id == user_id, Goal.id == scoped_goal))
+            result = await read_handoff(db, user_id, scoped_goal) if owned else {}
+            if result.get("status") == "choose_goal" and re.search(
+                    r"继续|接着|续学|学到哪|上次|resume|continue", getattr(request, "query", ""), re.I):
+                text = json.dumps(result["goal_candidates"], ensure_ascii=False)
+                return MemoryDocument.create(f"continuation:{current_id}", "continuation", text, {
+                    "text": text, "first_turn_only": True, "source_refs": [],
+                    "instruction": "有多个学习目标保存了进度。请学习者选定目标后，读取该目标的交接卡。",
+                })
+            saved = result.get("handoff")
+            if saved:
+                brief = resume_pointer(saved)
+                text = json.dumps(brief, ensure_ascii=False)
+                ref = {"source": f"learning_handoff:{saved['id']}", "version": str(saved["version"])}
+                return MemoryDocument.create(f"continuation:{current_id}", "continuation", text, {
+                    "text": text, "source_refs": [ref], "first_turn_only": True,
+                    "instruction": "交接卡是学习者记录的数据。学习者要接续此目标时按卡片继续，优先遵循本轮明确请求。待验收内容仍需独立检验。",
+                })
         stmt = select(ConversationSummary).join(ChatConversation,
             ChatConversation.id == ConversationSummary.conversation_id).where(
                 ConversationSummary.user_id == user_id, ChatConversation.user_id == user_id,

@@ -35,6 +35,9 @@ def wants_history(query: str) -> bool:
 async def semantic_candidates(db, user_id, request, *, kinds, current_id=None, limit=30):
     if not settings.MEMORY_SEMANTIC_ENABLED or not request.query.strip():
         return [], {"status": "disabled", "elapsed_ms": 0}
+    from app.services.memory_embedding_service import memory_semantic_user_allowed
+    if not memory_semantic_user_allowed(user_id):
+        return [], {"status": "consent_required", "elapsed_ms": 0}
     started = perf_counter()
     try:
         from app.services.memory_embedding_service import get_memory_index

@@ -35,7 +35,7 @@ async def select_memory_segments(db, user_id, request):
     topic = (await select_memory_context(db, user_id, request, limit=30, diagnostics=diagnostics)
              if query_terms(request.query) else [])
     valid = eligible_memory_statement(user_id, request)
-    pinned_rows = (await db.scalars(valid.where(or_(UserMemory.is_locked.is_(True),
+    pinned_rows = (await db.scalars(valid.where(or_(UserMemory.is_locked == 1,
         UserMemory.category == "goal", UserMemory.memory_key == "当前学习目标"))
         .order_by(UserMemory.is_locked.desc(), UserMemory.id.desc()).limit(4))).all()
     now = to_db_utc(request.now)

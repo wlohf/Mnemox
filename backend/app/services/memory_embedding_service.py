@@ -17,12 +17,22 @@ class MemoryEmbeddingUnavailable(RuntimeError):
     pass
 
 
+def memory_semantic_user_allowed(user_id: int) -> bool:
+    """External memory Embedding requires explicit per-user allowlist in public deployments."""
+    if str(settings.ENVIRONMENT).lower() not in {"prod", "production"}:
+        return True
+    allowed = {value.strip() for value in str(settings.MEMORY_SEMANTIC_ALLOWED_USER_IDS).split(",")
+               if value.strip().isdigit()}
+    return str(int(user_id)) in allowed
+
+
 class ChromaMemoryIndex:
     def __init__(self):
         self._client = None
         self._collection = None
         self._model = None
         self._fingerprint = ""
+        self._credential_hash = None
         self._ready_lock = asyncio.Lock()
         self._query_vectors = {}
         self._vector_lock = asyncio.Lock()
@@ -41,7 +51,13 @@ class ChromaMemoryIndex:
         if not config.enabled:
             raise MemoryEmbeddingUnavailable("memory_embedding_not_configured")
         async with self._ready_lock:
-            if self._fingerprint == config.fingerprint and self._collection is not None:
+            from app.ai.rag_service import load_rag_settings
+            saved = load_rag_settings()
+            api_key = str(saved.get("api_key") or settings.OPENAI_API_KEY or "")
+            credential_hash = hashlib.sha256(api_key.encode()).hexdigest()
+            if (self._fingerprint == config.fingerprint and self._collection is not None
+                    and self._credential_hash in (None, credential_hash)):
+                self._credential_hash = credential_hash
                 return config
             from app.ai.rag_service import create_embedding_model, load_rag_settings
             from app.utils.outbound_url import validate_ai_provider_url
@@ -61,6 +77,7 @@ class ChromaMemoryIndex:
 
             self._client, self._collection, self._model = await asyncio.to_thread(initialize)
             self._fingerprint = config.fingerprint
+            self._credential_hash = credential_hash
             self._query_vectors.clear()
         return config
 
@@ -77,6 +94,8 @@ class ChromaMemoryIndex:
             return self._query_vectors[key]
 
     async def query(self, *, user_id, text, kinds, limit=30):
+        if not memory_semantic_user_allowed(user_id):
+            raise MemoryEmbeddingUnavailable("memory_provider_consent_required")
         async def run():
             await self._ready()
             collection = self._collection
@@ -98,6 +117,8 @@ class ChromaMemoryIndex:
         return await asyncio.wait_for(run(), timeout=settings.MEMORY_RETRIEVAL_TIMEOUT_SECONDS)
 
     async def metadata(self, user_id):
+        if not memory_semantic_user_allowed(user_id):
+            raise MemoryEmbeddingUnavailable("memory_provider_consent_required")
         await self._ready()
         collection = self._collection
         result = {}
@@ -113,6 +134,8 @@ class ChromaMemoryIndex:
             offset += len(ids)
 
     async def upsert(self, user_id, document):
+        if not memory_semantic_user_allowed(user_id):
+            raise MemoryEmbeddingUnavailable("memory_provider_consent_required")
         async def run():
             await self._ready()
             collection, model = self._collection, self._model

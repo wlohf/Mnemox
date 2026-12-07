@@ -270,13 +270,24 @@ class RetrievalRouter:
                     safe_exception_summary(exc),
                 )
 
+        # Rerank only AFTER user-scoped SQL/Chroma reads have verified owner
+        # access. When disabled, preserve all existing retrieval semantics.
+        from app.services.rag_rerank_service import allow_rerank_user, rerank_owned_hits
+        rerank_allowed = allow_rerank_user(user_id) and bool(query.strip())
+        candidate_limit = min(18, max(limit, limit * 3)) if rerank_allowed else limit
         non_empty = {source: hits for source, hits in results.items() if hits}
         if len(non_empty) <= 1:
-            fused = next(iter(non_empty.values()), [])[:limit]
+            fused = next(iter(non_empty.values()), [])[:candidate_limit]
             fusion = "direct"
         else:
-            fused = self._rrf_fuse(non_empty, limit)
+            fused = self._rrf_fuse(non_empty, candidate_limit)
             fusion = "rrf"
+
+        if rerank_allowed:
+            fused, rerank_state = await rerank_owned_hits(query, fused, user_id=user_id)
+            if rerank_state == "ok":
+                fusion += "+rerank"
+        fused = fused[:limit]
 
         if load_level != L1:
             loaded: list[RetrievalHit] = []

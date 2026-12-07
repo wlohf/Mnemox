@@ -90,9 +90,28 @@ class MemoryIndexWorker:
     async def run_once(self):
         if not settings.MEMORY_SEMANTIC_ENABLED:
             return {"status": "disabled"}
+        # A configured feature flag is not proof that an embedding provider is
+        # available. Avoid a noisy, billable retry cycle when no key was set.
+        from app.services.memory_embedding_service import get_memory_index
+        if not get_memory_index().configuration().enabled:
+            self._after_user = 0
+            return {"status": "unconfigured", "upserts": 0}
+        # In production, an API key must never make every user\'s learning
+        # notes eligible for external embedding without their explicit opt-in.
+        if str(settings.ENVIRONMENT).lower() in {"prod", "production"}:
+            permitted = [int(value.strip()) for value in str(
+                settings.MEMORY_SEMANTIC_ALLOWED_USER_IDS).split(",")
+                if value.strip().isdigit()]
+            if not permitted:
+                self._after_user = 0
+                return {"status": "consent_required", "upserts": 0}
+        else:
+            permitted = None
         async with self.factory() as db:
-            users = (await db.scalars(select(User.id).where(User.id > self._after_user, User.is_active.is_(True))
-                                      .order_by(User.id).limit(20))).all()
+            query = select(User.id).where(User.id > self._after_user, User.is_active.is_(True))
+            if permitted is not None:
+                query = query.where(User.id.in_(permitted))
+            users = (await db.scalars(query.order_by(User.id).limit(20))).all()
         if not users:
             self._after_user = 0
             return {"status": "idle"}

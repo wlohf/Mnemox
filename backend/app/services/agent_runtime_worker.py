@@ -21,6 +21,7 @@ from app.services.coach_runtime_service import run_proactive_learning_cycle
 from app.services.coach_time_service import quiet_hours_end_utc
 from app.utils.error_safety import safe_error_diagnostic, safe_exception_summary
 from app.utils.utc import to_db_utc, to_utc_iso, utc_now_db
+from app.services.worker_cleanup import stop_worker_tasks
 
 logger = logging.getLogger(__name__)
 
@@ -114,10 +115,10 @@ class AgentRuntimeWorker:
         self._started_at = utc_now_db()
         self._task = asyncio.create_task(self._run(), name="agent-runtime-worker")
 
-    async def stop(self) -> None:
+    async def stop(self, *, grace_seconds: float = 5.0, cancel_seconds: float = 2.0) -> None:
         self._stop_event.set()
-        if self._task is not None and self._task is not asyncio.current_task():
-            await self._task
+        await stop_worker_tasks(
+            [self._task], grace_seconds=grace_seconds, cancel_seconds=cancel_seconds)
         self._task = None
         self._running = False
 
@@ -125,6 +126,11 @@ class AgentRuntimeWorker:
         observed_now = to_db_utc(now) if now is not None else utc_now_db()
         observed_now = observed_now.replace(microsecond=0)
         self._last_run_at = observed_now
+        from app.services.study_brief_prep_service import run_due_study_brief_prep_cycle
+        try:
+            await run_due_study_brief_prep_cycle(self._session_factory, now=observed_now)
+        except Exception as exc:
+            logger.warning("Study brief prep cycle failed: %s", safe_exception_summary(exc))
         # F11 is independent of proactive-Coach opt-in and never calls a model.
         if (self._last_review_reminder_at is None or
                 (observed_now - self._last_review_reminder_at).total_seconds() >= 300):
@@ -287,6 +293,7 @@ class AgentRuntimeWorker:
                                                       p2_prepared=p2_prepared)
             nudge = cycle.get("nudge") if isinstance(cycle, dict) else None
             created = isinstance(nudge, dict)
+            silent = created and nudge.get("channel") == "silent_prep"
             reason = str(cycle.get("reason") or "unknown")
             job.status = "completed" if created else "skipped"
             job.finished_at = now
@@ -295,6 +302,8 @@ class AgentRuntimeWorker:
                 if created
                 else f"本轮未生成建议：{reason}"
             )
+            if silent:
+                job.summary = "已在后台静默备课，不主动打扰"
             job.result = {
                 "scenario": PROACTIVE_RUNTIME_SCENARIO,
                 "due_review_count": cycle.get("due_review_count"),
@@ -305,6 +314,7 @@ class AgentRuntimeWorker:
                 "skill_id": nudge.get("skill_id") if created else None,
                 "policy_reason": reason,
                 "automatic_write": False,
+                "delivery_mode": "silent_prep" if silent else "suggest",
             }
             preference.proactive_last_evaluated_at = now
             preference.proactive_next_evaluate_at = schedule["next"]
@@ -329,7 +339,7 @@ class AgentRuntimeWorker:
                     )
                 )
             await session.commit()
-            return {"claimed": True, "nudge_created": created}
+            return {"claimed": True, "nudge_created": created and not silent}
 
     async def _record_failure_log(self, user_id: int, now: datetime) -> None:
         """Keep a bounded, user-visible retry notice without leaking errors.

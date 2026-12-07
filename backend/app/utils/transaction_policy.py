@@ -222,4 +222,20 @@ TRANSACTION_OWNERS: dict[str, TransactionOwner] = {
         TransactionOwnerKind.INDEPENDENT_WORKER,
         "Commits one knowledge projection outcome in an isolated retryable transaction.",
     ),
+    "app.services.coach_idle_digest_worker._reserve_digest": TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        "Commits a short lease reservation and bounded retry counter before invoking provider I/O.",
+    ),
+    "app.services.coach_idle_digest_worker.run_digest_job": TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        "Commits the final digest resolution or classified AI failure state in its own worker session.",
+    ),
+    "app.services.execution_journal.append_execution_event": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Persists each idempotent chat execution journal event in a short isolated session so SSE replay stays durable.",
+    ),
+    "app.services.roadmap_skill_tools.prepare_roadmap_changes": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Commits an isolated draft roadmap canvas revision inside the skill tool session without activating the formal route.",
+    ),
 }
