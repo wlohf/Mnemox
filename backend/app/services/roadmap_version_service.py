@@ -87,7 +87,10 @@ def recompute_summary(route: dict[str, Any]) -> None:
         ]
         order = {"needs_validation": 0, "learning": 1, "needs_diagnosis": 2, "not_started": 3}
         if candidates:
-            next_node = min(
+            priority = route.get("preferred_entry_order") or []
+            pending_priority = next((node for key in priority for node in candidates
+                                    if node.get("key") == key), None)
+            next_node = pending_priority or min(
                 candidates,
                 key=lambda node: (
                     order.get(node.get("status"), 10),
@@ -310,6 +313,13 @@ async def create_draft(
         LearningRoadmapVersion.goal_id == goal_id,
         LearningRoadmapVersion.status == "active",
     ))
+    # When editing an already confirmed route, the new draft MUST start from
+    # that exact snapshot, not from the generic direction template. Otherwise
+    # a one-node modification can silently erase the user's custom curriculum.
+    if active is not None and run is None and direction in {"auto", active.direction_key}:
+        snapshot = copy.deepcopy(active.stages_nodes_snapshot)
+        summary = "已复制当前已确认的学习路线；可以只编辑需要调整的节点，确认之前不会更新正式路线。"
+        generated_by = "active_version_copy"
     older_drafts = (await db.scalars(select(LearningRoadmapVersion).where(
         LearningRoadmapVersion.user_id == user_id,
         LearningRoadmapVersion.goal_id == goal_id,

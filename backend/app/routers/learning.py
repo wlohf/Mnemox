@@ -612,6 +612,7 @@ async def get_progress_engine(
         select(OutputEvaluation).where(
             OutputEvaluation.user_id == current_user.id,
             OutputEvaluation.task_id.in_(task_ids),
+            OutputEvaluation.score.is_not(None),
         ).options(load_only(OutputEvaluation.id, OutputEvaluation.task_id, OutputEvaluation.material_id,
                             OutputEvaluation.score, OutputEvaluation.created_at))
         .order_by(OutputEvaluation.created_at.desc(), OutputEvaluation.id.desc())
@@ -1147,6 +1148,19 @@ async def evaluate_output(
     await db.flush()
     await db.refresh(task)
     row.assessment_meta = {**row.assessment_meta, "next_step": await evaluation_next_step(db, uid, row)}
+    if not row.passed:
+        # An opt-in goal policy may schedule <=2 tiny remediation tasks/day.
+        # Use a savepoint: scheduling failure must never lose the assessment.
+        from app.services.outcome_service import policy_for, schedule_bounded_remediation
+        outcome_policy = await policy_for(db, uid, task.goal_id)
+        if outcome_policy and outcome_policy.auto_schedule:
+            try:
+                async with db.begin_nested():
+                    bounded_plan = await schedule_bounded_remediation(db, uid, row)
+                row.assessment_meta = {**row.assessment_meta,
+                                       "bounded_remediation": bounded_plan}
+            except Exception as exc:
+                logger.warning("目标驱动补学自动安排失败，保留已有评估记录: %s", type(exc).__name__)
     await db.flush()
     await db.refresh(row)
     from app.routers.goals import _task_item

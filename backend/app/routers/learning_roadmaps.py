@@ -17,6 +17,8 @@ from app.services.roadmap_diagnostic_service import (
     start_diagnostic,
     submit_answer,
 )
+from app.services.roadmap_visual_projection import with_node_visuals
+from app.services.roadmap_canvas_service import edit_canvas, import_canvas, pending_canvas, suggest_node_edit
 from app.services.roadmap_version_service import (
     RoadmapVersionConflict,
     confirm_draft,
@@ -51,6 +53,24 @@ class DraftCreateRequest(BaseModel):
     use_ai_summary: bool = True
 
 
+class CanvasImportRequest(BaseModel):
+    goal_id: int = Field(ge=1)
+    outline: str = Field(min_length=3, max_length=80000)
+    direction_key: DirectionKey = "auto"
+    use_ai_parse: bool = False
+
+
+class CanvasPatchRequest(BaseModel):
+    expected_revision: int = Field(ge=1)
+    operation: dict = Field(min_length=1)
+
+
+class CanvasSuggestRequest(BaseModel):
+    expected_revision: int = Field(ge=1)
+    node_key: str = Field(min_length=1, max_length=100)
+    instruction: str = Field(min_length=1, max_length=2500)
+
+
 class DraftConfirmRequest(BaseModel):
     expected_revision: int = Field(ge=1)
     preview_hash: str = Field(min_length=64, max_length=64)
@@ -80,7 +100,7 @@ async def get_current_learning_roadmap(
     )
     if result is None:
         raise HTTPException(status_code=404, detail="目标不存在或无权访问")
-    return result
+    return with_node_visuals(result)
 
 
 @router.post("/diagnostics")
@@ -169,6 +189,54 @@ async def create_roadmap_draft(
         direction_key=body.direction_key,
         use_ai_summary=body.use_ai_summary,
     )
+
+
+@router.post("/drafts/import")
+async def import_roadmap_canvas(
+    body: CanvasImportRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        return await import_canvas(db, int(current_user.id), body.goal_id, body.outline,
+                                   body.direction_key, body.use_ai_parse)
+    except RoadmapVersionConflict as exc:
+        raise _conflict(exc) from exc
+
+
+@router.post("/drafts/{draft_id}/suggest-node")
+async def suggest_roadmap_node(
+    draft_id: int, body: CanvasSuggestRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        return await suggest_node_edit(db, int(current_user.id), draft_id,
+                                       body.expected_revision, body.node_key, body.instruction)
+    except RoadmapVersionConflict as exc:
+        raise _conflict(exc) from exc
+
+
+@router.patch("/drafts/{draft_id}/canvas")
+async def update_roadmap_canvas(
+    draft_id: int,
+    body: CanvasPatchRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        return await edit_canvas(db, int(current_user.id), draft_id, body.expected_revision, body.operation)
+    except RoadmapVersionConflict as exc:
+        raise _conflict(exc) from exc
+
+
+@router.get("/drafts/pending")
+async def get_pending_roadmap_canvas(
+    goal_id: int = Query(ge=1),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return await pending_canvas(db, int(current_user.id), goal_id)
 
 
 @router.get("/drafts/{draft_id}")
