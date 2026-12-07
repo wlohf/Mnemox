@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import logging
 from collections import Counter
@@ -106,29 +107,53 @@ def _safe_error(value: Any) -> str:
     return redact_sensitive_text(value, max_chars=MAX_ERROR_CHARS)
 
 
-def retrieval_configuration(rag: RAGService | None = None) -> dict[str, Any]:
+def retrieval_configuration(
+    rag: RAGService | None = None,
+    *,
+    user_id: Optional[int] = None,
+) -> dict[str, Any]:
     """Describe index compatibility without ever including an embedding key."""
-    saved = load_rag_settings()
-    model = str(
-        getattr(rag, "_current_model", "")
-        or saved.get("model")
-        or settings.RAG_EMBEDDING_MODEL
+    saved = load_rag_settings(user_id=user_id) if user_id is not None else load_rag_settings()
+    user_rt = (
+        rag.get_user_runtime_snapshot(user_id)
+        if (rag is not None and user_id is not None and hasattr(rag, "get_user_runtime_snapshot"))
+        else None
     )
-    chunk_size = int(
-        getattr(rag, "_chunk_size", None)
-        or saved.get("chunk_size")
-        or settings.RAG_CHUNK_SIZE
-    )
-    chunk_overlap = int(
-        getattr(rag, "_chunk_overlap", None)
-        if getattr(rag, "_chunk_overlap", None) is not None
-        else saved.get("chunk_overlap", settings.RAG_CHUNK_OVERLAP)
-    )
-    base_url = str(
-        getattr(rag, "_current_base_url", "")
-        or saved.get("base_url")
-        or settings.OPENAI_BASE_URL
-    ).rstrip("/")
+    if user_rt is not None:
+        model = str(user_rt.get("model") or saved.get("model") or settings.RAG_EMBEDDING_MODEL)
+        chunk_size = int(user_rt.get("chunk_size") or saved.get("chunk_size") or settings.RAG_CHUNK_SIZE)
+        chunk_overlap = int(
+            user_rt.get("chunk_overlap")
+            if user_rt.get("chunk_overlap") is not None
+            else saved.get("chunk_overlap", settings.RAG_CHUNK_OVERLAP)
+        )
+        base_url = str(user_rt.get("base_url") or saved.get("base_url") or settings.OPENAI_BASE_URL).rstrip("/")
+    elif user_id is not None and saved:
+        model = str(saved.get("model") or settings.RAG_EMBEDDING_MODEL)
+        chunk_size = int(saved.get("chunk_size") or settings.RAG_CHUNK_SIZE)
+        chunk_overlap = int(saved.get("chunk_overlap", settings.RAG_CHUNK_OVERLAP))
+        base_url = str(saved.get("base_url") or settings.OPENAI_BASE_URL).rstrip("/")
+    else:
+        model = str(
+            getattr(rag, "_current_model", "")
+            or saved.get("model")
+            or settings.RAG_EMBEDDING_MODEL
+        )
+        chunk_size = int(
+            getattr(rag, "_chunk_size", None)
+            or saved.get("chunk_size")
+            or settings.RAG_CHUNK_SIZE
+        )
+        chunk_overlap = int(
+            getattr(rag, "_chunk_overlap", None)
+            if getattr(rag, "_chunk_overlap", None) is not None
+            else saved.get("chunk_overlap", settings.RAG_CHUNK_OVERLAP)
+        )
+        base_url = str(
+            getattr(rag, "_current_base_url", "")
+            or saved.get("base_url")
+            or settings.OPENAI_BASE_URL
+        ).rstrip("/")
     identity = {
         "backend": PROJECTION_BACKEND,
         "embedding_model": model,
@@ -429,7 +454,7 @@ class RetrievalProjectionService:
         content = str(material.content or "")
         content_hash = _sha256(content.strip())
         source_signature = _source_signature(material, content_hash)
-        config = retrieval_configuration(self.rag)
+        config = retrieval_configuration(self.rag, user_id=int(user_id))
         projection = await self._ensure_projection(int(user_id), material_id, operation=operation)
         same_configuration = projection.configuration_fingerprint == config["fingerprint"]
         if (
@@ -466,7 +491,7 @@ class RetrievalProjectionService:
         projection.vector_chunk_count = 0
         indexing_version = int(projection.source_version)
 
-        chunks = _chunk_material_text(content) if content.strip() else []
+        chunks = await asyncio.to_thread(_chunk_material_text, content) if content.strip() else []
         await self._replace_chunks(projection, chunks)
         projection.chunk_count = len(chunks)
         await self.db.commit()
@@ -474,8 +499,73 @@ class RetrievalProjectionService:
         if not chunks:
             return await self._finish_version(projection, indexing_version, status="failed", last_error="资料没有可索引的文本。")
         if not settings.RAG_ENABLED or not sync_vectors:
+            disabled_msg = (
+                "已关闭自动向量化；SQL 关键词检索仍然可用。"
+                if settings.RAG_ENABLED and not self.rag.is_auto_vectorize_enabled(user_id=int(user_id))
+                else "向量同步未启用；SQL 关键词检索仍然可用。"
+            )
             return await self._finish_version(projection, indexing_version, status="degraded",
-                last_error="向量同步未启用；SQL 关键词检索仍然可用。")
+                last_error=disabled_msg)
+
+        progress_task: asyncio.Task[None] | None = None
+        latest_progress = 0
+        progress_active = True
+        projection_id = int(projection.id)
+        total_chunks = len(chunks)
+        bind = self.db.bind
+
+        async def _flush_progress() -> None:
+            nonlocal progress_task
+            try:
+                written = -1
+                while progress_active and latest_progress > written:
+                    target = min(latest_progress, total_chunks)
+                    written = target
+                    try:
+                        async with AsyncSession(bind=bind, expire_on_commit=False) as progress_db:
+                            await progress_db.execute(
+                                update(RetrievalProjection)
+                                .where(
+                                    RetrievalProjection.id == projection_id,
+                                    RetrievalProjection.source_version == indexing_version,
+                                    RetrievalProjection.status == "indexing",
+                                )
+                                .values(vector_chunk_count=target)
+                                .execution_options(synchronize_session=False)
+                            )
+                            await progress_db.commit()
+                    except Exception:
+                        break
+            finally:
+                progress_task = None
+
+        def _make_progress_cb():
+            if bind is None:
+                return None
+            try:
+                sig = inspect.signature(self.rag.index_material)
+            except (TypeError, ValueError):
+                return None
+            accepts_progress = "on_progress" in sig.parameters
+            if not accepts_progress:
+                return None
+            loop = asyncio.get_running_loop()
+
+            def _schedule(done: int, _total: int) -> None:
+                nonlocal latest_progress, progress_task
+                if not progress_active or done <= latest_progress:
+                    return
+                latest_progress = done
+                if progress_task is None or progress_task.done():
+                    progress_task = loop.create_task(_flush_progress())
+
+            def _on_progress(done: int, total: int) -> None:
+                try:
+                    loop.call_soon_threadsafe(_schedule, int(done), int(total))
+                except RuntimeError:
+                    pass
+
+            return _on_progress
 
         try:
             await self.rag.initialize()
@@ -484,18 +574,34 @@ class RetrievalProjectionService:
                 return await self._finish_version(projection, indexing_version, status="degraded",
                     last_error="未配置 embedding；SQL 关键词检索仍然可用。")
 
-            count = await self.rag.index_material(
-                material_id=material_id,
-                title=str(material.title or ""),
-                content=content,
-                file_type=material.file_type,
-                user_id=int(user_id),
-            )
+            progress_cb = _make_progress_cb()
+            index_kwargs: dict[str, Any] = {
+                "material_id": material_id,
+                "title": str(material.title or ""),
+                "content": content,
+                "file_type": material.file_type,
+                "user_id": int(user_id),
+            }
+            if progress_cb is not None:
+                index_kwargs["on_progress"] = progress_cb
+            count = await self.rag.index_material(**index_kwargs)
             if int(count or 0) <= 0:
                 current_status = await self.rag.get_status(int(user_id))
                 raise RuntimeError(
                     str(current_status.get("last_error") or "向量索引未生成任何片段。")
                 )
+        except asyncio.CancelledError:
+            # Stop progress writes before recording a recoverable state. Embedding
+            # worker threads may still finish after their awaiting task is cancelled;
+            # never advertise that partial vector generation as ready.
+            progress_active = False
+            if progress_task is not None:
+                await asyncio.gather(progress_task, return_exceptions=True)
+            await self._finish_version(
+                projection, indexing_version, status="pending",
+                vector_chunk_count=0, last_error="索引任务已取消，等待重试。",
+            )
+            raise
         except Exception as exc:
             cleanup_error = ""
             try:
@@ -504,14 +610,32 @@ class RetrievalProjectionService:
                 cleanup_error = f"；残留清理失败：{safe_exception_summary(cleanup_exc)}"
             error = _safe_error(f"{safe_exception_summary(exc)}{cleanup_error}")
             logger.warning("retrieval projection failed user_id=%s material_id=%s: %s", user_id, material_id, error)
+            progress_active = False
+            if progress_task is not None:
+                await asyncio.gather(progress_task, return_exceptions=True)
             return await self._finish_version(projection, indexing_version, status="failed",
                 last_error=error, vector_chunk_count=0)
+        finally:
+            progress_active = False
+            if progress_task is not None:
+                await asyncio.gather(progress_task, return_exceptions=True)
 
         return await self._finish_version(projection, indexing_version, status="ready",
             indexed_version=indexing_version, vector_chunk_count=int(count), last_error=None, last_indexed_at=_utcnow())
 
-    async def refresh(self, material: Material, *, user_id: int) -> dict[str, Any]:
-        return await self.ingest(material, user_id=user_id, operation="refresh")
+    async def refresh(
+        self,
+        material: Material,
+        *,
+        user_id: int,
+        sync_vectors: bool = True,
+    ) -> dict[str, Any]:
+        return await self.ingest(
+            material,
+            user_id=user_id,
+            operation="refresh",
+            sync_vectors=sync_vectors,
+        )
 
     async def prepare_forget(self, user_id: int, material_id: int) -> RetrievalProjection:
         """Mark a tombstone inside the same transaction as canonical deletion."""
@@ -609,11 +733,22 @@ class RetrievalProjectionService:
 
         if material_ids is None:
             try:
-                await self.rag.initialize()
-                await asyncio.to_thread(
-                    self.rag._collection.delete,
-                    where={"user_id": str(user_id)},
+                user_rt = (
+                    await self.rag._ensure_user_runtime(int(user_id))
+                    if hasattr(self.rag, "_ensure_user_runtime")
+                    else None
                 )
+                if user_rt is not None:
+                    await self.rag.reset_index(
+                        "正在重建个人资料向量索引…",
+                        user_id=int(user_id),
+                    )
+                else:
+                    await self.rag.initialize()
+                    await asyncio.to_thread(
+                        self.rag._collection.delete,
+                        where={"user_id": str(user_id)},
+                    )
             except Exception as exc:
                 logger.warning(
                     "user-scoped vector pre-clean failed user_id=%s: %s",
@@ -697,7 +832,7 @@ class RetrievalProjectionService:
                     user_id=user_id,
                     configuration_lock_held=True,
                 )
-        config = retrieval_configuration(self.rag)
+        config = retrieval_configuration(self.rag, user_id=user_id)
         query = select(RetrievalProjection).where(
             RetrievalProjection.status.not_in(("deleted", "deleting"))
         )

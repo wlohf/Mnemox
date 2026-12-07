@@ -163,25 +163,25 @@ async def _collect_daily_plan_state(db: AsyncSession, user_id: int, today: date)
     }
 
 
-async def _collect_review_state(db: AsyncSession, user_id: int, now: datetime) -> dict[str, Any]:
-    count_result = await db.execute(
-        select(func.count(ReviewSchedule.id)).where(
-            ReviewSchedule.user_id == user_id,
-            ReviewSchedule.status == "pending",
-            ReviewSchedule.scheduled_date <= now,
-            ReviewSchedule.is_archived == False,
-        )
+def _due_review_filters(user_id: int, now: datetime) -> tuple:
+    return (
+        ReviewSchedule.user_id == user_id,
+        ReviewSchedule.status == "pending",
+        ReviewSchedule.scheduled_date <= now,
+        ReviewSchedule.is_archived.is_(False),
     )
-    due_count = int(count_result.scalar() or 0)
 
+
+async def count_due_reviews(db: AsyncSession, user_id: int, now: datetime) -> int:
+    count = await db.scalar(select(func.count(ReviewSchedule.id)).where(*_due_review_filters(user_id, now)))
+    return int(count or 0)
+
+
+async def _collect_review_state(db: AsyncSession, user_id: int, now: datetime) -> dict[str, Any]:
+    due_count = await count_due_reviews(db, user_id, now)
     due_result = await db.execute(
         select(ReviewSchedule)
-        .where(
-            ReviewSchedule.user_id == user_id,
-            ReviewSchedule.status == "pending",
-            ReviewSchedule.scheduled_date <= now,
-            ReviewSchedule.is_archived == False,
-        )
+        .where(*_due_review_filters(user_id, now))
         .order_by(ReviewSchedule.scheduled_date, ReviewSchedule.id)
         .limit(8)
     )
@@ -332,6 +332,7 @@ async def _collect_coach_state(
     nudges_today_result = await db.execute(
         select(func.count(CoachNudge.id)).where(
             CoachNudge.user_id == user_id,
+            CoachNudge.channel != "silent_prep",
             CoachNudge.created_at >= day_start_utc,
             CoachNudge.created_at < day_end_utc,
             CoachNudge.status.in_(["pending", "shown", "accepted", "completed", "snoozed"]),
@@ -339,7 +340,7 @@ async def _collect_coach_state(
     )
     last_result = await db.execute(
         select(CoachNudge)
-        .where(CoachNudge.user_id == user_id)
+        .where(CoachNudge.user_id == user_id, CoachNudge.channel != "silent_prep")
         .order_by(CoachNudge.created_at.desc())
         .limit(1)
     )

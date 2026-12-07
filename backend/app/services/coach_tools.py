@@ -35,17 +35,84 @@ async def execute_coach_read_tool(user_id: int, name: str, args: dict[str, Any],
         if name == 'fetch_url':
             from app.services.safe_web_fetch import fetch_public_url_text
             return await fetch_public_url_text(args['url'])
-        from app.services.web_search import search_web
         cfg = search_settings or {}
-        results = await search_web(args['query'], limit=args.get('limit', 5),
-                                   settings={**cfg, 'enabled': bool(cfg.get('tavily_api_key')),
-                                             'fallback_enabled': cfg.get('fallback_enabled', True)})
+        effective_cfg = {**cfg, 'enabled': bool(cfg.get('tavily_api_key')),
+                         'fallback_enabled': cfg.get('fallback_enabled', True)}
+        session_key = f"conv:{conversation_id}" if conversation_id else None
+        limit = args.get('limit', 5)
+        results = None
+        search_failed = False
+
+        async def search_func(query: str, **kwargs):
+            nonlocal search_failed
+            from app.services.web_search import search_web
+            try:
+                return await search_web(query, session_key=session_key, **kwargs)
+            except Exception:
+                search_failed = True
+                raise
+
+        try:
+            from app.database import async_session_maker
+            from app.services.search_cache_service import search_web_with_cache
+            async with async_session_maker() as db:
+                results = await search_web_with_cache(
+                    args['query'], db=db, user_id=user_id, limit=limit,
+                    settings=effective_cfg, mode=cfg.get('default_mode') or 'auto',
+                    search_func=search_func,
+                )
+                await db.commit()
+        except Exception:
+            # The cache is optional; keep fetched results if committing/closing fails.
+            if search_failed:
+                raise
+            if results is None:
+                results = await search_func(args['query'], limit=limit, settings=effective_cfg)
         return {'query': args['query'], 'results': [
             {'title': item.title, 'url': item.url, 'snippet': item.snippet,
              'source_provider': item.source_provider} for item in results]}
 
     from app.database import async_session_maker
     async with async_session_maker() as db:
+        if name in ('list_material_images', 'inspect_material_image'):
+            from app.services.material_image_service import (
+                list_material_images, search_material_images, load_material_image_for_vision)
+            if name == 'list_material_images':
+                limit = args.get('limit', 15)
+                if args.get('material_id') is not None:
+                    items = await list_material_images(
+                        db, user_id=user_id, material_id=args['material_id'])
+                    tokens = (args.get('query') or '').lower().split()
+                    items = [item for item in items if not tokens or any(
+                        token in ' '.join(str(item.get(key, '')) for key in (
+                            'material_title', 'filename', 'alt', 'asset_path', 'context_snippet')).lower()
+                        for token in tokens)][:limit]
+                else:
+                    items = await search_material_images(
+                        db, user_id=user_id, query=args.get('query'), limit=limit)
+                return {'count': len(items), 'items': items}
+            try:
+                args = COACH_READ_TOOLS[name].validate(args, user_id=user_id)
+                asset_path = args['asset_path']
+                crop = tuple(args['crop']) if args.get('crop') is not None else None
+                result = await load_material_image_for_vision(
+                    db, user_id=user_id, material_id=args['material_id'],
+                    asset_path=asset_path, crop=crop)
+            except (ValueError, OSError):
+                return {'error': 'image_not_found_or_invalid_crop'}
+            payload = {key: result.get(key) for key in (
+                'material_id', 'material_title', 'asset_path', 'url', 'kind')}
+            if result['kind'] == 'svg':
+                return {**payload, 'svg_text': result['svg_text'],
+                        'note': 'SVG 矢量原图，可根据元素文本与结构精准讲解，引用原图请使用 url。'}
+            payload.update({key: result.get(key) for key in (
+                'width', 'height', 'rendered_width', 'rendered_height', 'crop')})
+            payload['_vision_attachments'] = [{
+                'data_url': result['data_url'],
+                'label': f"{result['material_title']} ({asset_path})",
+                'url': result['url'], 'detail': 'high' if crop else 'auto'}]
+            return payload
+
         if name in ('search_conversations', 'read_conversation'):
             from app.services.coach_conversation_search import (
                 search_conversations, read_conversation)
@@ -77,11 +144,17 @@ async def execute_coach_read_tool(user_id: int, name: str, args: dict[str, Any],
             if row is None:
                 return {'error': 'not_found'}
             text = row.content or ''
-            offset, length = args['offset'], args['length']
-            return {'material_id': row.id, 'title': row.title,
+            offset, length = args.get('offset', 0), args.get('length', 4000)
+            from app.services.material_image_service import list_material_images, rewrite_material_image_links
+            payload = {'material_id': row.id, 'title': row.title,
                     'offset': offset, 'next_offset': min(len(text), offset + length),
-                    'content': text[offset:offset + length],
+                    'content': rewrite_material_image_links(int(row.id), text[offset:offset + length]),
+                    'images': (await list_material_images(
+                        db, user_id=user_id, material_id=int(row.id), include_dimensions=False))[:20],
                     'total_chars': len(text), 'content_status': row.content_status}
+            if row.content_status == 'image':
+                payload['hint'] = f"调用 inspect_material_image(material_id={row.id}) 直接查看原图。"
+            return payload
 
         if name == 'search_memories':
             from app.services.context_policy import ContextRequest

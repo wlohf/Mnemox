@@ -33,6 +33,7 @@ from app.services.coach_workflow_service import advance_coach_workflow, list_coa
 from app.services.learning_event_service import record_learning_event
 from app.services.agent_service import execute_agent_write_draft
 from app.services.note_quote_service import attach_note_quote_feedback
+from app.services.learning_session_context import LearningScopeNotFound, build_learning_session_context
 from app.services.notification_service import mark_source_read
 from app.utils.error_safety import redact_sensitive_text, safe_exception_summary
 
@@ -40,6 +41,59 @@ router = APIRouter()
 from app.routers.coach_personas import router as persona_import_router
 router.include_router(persona_import_router)
 logger = logging.getLogger(__name__)
+
+class FrictionActionRequest(BaseModel):
+    commitment_id: str = Field(..., min_length=1, max_length=120)
+    action: Literal["escape_used", "opt_out", "confirm_obstacle"]
+    goal_id: int | None = Field(None, gt=0)
+    mode: Literal["1min", "alt"] | None = None
+    reason: str | None = None
+
+
+@router.post("/friction/action")
+async def friction_action(body: FrictionActionRequest,
+                          db: AsyncSession = Depends(get_db),
+                          current_user: User = Depends(get_current_user)):
+    from app.services.learning_friction_service import record_friction_action
+    try:
+        result = await record_friction_action(db, int(current_user.id), **body.model_dump())
+        await db.commit()
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/learning/calibration")
+async def learning_calibration(days: int = Query(30, ge=7, le=90),
+                               db: AsyncSession = Depends(get_db),
+                               current_user: User = Depends(get_current_user)):
+    from app.services.coach_learning_service import build_proactive_calibration_report
+    return await build_proactive_calibration_report(db, int(current_user.id), days=days)
+
+
+class OpeningProbeAnswerRequest(BaseModel):
+    hook_id: str = Field(..., min_length=1, max_length=120)
+    conversation_id: int
+    turn_id: str = Field(..., min_length=1, max_length=64)
+    user_answer: str = Field(..., min_length=1, max_length=20000)
+    role: str = "check"
+    concept_id: int | None = None
+    commitment_id: str | None = None
+    nudge_id: str | None = None
+    prompt_question: str | None = None
+
+
+@router.post("/probes/answer")
+async def answer_opening_probe(body: OpeningProbeAnswerRequest,
+                              db: AsyncSession = Depends(get_db),
+                              current_user: User = Depends(get_current_user)):
+    from app.services.coach_action_attempt_service import record_opening_probe_answer
+    try:
+        result = await record_opening_probe_answer(db, current_user.id, **body.model_dump())
+        await db.commit()
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 class CoachEventCreateRequest(BaseModel):
     event_type: str = Field(..., max_length=100)
@@ -94,6 +148,12 @@ class CoachPreferencePatch(BaseModel):
     min_minutes_between_nudges: int | None = None
     allowed_channels: list[str] | None = None
     disabled_skill_ids: list[str] | None = None
+    orb_name: str | None = Field(None, max_length=40)
+    orb_avatar_url: str | None = Field(None, max_length=500)
+    orb_style: Literal[
+        "lantern", "bearded_elder", "seal", "ember_jade", "freeform",
+        "classic", "aurora", "amber", "mint", "obsidian",
+    ] | None = None
 
     @field_validator("review_reminder_time")
     @classmethod
@@ -221,6 +281,59 @@ async def evaluate_coach(
         )
     except ValueError as exc:
         raise HTTPException(status_code=500, detail=redact_sensitive_text(exc)) from exc
+
+
+_NEXT_ACTION_COPY = {
+    "continue_task": ("还有未完成的学习任务。", "继续学习"),
+    "prepare_task": ("下一项学习任务已经安排。", "查看学习任务"),
+    "complete_remediation": ("复测前还有一项补学任务。", "查看补学"),
+    "select_retest_question": ("复测还缺一道有来源的题。", "选择复测题"),
+    "take_retest": ("有一道延迟复测可以开始了。", "打开复测"),
+    "review_assessment": ("这次复测已作答，等待复核。", "查看复测"),
+    "review_failed_retest": ("上次独立复测仍有错。先核对证据、确认错因，再选择少量补学；不能直接标为已掌握。", "查看复测"),
+    "wait_for_retest": ("复测还未到期。", "查看复测安排"),
+    "choose_practice": ("当前目标暂无到期任务。", "查看学习目标"),
+    "choose_goal": ("选一个学习目标，再查看它的进度。", "查看目标"),
+    "clarify_goal": ("设置一个学习目标，就可以按目标推荐下一步。", "查看目标"),
+    "review_due": ("有到期的内容可以复习。", "开始复习"),
+}
+
+
+@router.get("/context/next-action")
+async def get_next_coach_action(
+    goal_id: int | None = Query(None, gt=0),
+    task_id: int | None = Query(None, gt=0),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Project one existing, account-owned next step for a manual Coach request."""
+    from app.services.learning_focus_service import resolve_learning_focus
+    try:
+        focus = await resolve_learning_focus(db, current_user.id, goal_id=goal_id, task_id=task_id)
+    except LearningScopeNotFound as exc:
+        raise HTTPException(404, "学习目标或任务不存在") from exc
+
+    primary = focus["primary_focus"]
+    result = {key: primary[key] for key in ("kind", "reason", "label", "route")}
+    # Keep the legacy inspector's failed-assessment destination. The new focus
+    # API (and MCP) expose the exact first-party practice deep link.
+    if primary["kind"] == "review_failed_retest" and primary["goal_id"]:
+        result["route"] = f"/roadmap?view=goal:{primary['goal_id']}"
+    return result
+
+
+@router.get("/focus")
+async def get_learning_focus(
+    goal_id: int | None = Query(None, gt=0),
+    task_id: int | None = Query(None, gt=0),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from app.services.learning_focus_service import resolve_learning_focus
+    try:
+        return await resolve_learning_focus(db, current_user.id, goal_id=goal_id, task_id=task_id)
+    except LearningScopeNotFound as exc:
+        raise HTTPException(404, "学习目标或任务不存在") from exc
 
 
 @router.get("/nudges")

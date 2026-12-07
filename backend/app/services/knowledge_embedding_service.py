@@ -27,9 +27,11 @@ class KnowledgeEmbeddingConfiguration:
     enabled: bool
 
 
-def knowledge_embedding_configuration() -> KnowledgeEmbeddingConfiguration:
-    saved = load_rag_settings()
-    api_key = str(saved.get("api_key") or settings.OPENAI_API_KEY or "")
+def knowledge_embedding_configuration(
+    user_id: int | None = None,
+) -> KnowledgeEmbeddingConfiguration:
+    saved = load_rag_settings(user_id=user_id) if user_id is not None else load_rag_settings()
+    api_key = str(saved.get("api_key") or ("" if user_id is not None else settings.OPENAI_API_KEY) or "")
     base_url = str(saved.get("base_url") or settings.OPENAI_BASE_URL or "").rstrip("/")
     model = str(saved.get("model") or settings.RAG_EMBEDDING_MODEL or "").strip()
     identity = json.dumps(
@@ -62,6 +64,8 @@ class ChromaKnowledgeEmbeddingIndex:
         self._collection = None
         self._embed_model = None
         self._configuration_fingerprint = ""
+        self._credential_hash = ""
+        self._ready_lock = asyncio.Lock()
 
     def configuration(self) -> KnowledgeEmbeddingConfiguration:
         return knowledge_embedding_configuration()
@@ -74,6 +78,10 @@ class ChromaKnowledgeEmbeddingIndex:
         return self._client
 
     async def _ensure_ready(self) -> KnowledgeEmbeddingConfiguration:
+        async with self._ready_lock:
+            return await self._initialize_ready()
+
+    async def _initialize_ready(self) -> KnowledgeEmbeddingConfiguration:
         config = self.configuration()
         saved = load_rag_settings()
         api_key = str(saved.get("api_key") or settings.OPENAI_API_KEY or "")
@@ -84,7 +92,9 @@ class ChromaKnowledgeEmbeddingIndex:
         if not config.embedding_model:
             raise KnowledgeEmbeddingUnavailable("knowledge_embedding_model_missing")
         base_url = await validate_ai_provider_url(config.base_url)
-        if self._configuration_fingerprint != config.fingerprint:
+        credential_hash = hashlib.sha256(api_key.encode()).hexdigest()
+        if (self._configuration_fingerprint != config.fingerprint
+                or self._credential_hash != credential_hash):
             client = await asyncio.to_thread(self._ensure_client)
 
             def _initialize():
@@ -101,6 +111,7 @@ class ChromaKnowledgeEmbeddingIndex:
 
             self._collection, self._embed_model = await asyncio.to_thread(_initialize)
             self._configuration_fingerprint = config.fingerprint
+            self._credential_hash = credential_hash
         return config
 
     async def upsert(
@@ -110,6 +121,11 @@ class ChromaKnowledgeEmbeddingIndex:
         text: str,
         metadata: dict[str, Any],
     ) -> KnowledgeEmbeddingConfiguration:
+        from app.services.rag_provider_consent import rag_embedding_user_allowed
+        owner = metadata.get("user_id")
+        owner_id = int(owner) if owner is not None and str(owner).isdigit() else None
+        if not rag_embedding_user_allowed(owner_id):
+            raise KnowledgeEmbeddingUnavailable("external_embedding_consent_required")
         config = await self._ensure_ready()
         content = str(text or "").strip()
         if not content:
@@ -157,6 +173,9 @@ class ChromaKnowledgeEmbeddingIndex:
         text: str,
         top_k: int,
     ) -> list[dict[str, Any]]:
+        from app.services.rag_provider_consent import rag_embedding_user_allowed
+        if not rag_embedding_user_allowed(user_id):
+            return []
         await self._ensure_ready()
         query_text = str(text or "").strip()
         if not query_text:
@@ -199,6 +218,9 @@ class ChromaKnowledgeEmbeddingIndex:
         top_k: int,
     ) -> list[dict[str, Any]]:
         """Query the disposable Claim projection; callers must revalidate in SQL."""
+        from app.services.rag_provider_consent import rag_embedding_user_allowed
+        if not rag_embedding_user_allowed(user_id):
+            return []
         await self._ensure_ready()
         query_text = str(text or "").strip()
         if not query_text:

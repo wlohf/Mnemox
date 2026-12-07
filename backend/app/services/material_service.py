@@ -2,6 +2,7 @@
 import hashlib
 import logging
 import asyncio
+import shutil
 from typing import Optional, List, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete, update, or_
@@ -12,14 +13,38 @@ from app.models.material import Material, Chapter
 from app.i18n import language_instruction, user_locale
 from app.ai.rag_service import get_rag_service
 from app.config import settings
-from app.utils.paths import from_repo_relative
-from app.utils.file_extract import extract_text_isolated
+from app.utils.paths import from_repo_relative, get_uploads_dir
+from app.utils.file_extract import TEXT_LIKE_EXTENSIONS, extract_text_isolated
 from app.utils.prompt_safety import wrap_untrusted_context
 from app.utils.error_safety import safe_exception_summary
 from app.services.background_runner import material_projection_runner
+from app.services.material_retrieval_backend import (
+    MaterialSearchScope,
+    create_material_retrieval_backend,
+)
 from app.services.retrieval_projection_service import RetrievalProjectionService
 from app.services.concept_graph_service import forget_material_concepts, sync_material_concepts
 from app.services.knowledge_source_service import delete_source, register_material_source
+
+
+def material_assets_path(material_id: int):
+    """Resolve only a literal material directory, never a filesystem alias."""
+    if int(material_id) < 1:
+        raise ValueError("invalid material id")
+    root = get_uploads_dir().resolve()
+    path = root / "material_assets" / str(int(material_id))
+    if path.parent.is_symlink() or path.is_symlink():
+        raise ValueError("linked material assets directory")
+    if not path.resolve().is_relative_to(root):
+        raise ValueError("material assets outside uploads")
+    return path
+
+
+def delete_material_assets(material_id: int) -> None:
+    path = material_assets_path(material_id)
+    if path.exists():
+        # rmtree does not follow child symlinks (and is fd-safe on Linux).
+        shutil.rmtree(path)
 
 
 async def _ingest_material_in_background(bind, rag, *, user_id: int, material_id: int) -> None:
@@ -34,8 +59,26 @@ async def _ingest_material_in_background(bind, rag, *, user_id: int, material_id
             material,
             user_id=user_id,
             operation="ingest",
+            sync_vectors=rag.is_auto_vectorize_enabled(user_id=user_id),
         )
         logger.info("资料 id=%s 后台检索投影状态: %s", material_id, projection.get("status"))
+
+
+_extract_sem_loop: asyncio.AbstractEventLoop | None = None
+_extract_sem: asyncio.Semaphore | None = None
+
+
+def _get_extract_semaphore() -> asyncio.Semaphore:
+    """Bound concurrent subprocess extractions (PDF/DOCX/PPTX/EPUB) to avoid CPU/RAM spikes."""
+    global _extract_sem_loop, _extract_sem
+    loop = asyncio.get_running_loop()
+    if _extract_sem_loop is not loop or _extract_sem is None:
+        _extract_sem_loop = loop
+        _extract_sem = asyncio.Semaphore(2)
+    return _extract_sem
+
+
+_IMAGE_FILE_TYPES = frozenset({"png", "jpg", "jpeg", "gif", "webp", "svg"})
 
 
 class MaterialService:
@@ -70,15 +113,38 @@ class MaterialService:
         user_id: int,
     ) -> Material:
         """创建新资料"""
+        is_image_material = (file_type or "").lower().lstrip(".") in _IMAGE_FILE_TYPES
         content_status = "pending"
-        if (content is None or content.strip() == "") and file_path:
+        if is_image_material:
+            content_status = "image"
+        elif (content is None or content.strip() == "") and file_path:
+            abs_extract_path = from_repo_relative(file_path)
+            is_text_like = abs_extract_path.suffix.lower() in TEXT_LIKE_EXTENSIONS
             try:
-                extracted = await asyncio.to_thread(
-                    extract_text_isolated,
-                    from_repo_relative(file_path),
-                    settings.MATERIAL_EXTRACT_MAX_CHARS,
-                    settings.MATERIAL_EXTRACT_TIMEOUT_SECONDS,
-                )
+                if is_text_like:
+                    extracted = await asyncio.to_thread(
+                        extract_text_isolated,
+                        abs_extract_path,
+                        settings.MATERIAL_EXTRACT_MAX_CHARS,
+                        settings.MATERIAL_EXTRACT_TIMEOUT_SECONDS,
+                    )
+                else:
+                    async with _get_extract_semaphore():
+                        extraction = asyncio.create_task(
+                            asyncio.to_thread(
+                                extract_text_isolated,
+                                abs_extract_path,
+                                settings.MATERIAL_EXTRACT_MAX_CHARS,
+                                settings.MATERIAL_EXTRACT_TIMEOUT_SECONDS,
+                            )
+                        )
+                        try:
+                            extracted = await asyncio.shield(extraction)
+                        except asyncio.CancelledError:
+                            # Cancelling to_thread does not terminate its subprocess.
+                            # Keep the slot until the bounded extraction actually exits.
+                            await asyncio.gather(extraction, return_exceptions=True)
+                            raise
             except TimeoutError:
                 logger.warning("资料文本提取超时，已终止解析进程: %s", file_path)
                 extracted = None
@@ -109,6 +175,34 @@ class MaterialService:
 
         self.db.add(material)
         await self.db.flush()
+        if (file_type or "").lower().lstrip(".") == "pdf" and file_path and content_status == "extracted":
+            from app.utils.file_extract import extract_pdf_embedded_images
+            import re
+            try:
+                source = from_repo_relative(file_path)
+                images = await asyncio.to_thread(
+                    extract_pdf_embedded_images, source, material_assets_path(material.id),
+                ) if source.is_file() else []
+                if images:
+                    by_page: dict[int, list[str]] = {}
+                    for image in images:
+                        by_page.setdefault(image["page"], []).append(f'![{image["alt"]}]({image["rel_path"]})')
+                    blocks = re.split(r"(\[第\s*\d+\s*页\])", material.content or "")
+                    for i in range(1, len(blocks), 2):
+                        page = int(re.search(r"\d+", blocks[i]).group())
+                        refs = by_page.pop(page, [])
+                        if refs:
+                            blocks[i+1] += "\n\n" + "\n\n".join(refs) + "\n\n"
+                    material.content = "".join(blocks)
+                    for refs in by_page.values():
+                        material.content += "\n\n" + "\n\n".join(refs)
+                    material.content_hash = hashlib.sha256(material.content.strip().encode("utf-8")).hexdigest()
+            except Exception as exc:
+                logger.warning("PDF 图片提取降级: %s", safe_exception_summary(exc))
+        if is_image_material:
+            await self.db.commit()
+            await self.db.refresh(material)
+            return material
         if settings.KNOWLEDGE_V2_ENABLED:
             await register_material_source(
                 self.db,
@@ -118,6 +212,7 @@ class MaterialService:
         await self.projections.prepare_refresh(material, user_id=int(user_id))
         await self.db.commit()
         await self.db.refresh(material)
+        material_id = int(material.id)
 
         try:
             projection = await self._ingest_new_material(
@@ -125,19 +220,32 @@ class MaterialService:
                 user_id=int(user_id),
                 sync_vectors=bool(sync_to_rag),
             )
-            logger.info("资料 id=%s 检索投影状态: %s", material.id, projection.get("status"))
+            logger.info("资料 id=%s 检索投影状态: %s", material_id, projection.get("status"))
         except Exception as e:
+            await self.db.rollback()
             logger.warning("同步到 RAG 知识库失败: %s", safe_exception_summary(e))
+            reloaded = await self.db.scalar(
+                select(Material)
+                .where(Material.id == material_id, Material.user_id == int(user_id))
+                .execution_options(populate_existing=True)
+            )
+            if reloaded is not None:
+                material = reloaded
 
-        graph_material_id = int(material.id)
         try:
             graph = await sync_material_concepts(self.db, int(user_id), material)
             await self.db.commit()
-            logger.info("资料 id=%s 概念抽取状态: %s", graph_material_id, graph.get("status"))
+            logger.info("资料 id=%s 概念抽取状态: %s", material_id, graph.get("status"))
         except Exception as exc:
             await self.db.rollback()
-            await self.db.refresh(material)
-            logger.warning("资料概念抽取降级 id=%s: %s", graph_material_id, safe_exception_summary(exc))
+            reloaded = await self.db.scalar(
+                select(Material)
+                .where(Material.id == material_id, Material.user_id == int(user_id))
+                .execution_options(populate_existing=True)
+            )
+            if reloaded is not None:
+                material = reloaded
+            logger.warning("资料概念抽取降级 id=%s: %s", material_id, safe_exception_summary(exc))
 
         return material
 
@@ -155,7 +263,8 @@ class MaterialService:
         and is vectorized in the background; if the process stops first,
         startup recovery re-ingests every pending projection.
         """
-        if sync_vectors and settings.RAG_ENABLED and await self._embedding_available(user_id):
+        effective_sync = bool(sync_vectors) and self.rag.is_auto_vectorize_enabled(user_id=int(user_id))
+        if effective_sync and settings.RAG_ENABLED and await self._embedding_available(user_id):
             bind = self.db.bind
             rag = self.rag
             material_id = int(material.id)
@@ -170,7 +279,7 @@ class MaterialService:
             material,
             user_id=int(user_id),
             operation="ingest",
-            sync_vectors=sync_vectors,
+            sync_vectors=effective_sync,
         )
 
     async def _embedding_available(self, user_id: int) -> bool:
@@ -197,12 +306,20 @@ class MaterialService:
         )
         if material is None:
             return None
+        is_image_material = (material.file_type or "").lower().lstrip(".") in _IMAGE_FILE_TYPES
         if title is not None:
             material.title = title
         if content is not None:
             material.content = content
             material.content_hash = hashlib.sha256(content.strip().encode("utf-8")).hexdigest()
             material.content_status = "extracted" if content.strip() else "failed"
+        if is_image_material:
+            # Renaming an image (or updating its annotation) must not create a
+            # failed text projection or accidentally run concept extraction.
+            material.content_status = "image"
+            await self.db.commit()
+            await self.db.refresh(material)
+            return material
         await self.db.flush()
         if settings.KNOWLEDGE_V2_ENABLED:
             await register_material_source(
@@ -214,7 +331,11 @@ class MaterialService:
         await self.db.commit()
         await self.db.refresh(material)
         try:
-            await self.projections.refresh(material, user_id=int(user_id))
+            await self.projections.refresh(
+                material,
+                user_id=int(user_id),
+                sync_vectors=self.rag.is_auto_vectorize_enabled(user_id=int(user_id)),
+            )
         except Exception as exc:
             await self.db.rollback()
             await self.db.refresh(material)
@@ -253,6 +374,7 @@ class MaterialService:
         if not material:
             return False
         material_user_id = int(material.user_id)
+        material_assets_path(material_id)  # fail before deleting SQL on unsafe paths
 
         abs_file_path = None
         file_path_value = material.__dict__.get("file_path")
@@ -287,6 +409,7 @@ class MaterialService:
             except Exception as e:
                 logger.warning("删除本地文件失败: %s", safe_exception_summary(e))
 
+        await asyncio.to_thread(delete_material_assets, material_id)
         return True
 
     async def _delete_material_dependents(self, material_id: int, user_id: int) -> None:
@@ -325,6 +448,63 @@ class MaterialService:
         await self.db.execute(update(Note).where(Note.material_id == material_id)
                               .values(material_id=None, sync_version=Note.sync_version + 1))
 
+    async def _retrieve_material_context(
+        self,
+        material: Material,
+        query: str,
+        *,
+        user_id: int,
+        top_k: int = 5,
+        max_chars: int = 6000,
+    ) -> str:
+        """Retrieve relevant material chunks via Hybrid (semantic + BM25) retrieval."""
+        if settings.RAG_ENABLED:
+            material_id = int(material.id)
+            try:
+                backend = create_material_retrieval_backend(self.db, rag=self.rag)
+                hits = await backend.search(
+                    query,
+                    scope=MaterialSearchScope(
+                        user_id=int(user_id),
+                        material_ids=[material_id],
+                    ),
+                    top_k=top_k,
+                )
+                if hits:
+                    joined = "\n\n".join(hit.text for hit in hits if hit.text)
+                    if joined:
+                        return joined[:max_chars]
+            except Exception as exc:
+                logger.warning(
+                    "混合资料检索失败，回退到传统 RAG 检索 (material_id=%s): %s",
+                    material_id,
+                    safe_exception_summary(exc),
+                )
+
+            try:
+                chunks = await self.rag.retrieve_for_material(
+                    query,
+                    material_id,
+                    top_k=top_k,
+                    user_id=user_id,
+                )
+                if chunks:
+                    joined = "\n\n".join(
+                        str(chunk.get("text") or "")
+                        for chunk in chunks
+                        if chunk.get("text")
+                    )
+                    if joined:
+                        return joined[:max_chars]
+            except Exception as exc:
+                logger.warning(
+                    "传统 RAG 检索回退失败 (material_id=%s): %s",
+                    material_id,
+                    safe_exception_summary(exc),
+                )
+
+        return (material.content or "")[:4000]
+
     async def analyze_material_with_rag(
         self,
         material_id: int,
@@ -351,8 +531,13 @@ class MaterialService:
         results = []
 
         for question in questions:
-            chunks = await self.rag.retrieve_for_material(question, material_id, user_id=user_id) if settings.RAG_ENABLED else []
-            context = "\n\n".join(c["text"] for c in chunks) if chunks else (material.content or "")[:4000]
+            context = await self._retrieve_material_context(
+                material,
+                question,
+                user_id=user_id,
+                top_k=5,
+                max_chars=6000,
+            )
             material_reference = self._wrap_material_context(material, context)
 
             prompt = (
@@ -379,8 +564,13 @@ class MaterialService:
         if not material:
             raise ValueError(f"资料不存在: {material_id}")
 
-        chunks = await self.rag.retrieve_for_material(question, material_id, user_id=user_id) if settings.RAG_ENABLED else []
-        context = "\n\n".join(c["text"] for c in chunks) if chunks else (material.content or "")[:4000]
+        context = await self._retrieve_material_context(
+            material,
+            question,
+            user_id=user_id,
+            top_k=5,
+            max_chars=6000,
+        )
         material_reference = self._wrap_material_context(material, context)
 
         from app.ai.factory import AIProviderFactory
@@ -412,9 +602,14 @@ class MaterialService:
             raise ValueError(f"资料不存在: {material_id}")
 
         question = "请为这份资料生成详细的章节学习大纲"
-        chunks = await self.rag.retrieve_for_material(question, material_id, top_k=12, user_id=user_id) if settings.RAG_ENABLED else []
-        context = "\n\n".join(c["text"] for c in chunks) if chunks else (material.content or "")[:4000]
-        material_reference = self._wrap_material_context(material, context)
+        context = await self._retrieve_material_context(
+            material,
+            question,
+            user_id=user_id,
+            top_k=12,
+            max_chars=10000,
+        )
+        material_reference = self._wrap_material_context(material, context, max_chars=10000)
 
         from app.ai.factory import AIProviderFactory
 

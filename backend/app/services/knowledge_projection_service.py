@@ -615,34 +615,35 @@ async def schedule_user_knowledge_rebuild(
 
 async def invalidate_knowledge_embedding_configuration(
     db: AsyncSession,
+    *,
+    user_id: int | None = None,
 ) -> dict[str, int]:
     """Mark old metadata stale and enqueue one durable rebuild per affected user."""
 
-    config = knowledge_embedding_configuration()
-    projection_rows = list(
-        (
-            await db.scalars(
-                select(KnowledgeEmbeddingProjection).where(
-                    KnowledgeEmbeddingProjection.status.not_in(("deleted", "deleting")),
-                    KnowledgeEmbeddingProjection.configuration_fingerprint
-                    != config.fingerprint,
-                )
-            )
-        ).all()
+    config = knowledge_embedding_configuration(user_id=user_id)
+    stmt = select(KnowledgeEmbeddingProjection).where(
+        KnowledgeEmbeddingProjection.status.not_in(("deleted", "deleting")),
+        KnowledgeEmbeddingProjection.configuration_fingerprint != config.fingerprint,
     )
+    if user_id is not None:
+        stmt = stmt.where(KnowledgeEmbeddingProjection.user_id == int(user_id))
+    projection_rows = list((await db.scalars(stmt)).all())
     for row in projection_rows:
         row.status = "degraded"
         row.last_error = "knowledge_embedding_configuration_changed"
-    user_ids = {
-        *(int(value) for value in await db.scalars(select(Concept.user_id).distinct())),
-        *(
-            int(value)
-            for value in await db.scalars(select(KnowledgeSource.user_id).distinct())
-        ),
-        *(int(row.user_id) for row in projection_rows),
-    }
-    for user_id in sorted(user_ids):
-        await enqueue_user_knowledge_rebuild(db, user_id=user_id, force=True)
+    if user_id is not None:
+        user_ids = {int(user_id)}
+    else:
+        user_ids = {
+            *(int(value) for value in await db.scalars(select(Concept.user_id).distinct())),
+            *(
+                int(value)
+                for value in await db.scalars(select(KnowledgeSource.user_id).distinct())
+            ),
+            *(int(row.user_id) for row in projection_rows),
+        }
+    for uid in sorted(user_ids):
+        await enqueue_user_knowledge_rebuild(db, user_id=uid, force=True)
     await db.flush()
     return {
         "users": len(user_ids),

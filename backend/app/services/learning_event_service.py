@@ -16,11 +16,17 @@ EVENT_SCHEMA_VERSION = 1
 
 
 class CanonicalEventType:
+    COACH_FRICTION_ESCAPE_USED = "coach.friction.escape_used"
+    COACH_FRICTION_OPT_OUT = "coach.friction.opt_out"
+    COACH_FRICTION_CONFIRMED = "coach.friction.confirmed"
+    COACH_PROBE_ANSWERED = "coach.probe.answered"
     """Event names whose payloads are part of the metrics contract."""
 
     POMODORO_STARTED = "pomodoro.started"
     POMODORO_COMPLETED = "pomodoro.completed"
     POMODORO_INTERRUPTED = "pomodoro.interrupted"
+    EXTERNAL_FOCUS_COMPLETED = "external.focus.completed"
+    OUTCOME_OBJECTIVE_ASSESSED = "outcome.objective_assessed"
     REVIEW_SCHEDULED = "review.scheduled"
     REVIEW_COMPLETED = "review.completed"
     COACH_NUDGE_CREATED = "coach.nudge.created"
@@ -272,6 +278,9 @@ async def record_coach_nudge_event(
         "requires_confirmation": bool(_event_value(nudge, "requires_confirmation", False)),
     }
     explainability = _event_value(nudge, "explainability", {}) or {}
+    proactive = explainability.get("proactive") or {}
+    if proactive.get("candidate_kind"):
+        payload["candidate_kind"] = str(proactive["candidate_kind"])[:80]
     experiment = explainability.get("experiment") if isinstance(explainability, dict) else None
     if isinstance(experiment, dict):
         try:

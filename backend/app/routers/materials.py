@@ -1,8 +1,15 @@
 """资料管理路由"""
 import asyncio
-from pathlib import Path
+import codecs
+import os
+import logging
+from pathlib import Path, PurePosixPath
+import tempfile
 import zipfile
-from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException
+
+logger = logging.getLogger(__name__)
+from fastapi import APIRouter, Depends, Request, UploadFile, File, Form, HTTPException
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Any, List, Optional
@@ -16,7 +23,7 @@ from ..ai.rag_service import get_rag_service
 from ..config import settings
 from ..models.material import Material
 from ..models.chat import ChatProjectMaterial, ChatProject
-from ..utils.paths import ensure_data_dirs, get_uploads_dir, to_repo_relative
+from ..utils.paths import ensure_data_dirs, from_repo_relative, get_uploads_dir, to_repo_relative
 from ..auth import get_current_user
 from ..models.user import User
 from ..utils.ownership import get_owned_row
@@ -27,17 +34,152 @@ from ..utils.error_safety import redact_sensitive_text
 from app.utils.utc import to_utc_iso
 
 
+from ..utils.file_extract import TEXT_LIKE_EXTENSIONS
+
 router = APIRouter()
 
-ALLOWED_EXTENSIONS = {'.pdf', '.docx', '.txt', '.md'}
-ALLOWED_CONTENT_TYPES = {
-    ".pdf": {"application/pdf"},
-    ".docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
-    ".txt": {"text/plain", "application/octet-stream"},
-    ".md": {"text/markdown", "text/plain", "application/octet-stream"},
+IMAGE_ASSET_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
+IMAGE_ASSET_MEDIA_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
 }
+ALLOWED_EXTENSIONS = {'.pdf', '.docx', '.pptx', '.epub'} | set(TEXT_LIKE_EXTENSIONS) | set(IMAGE_ASSET_EXTENSIONS)
+_GENERIC_TEXT_CONTENT_TYPES = {
+    "text/plain",
+    "text/markdown",
+    "text/html",
+    "text/csv",
+    "text/tab-separated-values",
+    "text/xml",
+    "text/css",
+    "text/javascript",
+    "text/x-python",
+    "text/x-shellscript",
+    "text/rtf",
+    "application/json",
+    "application/xml",
+    "application/xhtml+xml",
+    "application/javascript",
+    "application/x-javascript",
+    "application/yaml",
+    "application/x-yaml",
+    "application/csv",
+    "application/rtf",
+    "application/x-sh",
+    "application/txt",
+    "application/x-txt",
+    "application/octet-stream",
+}
+ALLOWED_CONTENT_TYPES = {
+    ".pdf": {"application/pdf", "application/octet-stream"},
+    ".docx": {
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/octet-stream",
+        "application/zip",
+        "application/x-zip-compressed",
+        "application/msword",
+    },
+    ".pptx": {
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "application/octet-stream",
+        "application/zip",
+        "application/x-zip-compressed",
+    },
+    ".epub": {"application/epub+zip", "application/octet-stream", "application/zip"},
+    ".png": {"image/png", "application/octet-stream"},
+    ".jpg": {"image/jpeg", "image/jpg", "image/pjpeg", "application/octet-stream"},
+    ".jpeg": {"image/jpeg", "image/jpg", "image/pjpeg", "application/octet-stream"},
+    ".gif": {"image/gif", "application/octet-stream"},
+    ".webp": {"image/webp", "application/octet-stream"},
+    ".svg": {"image/svg+xml", "text/xml", "application/xml", "application/octet-stream"},
+}
+for _ext in TEXT_LIKE_EXTENSIONS:
+    ALLOWED_CONTENT_TYPES[_ext] = _GENERIC_TEXT_CONTENT_TYPES
 MAX_FILE_SIZE = max(1, int(settings.MATERIAL_UPLOAD_MAX_MB)) * 1024 * 1024
 MAX_DOCX_UNCOMPRESSED_SIZE = max(1, int(settings.MATERIAL_ARCHIVE_MAX_UNCOMPRESSED_MB)) * 1024 * 1024
+MAX_ZIP_IMPORT_FILES = 150
+MAX_ZIP_IMPORT_TOTAL_BYTES = min(MAX_FILE_SIZE * 2, 300 * 1024 * 1024)
+MAX_IMAGE_ASSET_BYTES = max(15, int(settings.IMAGE_UPLOAD_MAX_MB)) * 1024 * 1024
+MAX_ZIP_IMAGE_ASSETS = 300
+
+
+def _safe_asset_rel_path(raw: str) -> Optional[PurePosixPath]:
+    from ..services.material_image_service import normalize_asset_rel_path
+    normalized = normalize_asset_rel_path(raw)
+    return PurePosixPath(normalized) if normalized else None
+
+
+def _material_assets_dir(material_id: int, *, create: bool = False) -> Path:
+    root = get_uploads_dir().resolve() / "material_assets" / str(int(material_id))
+    if root.parent.is_symlink() or root.is_symlink():
+        raise HTTPException(status_code=400, detail="不安全的图片资源目录")
+    if create:
+        root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _save_material_asset_bytes(material_id: int, rel_path: PurePosixPath, data: bytes) -> Path:
+    base = _material_assets_dir(material_id, create=True).resolve()
+    target = (base / Path(*rel_path.parts)).resolve()
+    target.relative_to(base)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    return target
+
+
+def _validate_material_asset(data: bytes, suffix: str) -> None:
+    if suffix == ".svg":
+        from xml.etree import ElementTree
+        # No DTD/entities: do not let small XML expand into an unbounded tree.
+        if b"<!doctype" in data.lower() or b"<!entity" in data.lower() or b"\x00" in data:
+            raise HTTPException(400, "SVG 格式无效")
+        try:
+            root = ElementTree.fromstring(data)
+            if root.tag not in {"svg", "{http://www.w3.org/2000/svg}svg"}:
+                raise ValueError("not SVG")
+        except (ElementTree.ParseError, ValueError) as exc:
+            raise HTTPException(400, "SVG 格式无效") from exc
+        return
+    from .images import _detect_image_extension, _validate_image_content
+    if suffix not in IMAGE_ASSET_EXTENSIONS or _detect_image_extension(data) not in {"png", "jpg", "gif", "webp"}:
+        raise HTTPException(400, "图片内容无效")
+    _validate_image_content(data)
+    # JPEG verify() only checks headers; fully decode too so truncated streams
+    # cannot pass upload validation and fail later during display/cropping.
+    from io import BytesIO
+    from PIL import Image
+    try:
+        with Image.open(BytesIO(data)) as image:
+            image.load()
+    except Exception as exc:
+        raise HTTPException(400, "文件内容不是可用图片") from exc
+
+
+def _actual_image_media_type(path: Path, fallback: str) -> str:
+    """Sniff raster bytes, not web-saved filenames (nosniff remains enabled)."""
+    if path.suffix.lower() in IMAGE_ASSET_EXTENSIONS - {".svg"}:
+        from .images import _detect_image_extension
+        with path.open("rb") as stream:
+            detected = _detect_image_extension(stream.read(32))
+        return IMAGE_ASSET_MEDIA_TYPES.get(f".{detected}", fallback)
+    return fallback
+INLINE_MEDIA_TYPES = {
+    ".pdf": "application/pdf",
+    ".md": "text/markdown; charset=utf-8",
+    ".markdown": "text/markdown; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    # Serve raw HTML as plain text to prevent stored XSS on the same origin.
+    ".html": "text/plain; charset=utf-8",
+    ".htm": "text/plain; charset=utf-8",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".epub": "application/epub+zip",
+    **IMAGE_ASSET_MEDIA_TYPES,
+}
 
 
 class MaterialResponse(BaseModel):
@@ -213,11 +355,59 @@ def _validate_material_file_signature(file_path: Path, extension: str) -> None:
                     or "word/document.xml" not in names
                 ):
                     raise HTTPException(status_code=400, detail="DOCX 文件结构或解压后大小不符合限制")
-        elif extension in {".txt", ".md"}:
+        elif extension == ".pptx":
+            with zipfile.ZipFile(file_path) as archive:
+                infos = archive.infolist()
+                total_uncompressed = sum(max(0, int(info.file_size)) for info in infos)
+                names = {info.filename for info in infos}
+                if (
+                    len(infos) > 3_000
+                    or total_uncompressed > MAX_DOCX_UNCOMPRESSED_SIZE
+                    or "[Content_Types].xml" not in names
+                    or "ppt/presentation.xml" not in names
+                ):
+                    raise HTTPException(status_code=400, detail="PPTX 文件结构或解压后大小不符合限制")
+        elif extension == ".epub":
+            with zipfile.ZipFile(file_path) as archive:
+                infos = archive.infolist()
+                total_uncompressed = sum(max(0, int(info.file_size)) for info in infos)
+                names = {info.filename for info in infos}
+                if (
+                    len(infos) > 4_000
+                    or total_uncompressed > MAX_DOCX_UNCOMPRESSED_SIZE
+                    or "META-INF/container.xml" not in names
+                ):
+                    raise HTTPException(status_code=400, detail="EPUB 文件结构或解压后大小不符合限制")
+        elif extension in IMAGE_ASSET_EXTENSIONS:
+            file_size = file_path.stat().st_size
+            if file_size <= 0 or file_size > MAX_IMAGE_ASSET_BYTES:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"图片为空或超过 {_format_size_limit(MAX_IMAGE_ASSET_BYTES)} 限制",
+                )
+            _validate_material_asset(file_path.read_bytes(), extension)
+        elif extension in TEXT_LIKE_EXTENSIONS:
             with file_path.open("rb") as source:
-                sample = source.read(8192)
-            if b"\x00" in sample:
-                raise HTTPException(status_code=400, detail="文本资料包含不支持的二进制内容")
+                prefix = source.read(4)
+                encoding = (
+                    "utf-32" if prefix.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff"))
+                    else "utf-16" if prefix.startswith((b"\xff\xfe", b"\xfe\xff"))
+                    else None
+                )
+                decoder = codecs.getincrementaldecoder(encoding)() if encoding else None
+                source.seek(0)
+                # Validate the entire stream, retaining partial code points at chunk
+                # boundaries (including UTF-16 surrogate pairs), and reject decoded NULs.
+                try:
+                    while True:
+                        chunk = source.read(8192)
+                        text = decoder.decode(chunk, final=not chunk) if decoder else chunk
+                        if ("\x00" if decoder else b"\x00") in text:
+                            raise ValueError("NUL in text")
+                        if not chunk:
+                            break
+                except (UnicodeDecodeError, ValueError) as exc:
+                    raise HTTPException(status_code=400, detail="文本资料包含不支持的二进制内容") from exc
     except HTTPException:
         raise
     except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
@@ -289,8 +479,414 @@ async def _keyword_search_materials(
     ]
 
 
+class MaterialArchiveSkippedItem(BaseModel):
+    filename: str
+    reason: str
+
+
+class MaterialArchiveUploadResponse(BaseModel):
+    uploaded: List[MaterialUploadResponse] = Field(default_factory=list)
+    skipped: List[MaterialArchiveSkippedItem] = Field(default_factory=list)
+    failed: List[MaterialArchiveSkippedItem] = Field(default_factory=list)
+    total_entries: int = 0
+
+
+def _decode_zip_entry_name(info: zipfile.ZipInfo) -> str:
+    raw_name = info.filename
+    if info.flag_bits & 0x800:
+        return raw_name
+    try:
+        raw_bytes = raw_name.encode("cp437")
+    except UnicodeEncodeError:
+        return raw_name
+    for encoding in ("utf-8", "gb18030"):
+        try:
+            return raw_bytes.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw_name
+
+
+def _extract_archive_entries_safely(
+    archive_path: Path,
+    upload_dir: Path,
+) -> tuple[list[dict[str, Any]], list[MaterialArchiveSkippedItem], int, list[dict[str, Any]]]:
+    """Validate and extract allowed material files (plus companion image assets) from a ZIP archive safely."""
+    if not zipfile.is_zipfile(archive_path):
+        raise HTTPException(status_code=400, detail="上传的文件不是有效的 ZIP 压缩包")
+
+    extracted: list[dict[str, Any]] = []
+    assets: list[dict[str, Any]] = []
+    skipped: list[MaterialArchiveSkippedItem] = []
+    total_entries = 0
+    total_uncompressed = 0
+
+    try:
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                total_entries += 1
+                decoded_name = _decode_zip_entry_name(info).replace("\\", "/").strip()
+                posix = PurePosixPath(decoded_name)
+                parts = [p for p in posix.parts if p not in ("", ".")]
+
+                if not parts:
+                    continue
+                # Silently ignore macOS metadata and hidden files
+                if any(part == "__MACOSX" or part.startswith("._") or part == ".DS_Store" for part in parts):
+                    continue
+                if any(part.startswith(".") for part in parts):
+                    skipped.append(MaterialArchiveSkippedItem(filename=decoded_name, reason="已跳过隐藏文件"))
+                    continue
+                if decoded_name.startswith("/") or ".." in parts or ":" in parts[0]:
+                    skipped.append(MaterialArchiveSkippedItem(filename=decoded_name, reason="检测到不安全路径，已拒绝"))
+                    continue
+                # Reject symlinks stored in Unix ZIP archives
+                if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                    skipped.append(MaterialArchiveSkippedItem(filename=decoded_name, reason="不支持软链接文件"))
+                    continue
+                if info.flag_bits & 0x1:
+                    skipped.append(MaterialArchiveSkippedItem(filename=decoded_name, reason="不支持加密压缩文件"))
+                    continue
+
+                ext = posix.suffix.lower()
+                if ext in IMAGE_ASSET_EXTENSIONS:
+                    if len(assets) < MAX_ZIP_IMAGE_ASSETS and info.file_size <= MAX_IMAGE_ASSET_BYTES:
+                        try:
+                            with zf.open(info, "r") as src:
+                                img_bytes = src.read(MAX_IMAGE_ASSET_BYTES + 1)
+                            if len(img_bytes) <= MAX_IMAGE_ASSET_BYTES and total_uncompressed + len(img_bytes) <= MAX_ZIP_IMPORT_TOTAL_BYTES:
+                                total_uncompressed += len(img_bytes)
+                                _validate_material_asset(img_bytes, ext)
+                                assets.append({"parts": list(parts), "bytes": img_bytes})
+                                continue
+                        except HTTPException as exc:
+                            skipped.append(MaterialArchiveSkippedItem(filename=decoded_name, reason=str(exc.detail)))
+                            continue
+                        except Exception:
+                            pass
+                    skipped.append(MaterialArchiveSkippedItem(filename=decoded_name, reason="图片资源超出体积或数量限制"))
+                    continue
+
+                if ext not in ALLOWED_EXTENSIONS:
+                    skipped.append(MaterialArchiveSkippedItem(filename=decoded_name, reason=f"不支持的文件类型 ({ext or '无后缀'})"))
+                    continue
+
+                if len(extracted) >= MAX_ZIP_IMPORT_FILES:
+                    skipped.append(MaterialArchiveSkippedItem(filename=decoded_name, reason=f"超过单次压缩包最大文件数 ({MAX_ZIP_IMPORT_FILES})"))
+                    continue
+
+                if info.file_size > MAX_FILE_SIZE:
+                    skipped.append(MaterialArchiveSkippedItem(filename=decoded_name, reason="单文件体积超过上限"))
+                    continue
+
+                unique_filename = f"{uuid.uuid4().hex}{ext}"
+                dest_path = upload_dir / unique_filename
+                hasher = hashlib.sha256()
+                entry_bytes = 0
+                try:
+                    with zf.open(info, "r") as src, dest_path.open("wb") as dst:
+                        while True:
+                            chunk = src.read(65536)
+                            if not chunk:
+                                break
+                            entry_bytes += len(chunk)
+                            total_uncompressed += len(chunk)
+                            if entry_bytes > MAX_FILE_SIZE:
+                                raise HTTPException(status_code=400, detail="单文件解压体积超过上限")
+                            if total_uncompressed > MAX_ZIP_IMPORT_TOTAL_BYTES:
+                                raise HTTPException(status_code=400, detail="压缩包解压总体积超过安全上限")
+                            hasher.update(chunk)
+                            dst.write(chunk)
+                    _validate_material_file_signature(dest_path, ext)
+                except HTTPException as exc:
+                    dest_path.unlink(missing_ok=True)
+                    if total_uncompressed > MAX_ZIP_IMPORT_TOTAL_BYTES:
+                        for item in extracted:
+                            item["abs_path"].unlink(missing_ok=True)
+                        raise
+                    skipped.append(MaterialArchiveSkippedItem(filename=decoded_name, reason=str(exc.detail)))
+                    continue
+                except Exception as exc:
+                    dest_path.unlink(missing_ok=True)
+                    skipped.append(MaterialArchiveSkippedItem(filename=decoded_name, reason=f"解压失败: {redact_sensitive_text(exc)}"))
+                    continue
+
+                display_title = " / ".join(parts) if len(parts) > 1 else parts[-1]
+                if len(display_title) > 200:
+                    display_title = " / ".join(parts[-2:]) if len(parts) > 1 else parts[-1]
+                extracted.append({
+                    "abs_path": dest_path,
+                    "ext": ext,
+                    "file_hash": hasher.hexdigest(),
+                    "title": display_title[:200],
+                    "filename": decoded_name,
+                    "parts": list(parts),
+                })
+    except zipfile.BadZipFile:
+        for item in extracted:
+            item["abs_path"].unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail="压缩包已损坏或格式不受支持")
+
+    return extracted, skipped, total_entries, assets
+
+
+async def _ingest_saved_material(
+    db: AsyncSession,
+    current_user: User,
+    *,
+    abs_file_path: Path,
+    file_extension: str,
+    file_hash: str,
+    title: str,
+    sync_to_rag: bool,
+) -> MaterialUploadResponse:
+    # Capture plain scalar user ID up front so any inner commit/rollback on `db`
+    # can never expire `current_user` and trigger an async MissingGreenlet load.
+    uid = int(getattr(current_user, "id", 0) or 0)
+    repo_rel_path = to_repo_relative(abs_file_path)
+    from sqlalchemy import select as sa_select
+    existing_result = await db.execute(
+        sa_select(Material).where(
+            Material.user_id == uid,
+            Material.file_hash == file_hash,
+        )
+    )
+    existing = existing_result.scalar_one_or_none()
+    if existing:
+        abs_file_path.unlink(missing_ok=True)
+        existing_id = int(existing.id)
+        assoc_result = await db.execute(
+            sa_select(ChatProjectMaterial.project_id)
+            .join(ChatProject, ChatProjectMaterial.project_id == ChatProject.id)
+            .where(ChatProject.user_id == uid)
+            .where(ChatProjectMaterial.material_id == existing_id)
+        )
+        project_ids = [row[0] for row in assoc_result.all()]
+        projection = await RetrievalProjectionService(db).get_projection(uid, existing_id)
+        response = _build_material_response(
+            existing,
+            project_ids=project_ids,
+            retrieval_projection=serialize_projection(projection),
+            knowledge_extraction=await _material_extraction_summary(
+                db,
+                user_id=uid,
+                material_id=existing_id,
+            ),
+        )
+        return MaterialUploadResponse(**response.model_dump(), duplicate=True)
+
+    material_service = get_material_service(db)
+    try:
+        material = await material_service.create_material(
+            title=title,
+            file_path=repo_rel_path,
+            file_type=file_extension.lstrip('.'),
+            content=None,
+            file_hash=file_hash,
+            sync_to_rag=sync_to_rag,
+            user_id=uid,
+        )
+        mat_id = int(material.id)
+        projection = await material_service.projections.get_projection(uid, mat_id)
+        response = _build_material_response(
+            material,
+            project_ids=[],
+            retrieval_projection=serialize_projection(projection),
+            knowledge_extraction=await _material_extraction_summary(
+                db,
+                user_id=uid,
+                material_id=mat_id,
+            ),
+        )
+        return MaterialUploadResponse(**response.model_dump(), duplicate=False)
+    except Exception as e:
+        logger.exception("创建资料失败 (title=%s)", title)
+        abs_file_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=500, detail=f"创建资料失败: {redact_sensitive_text(e)}")
+
+
+class MaterialUrlImportBody(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+    title: Optional[str] = Field(default=None, max_length=200)
+    sync_to_rag: bool = True
+
+
+@router.post("/import-url", response_model=MaterialUploadResponse)
+async def import_material_from_url(
+    body: MaterialUrlImportBody,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """安全抓取公网网页文章并剪藏为 Markdown 学习资料（防 SSRF、禁内网）。"""
+    from ..services.safe_web_fetch import fetch_public_url_markdown
+
+    try:
+        clipped = await fetch_public_url_markdown(body.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"抓取网页失败: {redact_sensitive_text(exc)}") from exc
+
+    ensure_data_dirs()
+    upload_dir = get_uploads_dir()
+    raw_bytes = clipped["markdown"].encode("utf-8")
+    file_hash = hashlib.sha256(raw_bytes).hexdigest()
+    abs_file_path = upload_dir / f"{uuid.uuid4().hex}.md"
+    await asyncio.to_thread(abs_file_path.write_bytes, raw_bytes)
+
+    final_title = (body.title or "").strip() or clipped["title"]
+    if not final_title.lower().endswith(".md"):
+        final_title = f"{final_title[:195]}.md"
+
+    return await _ingest_saved_material(
+        db,
+        current_user,
+        abs_file_path=abs_file_path,
+        file_extension=".md",
+        file_hash=file_hash,
+        title=final_title,
+        sync_to_rag=body.sync_to_rag,
+    )
+
+
+@router.post("/upload-archive", response_model=MaterialArchiveUploadResponse)
+async def upload_material_archive(
+    request: Request,
+    file: UploadFile = File(...),
+    sync_to_rag: bool = Form(True),
+    base_folder: str = Form(""),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """安全解压 ZIP 压缩包并批量导入其中的学习资料（PDF/DOCX/MD/TXT）。"""
+    ensure_data_dirs()
+    upload_dir = get_uploads_dir()
+    original_name = Path(file.filename or "").name
+    if Path(original_name).suffix.lower() != ".zip":
+        raise HTTPException(status_code=400, detail="仅支持上传 .zip 压缩包")
+
+    archive_fd, archive_name = tempfile.mkstemp(prefix="mx_zip_", suffix=".zip")
+    os.close(archive_fd)
+    tmp_archive = Path(archive_name)
+    try:
+        await asyncio.to_thread(_save_upload_with_hash, file, tmp_archive, MAX_FILE_SIZE)
+        extracted, skipped, total_entries, archive_assets = await asyncio.to_thread(
+            _extract_archive_entries_safely, tmp_archive, upload_dir
+        )
+    finally:
+        tmp_archive.unlink(missing_ok=True)
+
+    prefix = " / ".join(p.strip() for p in base_folder.split("/") if p.strip() not in ("", ".", ".."))
+    def prefixed_title(title: str) -> str:
+        return (f"{prefix} / {title}" if prefix else title)[:200]
+
+    uploaded: list[MaterialUploadResponse] = []
+    failed: list[MaterialArchiveSkippedItem] = []
+    md_entries: list[tuple[int, list[str], str]] = []
+    cancelled = False
+    for idx, item in enumerate(extracted):
+        if await request.is_disconnected():
+            cancelled = True
+            for remaining in extracted[idx:]:
+                remaining["abs_path"].unlink(missing_ok=True)
+            break
+        try:
+            res = await _ingest_saved_material(
+                db,
+                current_user,
+                abs_file_path=item["abs_path"],
+                file_extension=item["ext"],
+                file_hash=item["file_hash"],
+                title=prefixed_title(item["title"]),
+                sync_to_rag=sync_to_rag,
+            )
+            uploaded.append(res)
+            if item["ext"] in (".md", ".markdown", ".html", ".htm"):
+                md_entries.append((int(res.id), item.get("parts") or [], res.content or ""))
+        except HTTPException as exc:
+            item["abs_path"].unlink(missing_ok=True)
+            failed.append(MaterialArchiveSkippedItem(filename=item["filename"], reason=str(exc.detail)))
+        except Exception as exc:
+            item["abs_path"].unlink(missing_ok=True)
+            failed.append(MaterialArchiveSkippedItem(filename=item["filename"], reason=redact_sensitive_text(exc)))
+
+    unmatched_assets = list(archive_assets)
+    if not cancelled and archive_assets and md_entries:
+        def _write_archive_assets():
+            from urllib.parse import quote, unquote
+            unmatched = []
+            for asset in archive_assets:
+                a_parts = asset["parts"]
+                name = a_parts[-1]
+                matches = [entry for entry in md_entries if
+                           name in unquote(entry[2]) or quote(name) in entry[2]]
+                nearby = [entry for entry in md_entries
+                          if a_parts[:len(entry[1][:-1])] == entry[1][:-1]]
+                if not matches:
+                    if len(md_entries) == 1 and nearby:
+                        matches = nearby
+                    elif len(nearby) <= 5:
+                        matches = nearby
+                if not matches:
+                    unmatched.append(asset)
+                for mat_id, md_parts, _ in matches:
+                    md_dir = md_parts[:-1]
+                    raw_candidates = ["/".join(a_parts)]
+                    if md_dir and len(a_parts) > len(md_dir) and a_parts[:len(md_dir)] == md_dir:
+                        raw_candidates.append("/".join(a_parts[len(md_dir):]))
+                    elif len(a_parts) > 1:
+                        raw_candidates.append("/".join(a_parts[1:]))
+                    for cand in set(raw_candidates):
+                        safe_rel = _safe_asset_rel_path(cand)
+                        if safe_rel is not None:
+                            _save_material_asset_bytes(mat_id, safe_rel, asset["bytes"])
+            return unmatched
+        unmatched_assets = await asyncio.to_thread(_write_archive_assets)
+    if not cancelled:
+        for asset in unmatched_assets:
+            if await request.is_disconnected():
+                break
+            parts = asset["parts"]
+            ext = PurePosixPath(parts[-1]).suffix.lower()
+            raw_bytes = asset["bytes"]
+            try:
+                await asyncio.to_thread(_validate_material_asset, raw_bytes, ext)
+            except HTTPException as exc:
+                skipped.append(MaterialArchiveSkippedItem(filename="/".join(parts), reason=str(exc.detail)))
+                continue
+            dest_path = upload_dir / f"{uuid.uuid4().hex}{ext}"
+            await asyncio.to_thread(dest_path.write_bytes, raw_bytes)
+            display_title = " / ".join(parts) if len(parts) > 1 else parts[-1]
+            if len(display_title) > 200:
+                display_title = " / ".join(parts[-2:]) if len(parts) > 1 else parts[-1]
+            try:
+                res = await _ingest_saved_material(
+                    db,
+                    current_user,
+                    abs_file_path=dest_path,
+                    file_extension=ext,
+                    file_hash=hashlib.sha256(raw_bytes).hexdigest(),
+                    title=prefixed_title(display_title),
+                    sync_to_rag=False,
+                )
+                uploaded.append(res)
+            except Exception as exc:
+                dest_path.unlink(missing_ok=True)
+                failed.append(MaterialArchiveSkippedItem(filename="/".join(parts), reason=redact_sensitive_text(exc)))
+
+    return MaterialArchiveUploadResponse(
+        uploaded=uploaded,
+        skipped=skipped,
+        failed=failed,
+        total_entries=total_entries,
+    )
+
+
 @router.post("/upload", response_model=MaterialUploadResponse)
 async def upload_material(
+    request: Request,
     title: str = Form(...),
     file: UploadFile = File(...),
     sync_to_rag: bool = Form(True),
@@ -319,7 +915,8 @@ async def upload_material(
     content_type = (file.content_type or "").split(";", 1)[0].strip().lower()
     allowed_types = ALLOWED_CONTENT_TYPES.get(file_extension, set())
     if content_type and content_type not in allowed_types:
-        raise HTTPException(status_code=400, detail="上传内容类型与文件扩展名不匹配")
+        if not (file_extension in TEXT_LIKE_EXTENSIONS and content_type.startswith("text/")):
+            raise HTTPException(status_code=400, detail="上传内容类型与文件扩展名不匹配")
 
     # 生成唯一文件名
     unique_filename = f"{uuid.uuid4().hex}{file_extension}"
@@ -342,75 +939,19 @@ async def upload_material(
         abs_file_path.unlink(missing_ok=True)
         raise
 
-    # 在数据库里保存相对路径，便于迁移/部署
-    repo_rel_path = to_repo_relative(abs_file_path)
+    if await request.is_disconnected():
+        abs_file_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=499, detail="客户端已取消上传")
 
-    # 去重检查（同一用户相同文件哈希）
-    from sqlalchemy import select as sa_select
-    existing_result = await db.execute(
-        sa_select(Material).where(
-            Material.user_id == current_user.id,
-            Material.file_hash == file_hash,
-        )
+    return await _ingest_saved_material(
+        db,
+        current_user,
+        abs_file_path=abs_file_path,
+        file_extension=file_extension,
+        file_hash=file_hash,
+        title=title,
+        sync_to_rag=sync_to_rag,
     )
-    existing = existing_result.scalar_one_or_none()
-    if existing:
-        if abs_file_path.exists():
-            abs_file_path.unlink(missing_ok=True)
-
-        # 获取该资料的项目关联
-        assoc_result = await db.execute(
-            sa_select(ChatProjectMaterial.project_id)
-            .join(ChatProject, ChatProjectMaterial.project_id == ChatProject.id)
-            .where(ChatProject.user_id == current_user.id)
-            .where(ChatProjectMaterial.material_id == existing.id)
-        )
-        project_ids = [row[0] for row in assoc_result.all()]
-
-        projection = await RetrievalProjectionService(db).get_projection(int(current_user.id), int(existing.id))
-        response = _build_material_response(
-            existing,
-            project_ids=project_ids,
-            retrieval_projection=serialize_projection(projection),
-            knowledge_extraction=await _material_extraction_summary(
-                db,
-                user_id=int(current_user.id),
-                material_id=int(existing.id),
-            ),
-        )
-        return MaterialUploadResponse(**response.model_dump(), duplicate=True)
-
-    # 创建资料记录
-    material_service = get_material_service(db)
-    try:
-        user_id_value: Any = getattr(current_user, "id", None)
-        material = await material_service.create_material(
-            title=title,
-            file_path=repo_rel_path,
-            file_type=file_extension.lstrip('.'),
-            content=None,  # 交给 service 做统一的文件提取
-            file_hash=file_hash,
-            sync_to_rag=sync_to_rag,
-            user_id=int(user_id_value) if user_id_value is not None else 0,
-        )
-
-        projection = await material_service.projections.get_projection(int(current_user.id), int(material.id))
-        response = _build_material_response(
-            material,
-            project_ids=[],
-            retrieval_projection=serialize_projection(projection),
-            knowledge_extraction=await _material_extraction_summary(
-                db,
-                user_id=int(current_user.id),
-                material_id=int(material.id),
-            ),
-        )
-        return MaterialUploadResponse(**response.model_dump(), duplicate=False)
-    except Exception as e:
-        # 如果创建失败，删除已上传的文件
-        if abs_file_path.exists():
-            abs_file_path.unlink()
-        raise HTTPException(status_code=500, detail=f"创建资料失败: {redact_sensitive_text(e)}")
 
 
 @router.post("/create", response_model=MaterialResponse)
@@ -426,27 +967,28 @@ async def create_material(
     - **content**: 资料内容
     """
     material_service = get_material_service(db)
+    uid = int(getattr(current_user, "id", 0) or 0)
     try:
-        user_id_value: Any = getattr(current_user, "id", None)
         material = await material_service.create_material(
             title=material_data.title,
             content=material_data.content,
             sync_to_rag=True,
-            user_id=int(user_id_value) if user_id_value is not None else 0,
+            user_id=uid,
         )
-
-        projection = await material_service.projections.get_projection(int(current_user.id), int(material.id))
+        mat_id = int(material.id)
+        projection = await material_service.projections.get_projection(uid, mat_id)
         return _build_material_response(
             material,
             project_ids=[],
             retrieval_projection=serialize_projection(projection),
             knowledge_extraction=await _material_extraction_summary(
                 db,
-                user_id=int(current_user.id),
-                material_id=int(material.id),
+                user_id=uid,
+                material_id=mat_id,
             ),
         )
     except Exception as e:
+        logger.exception("创建文本资料失败 (title=%s)", material_data.title)
         raise HTTPException(status_code=500, detail=f"创建资料失败: {redact_sensitive_text(e)}")
 
 
@@ -602,6 +1144,230 @@ async def list_material_chapters(
         "mastery_level": projections[chapter.id]["estimate"],
         "mastery_projection": projections[chapter.id],
     } for chapter in chapters]
+
+
+@router.get("/{material_id}/file")
+async def get_material_file(
+    material_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """安全返回当前用户拥有的原始资料文件（用于右侧 PDF/原文精读）。"""
+    material = await get_owned_row(
+        db,
+        Material,
+        material_id,
+        int(current_user.id),
+        not_found_detail="资料不存在",
+    )
+    if not material.file_path:
+        raise HTTPException(status_code=404, detail="该资料没有原始附件文件")
+
+    uploads_root = get_uploads_dir().resolve()
+    resolved = from_repo_relative(material.file_path).resolve()
+    try:
+        resolved.relative_to(uploads_root)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="原始文件不存在") from exc
+
+    if not resolved.is_file():
+        raise HTTPException(status_code=404, detail="原始文件不存在")
+
+    ext = resolved.suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(status_code=404, detail="不支持在线预览的文件类型")
+
+    media_type = _actual_image_media_type(resolved, INLINE_MEDIA_TYPES.get(ext, "application/octet-stream"))
+    headers = {
+        "Content-Disposition": "inline",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+    }
+    if ext == ".svg":
+        headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return FileResponse(
+        path=resolved,
+        media_type=media_type,
+        headers=headers,
+    )
+
+
+@router.post("/{material_id}/assets")
+async def upload_material_asset(
+    material_id: int,
+    relative_path: str = Form(...),
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """为 Markdown 等资料上传伴随图片资源（用于渲染相对路径配图）。"""
+    await get_owned_row(db, Material, material_id, int(current_user.id), not_found_detail="资料不存在")
+    safe_rel = _safe_asset_rel_path(relative_path or (file.filename or ""))
+    if safe_rel is None:
+        raise HTTPException(status_code=400, detail="不支持的图片路径或格式")
+    data = await file.read(MAX_IMAGE_ASSET_BYTES + 1)
+    if not data or len(data) > MAX_IMAGE_ASSET_BYTES:
+        raise HTTPException(status_code=400, detail=f"图片为空或超过 {_format_size_limit(MAX_IMAGE_ASSET_BYTES)} 限制")
+    await asyncio.to_thread(_validate_material_asset, data, safe_rel.suffix.lower())
+    ensure_data_dirs()
+    await asyncio.to_thread(_save_material_asset_bytes, material_id, safe_rel, data)
+    return {"ok": True, "path": safe_rel.as_posix()}
+
+
+async def _resolve_user_image_material_fallback(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    doc_title: str,
+    safe_rel: PurePosixPath,
+) -> Optional[Path]:
+    """Find a matching image Material uploaded separately by the same user."""
+    from sqlalchemy import select as sa_select
+
+    image_types = tuple(ext.lstrip(".") for ext in IMAGE_ASSET_EXTENSIONS)
+    rows = (
+        await db.execute(
+            sa_select(Material.title, Material.file_path)
+            .where(
+                Material.user_id == int(user_id),
+                Material.file_type.in_(image_types),
+                Material.file_path.is_not(None),
+                # Only fetch plausible filename matches, never every image owned
+                # by a large account. autoescape keeps '%'/'_' literal.
+                Material.title.icontains(safe_rel.name, autoescape=True),
+            )
+            .order_by(Material.created_at.desc(), Material.id.desc())
+        )
+    ).all()
+    if not rows:
+        return None
+
+    doc_parts = [p.strip() for p in str(doc_title or "").split(" / ") if p.strip()]
+    doc_dir = "/".join(doc_parts[:-1]).lower() if len(doc_parts) > 1 else ""
+    rel_lower = safe_rel.as_posix().lower()
+    name_lower = safe_rel.name.lower()
+
+    uploads_root = get_uploads_dir().resolve()
+    best_rank = 99
+    best_path: Optional[Path] = None
+
+    for title, file_path in rows:
+        if not file_path:
+            continue
+        title_parts = [p.strip() for p in str(title or "").replace("\\", "/").split(" / ") if p.strip()]
+        norm = "/".join(title_parts).lower()
+        rank = 99
+        if doc_dir and norm == f"{doc_dir}/{rel_lower}":
+            rank = 0
+        elif norm == rel_lower or norm.endswith(f"/{rel_lower}"):
+            rank = 1
+        elif doc_dir and norm == f"{doc_dir}/{name_lower}":
+            rank = 2
+        elif norm == name_lower or norm.endswith(f"/{name_lower}"):
+            rank = 3
+        if rank >= best_rank:
+            continue
+        resolved = from_repo_relative(str(file_path)).resolve()
+        if resolved.suffix.lower() not in IMAGE_ASSET_EXTENSIONS:
+            continue
+        try:
+            resolved.relative_to(uploads_root)
+        except ValueError:
+            continue
+        if resolved.is_file():
+            best_rank = rank
+            best_path = resolved
+            if best_rank == 0:
+                break
+
+    return best_path
+
+
+@router.get("/{material_id}/assets/{asset_path:path}")
+async def get_material_asset(
+    material_id: int,
+    asset_path: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """安全返回资料对应的相对路径配图。"""
+    material = await get_owned_row(db, Material, material_id, int(current_user.id), not_found_detail="资料不存在")
+    safe_rel = _safe_asset_rel_path(asset_path)
+    if safe_rel is None:
+        raise HTTPException(status_code=404, detail="图片资源不存在")
+    base = _material_assets_dir(material_id).resolve()
+    target = (base / Path(*safe_rel.parts)).resolve()
+    try:
+        target.relative_to(base)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="图片资源不存在") from exc
+    if not target.is_file():
+        # Fallback 1: match by basename within this material's own asset directory
+        # (handles `../images/fig.svg` references cleanly).
+        name = safe_rel.name
+        found = next((p for p in base.rglob("*") if p.name == name and p.is_file()), None)
+        if found is not None:
+            candidate = found.resolve()
+            try:
+                candidate.relative_to(base)
+                target = candidate
+            except ValueError as exc:
+                raise HTTPException(status_code=404, detail="图片资源不存在") from exc
+        else:
+            # Fallback 2: resolve against image materials uploaded separately by this user.
+            fallback = await _resolve_user_image_material_fallback(
+                db,
+                user_id=int(current_user.id),
+                doc_title=str(material.title or ""),
+                safe_rel=safe_rel,
+            )
+            if fallback is None:
+                raise HTTPException(status_code=404, detail="图片资源不存在")
+            target = fallback
+    ext = target.suffix.lower()
+    media_type = _actual_image_media_type(target, IMAGE_ASSET_MEDIA_TYPES.get(ext, "application/octet-stream"))
+    headers = {
+        "Content-Disposition": "inline",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, max-age=3600",
+    }
+    if ext == ".svg":
+        headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return FileResponse(path=target, media_type=media_type, headers=headers)
+
+
+@router.get("/{material_id}/images")
+async def list_material_image_entries(
+    material_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """List only images reachable through an owned material."""
+    from ..services.material_image_service import list_material_images
+    await get_owned_row(db, Material, material_id, int(current_user.id), not_found_detail="资料不存在")
+    return {"material_id": material_id, "images": await list_material_images(
+        db, user_id=int(current_user.id), material_id=material_id)}
+
+
+@router.get("/{material_id}/image-crop")
+async def get_material_image_crop(
+    material_id: int, x: float, y: float, w: float, h: float, asset: str = "__file__",
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Render a bounded PNG crop; never mutate the original image."""
+    from ..services.material_image_service import resolve_material_image_path, crop_material_image_bytes
+    resolved = await resolve_material_image_path(
+        db, user_id=int(current_user.id), material_id=material_id, asset_path=asset)
+    if resolved is None:
+        raise HTTPException(404, "图片资源不存在")
+    try:
+        data, media, _ = await asyncio.to_thread(
+            crop_material_image_bytes, resolved[1], bbox=(x, y, w, h))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return Response(data, media_type=media, headers={
+        "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/{material_id}", response_model=MaterialResponse)

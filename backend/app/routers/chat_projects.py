@@ -91,7 +91,8 @@ async def list_projects(
         .outerjoin(
             ChatConversation,
             (ChatConversation.project_id == ChatProject.id)
-            & (ChatConversation.user_id == current_user.id),
+            & (ChatConversation.user_id == current_user.id)
+            & ChatConversation.is_archived.is_(False),
         )
         .where(
             ChatProject.is_archived == False,
