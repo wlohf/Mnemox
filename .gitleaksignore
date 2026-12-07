@@ -16,3 +16,11 @@ be5c008de611a53b4add9c31031090fd155ea6bf:backend/tests/test_mcp_bridge.py:generi
 
 # Explicit fake provider configuration in the graph shadow test fixture.
 e2fe47b40ac829cd5ccb770bf50977e3234b402a:backend/tests/test_graph_shadow_stage6.py:generic-api-key:296
+
+# Known exposure in already-public history; NOT a false positive.
+# Owner confirmed revocation/rotation on 2026-12-07. The file is absent at HEAD.
+# See docs/security.md. Keep this limited to the four exact historical findings.
+de74f57e28b4f80b9623e43a5c2f032b266cad78:快速配置说明.txt:generic-api-key:6
+de74f57e28b4f80b9623e43a5c2f032b266cad78:快速配置说明.txt:generic-api-key:33
+de74f57e28b4f80b9623e43a5c2f032b266cad78:快速配置说明.txt:generic-api-key:52
+de74f57e28b4f80b9623e43a5c2f032b266cad78:快速配置说明.txt:generic-api-key:62
