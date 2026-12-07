@@ -28,10 +28,14 @@ describe('file kinds and titles', () => {
   it('reads the kind from file_type, then from the title', () => {
     expect(kindOf({ file_type: 'PDF', title: 'x' })).toBe('pdf')
     expect(kindOf({ file_type: null, title: '笔记.markdown' })).toBe('md')
-    expect(kindOf({ file_type: 'epub', title: 'x' })).toBe('other')
+    expect(kindOf({ file_type: 'pptx', title: 'deck' })).toBe('pptx')
+    expect(kindOf({ file_type: 'epub', title: 'book' })).toBe('epub')
+    expect(kindOf({ file_type: 'rtf', title: 'x' })).toBe('other')
   })
   it('drops the upload extension from titles', () => {
     expect(displayTitle('线性代数讲义.pdf')).toBe('线性代数讲义')
+    expect(displayTitle('课程课件.pptx')).toBe('课程课件')
+    expect(displayTitle('机器学习导论.epub')).toBe('机器学习导论')
     expect(displayTitle('v1.2 notes')).toBe('v1.2 notes')
   })
 })
@@ -64,6 +68,20 @@ describe('outlineOf', () => {
   it('is empty for missing content', () => {
     expect(outlineOf(null)).toEqual([])
   })
+  it('records exact character offsets and keeps headingIndex strictly aligned with markdown headings', () => {
+    const text = '# 标题\r\n第一章 概览\r\n正文\r\n## 小节一\r\n第二章 深入\r\n### 子节'
+    const items = outlineOf(text)
+    expect(items.map(o => ({ text: o.text, headingIndex: o.headingIndex }))).toEqual([
+      { text: '标题', headingIndex: 0 },
+      { text: '第一章 概览', headingIndex: null },
+      { text: '小节一', headingIndex: 1 },
+      { text: '第二章 深入', headingIndex: null },
+      { text: '子节', headingIndex: 2 },
+    ])
+    for (const item of items) {
+      expect(text.slice(item.offset)).toMatch(new RegExp(`^(?:#{1,4}\\s+)?${item.text.split(' ')[0]}`))
+    }
+  })
 })
 
 describe('length helpers', () => {
@@ -75,12 +93,15 @@ describe('length helpers', () => {
 })
 
 describe('checkUpload', () => {
-  it('accepts supported files and explains rejections', () => {
+  it('accepts supported files including txt and images, and explains rejections', () => {
     expect(checkUpload({ name: 'a.PDF', size: 10 }).ok).toBe(true)
+    expect(checkUpload({ name: 'notes.txt', size: 10 }).ok).toBe(true)
+    expect(checkUpload({ name: 'diagram.png', size: 10 }).ok).toBe(true)
     expect(checkUpload({ name: 'old.doc', size: 10 }).reason).toContain('.docx')
-    expect(checkUpload({ name: 'x.png', size: 10 }).ok).toBe(false)
+    expect(checkUpload({ name: 'app.exe', size: 10 }).ok).toBe(false)
     expect(checkUpload({ name: 'e.md', size: 0 }).reason).toContain('空文件')
     expect(checkUpload({ name: 'big.pdf', size: 201 * 1024 * 1024 }).reason).toContain('200 MB')
+    expect(checkUpload({ name: 'huge.png', size: 51 * 1024 * 1024 }).reason).toContain('50 MB')
   })
 })
 
