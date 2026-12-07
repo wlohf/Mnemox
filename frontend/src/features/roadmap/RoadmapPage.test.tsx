@@ -1,18 +1,25 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useNavigate } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { RoadmapPage, findRoadmapNode } from './RoadmapPage'
 import type { LearningRoadmap, RoadmapNode } from '../../services/learningRoadmapApi'
 
 vi.mock('../../app/shell/shellStore', () => ({ usePageChrome: () => undefined }))
+vi.mock('./RoadmapCanvas', () => ({
+  RoadmapCanvas: ({ initialImport, initialDraftId }: { initialImport?: string; initialDraftId?: number | null }) => (
+    <div data-mock-canvas="true" data-import={initialImport ?? ''} data-draft={initialDraftId ?? ''}>
+      路线规划画布
+    </div>
+  ),
+}))
 
 const aiNode: RoadmapNode = {
   key: 'tool-calling', title: 'Tool Calling / Schema 校验',
   status: 'needs_diagnosis', status_label: '待诊断', required: true,
   why: '模型选择工具不等于应用授权执行工具',
   status_reason: '没有足够个人证据，待诊断不代表不会。',
-  assessment_criteria: '独立写最小 Tool Calling 循环与权限测试',
+  assessment_criteria: '**L3**：独立写最小 Tool Calling 循环与权限测试',
   action: { label: '去做诊断', path: '/' },
   suggested_prerequisites: ['llm-api'], confirmed_prerequisites: [],
   blocked: false, dependency_warning: false, review_due: false,
@@ -87,8 +94,9 @@ vi.mock('@tanstack/react-query', async importOriginal => {
     useQuery: ({ queryKey }: { queryKey: unknown[] }) => {
       const key = queryKey[2]
       return {
-        data: key === 'english' ? en : key === 'goal:4' ? en :
-          key === 'goal:3' ? proven : ai,
+        data: key === 'goal:4' ? en :
+          key === 'goal:3' ? proven : key === 'goal:5'
+            ? { ...ai, goal: null, goal_options: [] } : ai,
         isLoading: false, isError: false, refetch: vi.fn(),
       }
     },
@@ -99,6 +107,7 @@ let host: HTMLDivElement
 let root: Root
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -106,6 +115,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  vi.unstubAllGlobals()
 })
 async function render(url = '/roadmap') {
   await act(async () => root.render(
@@ -131,20 +141,38 @@ async function select(value: string) {
 it('shows the same route shell with an honest unknown state and visible next node', async () => {
   await render()
   expect(host.textContent).toContain('AI 应用开发 / Agent / RAG')
+  const options = [...host.querySelectorAll('select option')].map(item => item.textContent)
+  expect(options).not.toContain('查看 AI 应用开发试点')
+  expect(options).not.toContain('查看英语学习试点')
   expect(host.textContent).toContain('Tool Calling / Schema')
   expect(host.textContent).toContain('0/1')
   expect(host.textContent).toContain('待诊断')
   expect(host.textContent).not.toContain('80% 已掌握')
-  expect(host.textContent).toContain('不自动证明掌握')
+  expect(host.textContent).not.toContain('为什么学')
+  expect(host.textContent).not.toContain('当前判断依据')
   expect(host.querySelector('[aria-label="节点详情"]')).toBeTruthy()
 })
 
 it('uses the identical page for an English goal but changes nodes', async () => {
   await render()
-  await select('english')
+  await select('goal:4')
   expect(host.textContent).toContain('英语学习与表达')
   expect(host.textContent).toContain('基础句型与语法')
   expect(host.textContent).not.toContain('Tool Calling / Schema 校验')
+})
+
+it('ignores obsolete pilot-direction links instead of rendering sample roadmaps', async () => {
+  await render('/roadmap?view=english')
+  expect(host.textContent).toContain('AI 应用开发 / Agent / RAG')
+  expect(host.querySelector('option[value="english"]')).toBeNull()
+  expect(host.querySelector('option[value="ai_application"]')).toBeNull()
+})
+
+it('shows a real empty state without a goal instead of sample nodes', async () => {
+  await render('/roadmap?view=goal:5')
+  expect(host.textContent).toContain('还没有学习路线')
+  expect(host.textContent).toContain('创建学习目标')
+  expect(host.textContent).not.toContain('Tool Calling / Schema')
 })
 
 it('renders a different evidence state for another learner and keeps review due separate', async () => {
@@ -152,7 +180,7 @@ it('renders a different evidence state for another learner and keeps review due 
   expect(host.textContent).toContain('已掌握')
   expect(host.textContent).toContain('复习到期')
   expect(host.textContent).toContain('记录为独立无提示')
-  expect(host.textContent).toContain('当前必修节点都已有充分证据')
+  expect(host.textContent).toContain('本路线全部知识节点已完成独立验证')
   expect(host.textContent).not.toContain('查看下一节点')
   expect(host.textContent).not.toContain('已掌握 100%')
 })
@@ -164,5 +192,57 @@ it('node details give criteria, dimensions and source without writing a task', a
   expect(host.textContent).toContain('需求与设计')
   expect(host.textContent).toContain('完成条件')
   expect(host.textContent).toContain('AI Coding 生成项目不算独立实现')
+  const criteria = [...host.querySelectorAll<HTMLDetailsElement>('details')].find(el => el.textContent?.includes('完成条件'))!
+  expect(criteria.open).toBe(false)
+  expect(criteria.querySelector('strong')?.textContent).toBe('L3')
+  expect(criteria.textContent).not.toContain('**L3**')
+  await act(async () => criteria.querySelector('summary')!.click())
+  expect(criteria.open).toBe(true)
+  expect(host.textContent).toContain('带此节点去专注')
+  expect(host.textContent).toContain('路线版图')
+  expect(host.textContent).toContain('资料掌握谱')
   expect(findRoadmapNode(ai, 'missing')?.key).toBe('tool-calling')
+})
+
+it('opens the canvas automatically on same-page navigation carrying draft or roadmapOutline state', async () => {
+  let nav!: ReturnType<typeof useNavigate>
+  function Harness() {
+    nav = useNavigate()
+    return <RoadmapPage />
+  }
+  await act(async () => root.render(
+    <MemoryRouter initialEntries={['/roadmap']}>
+      <Harness />
+    </MemoryRouter>,
+  ))
+  expect(host.querySelector('[data-mock-canvas]')).toBeNull()
+
+  await act(async () => {
+    nav('/roadmap?draft=42')
+  })
+  const canvasByDraft = host.querySelector<HTMLElement>('[data-mock-canvas]')
+  expect(canvasByDraft).not.toBeNull()
+  expect(canvasByDraft?.dataset.draft).toBe('42')
+
+  await act(async () => {
+    nav('/roadmap', { state: { roadmapOutline: '## 阶段一\n- 节点 A' } })
+  })
+  const canvasByImport = host.querySelector<HTMLElement>('[data-mock-canvas]')
+  expect(canvasByImport).not.toBeNull()
+  expect(canvasByImport?.dataset.import).toBe('## 阶段一\n- 节点 A')
+})
+
+it('shows clear guidance in the 验收方式 tab when no goal is bound instead of blank space', async () => {
+  await render('/roadmap')
+  await click('管理')
+  const outcomeTab = [...document.body.querySelectorAll<HTMLButtonElement>('button[role="tab"]')].find(b => b.textContent?.includes('验收方式'))
+  expect(outcomeTab).toBeTruthy()
+  await act(async () => {
+    outcomeTab!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    outcomeTab!.click()
+  })
+  const dialog = document.body.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain('请先选择或创建学习目标')
+  expect(dialog.textContent).toContain('前往学习目标')
+  document.querySelectorAll('[data-radix-portal]').forEach(node => node.remove())
 })

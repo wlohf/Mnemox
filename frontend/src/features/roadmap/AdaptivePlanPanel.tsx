@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-import { CalendarClock, CheckCircle2, Clock3, RefreshCcw, Settings2 } from 'lucide-react'
-import { Button, Checkbox, Dialog, Input, Notice, toast } from '../../ui'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft, CalendarClock, CheckCircle2, ChevronDown, Clock3, RefreshCcw, Settings2 } from 'lucide-react'
+import { Button, Checkbox, Input, Notice, toast } from '../../ui'
 import { getApiErrorMessage } from '../../services/apiClient'
 import {
   addManualStudyTime,
@@ -47,6 +47,7 @@ export function AdaptivePlanPanel({
   const [initialLoading, setInitialLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [scheduleOpen, setScheduleOpen] = useState(false)
   const [defaultMinutes, setDefaultMinutes] = useState('120')
   const [timeZone, setTimeZone] = useState('UTC')
   const [weekdayMinutes, setWeekdayMinutes] = useState<Record<string, string>>({})
@@ -56,6 +57,7 @@ export function AdaptivePlanPanel({
   const [manualDate, setManualDate] = useState(localToday())
   const [manualMinutes, setManualMinutes] = useState('')
   const [manualNote, setManualNote] = useState('')
+  const refreshSeqRef = useRef(0)
 
   const syncForm = (value: LearningAvailability) => {
     setDefaultMinutes(String(value.default_minutes))
@@ -68,6 +70,7 @@ export function AdaptivePlanPanel({
 
   const refresh = async () => {
     if (!goal || !roadmap.confirmed) return
+    const seq = ++refreshSeqRef.current
     setInitialLoading(true)
     setError(null)
     try {
@@ -75,20 +78,29 @@ export function AdaptivePlanPanel({
         getLearningAvailability(goal.id),
         getAdaptivePlan(goal.id, { days: 7 }),
       ])
+      if (seq !== refreshSeqRef.current) return
       setAvailability(nextAvailability)
       setPlan(nextPlan)
       syncForm(nextAvailability)
     } catch (err) {
+      if (seq !== refreshSeqRef.current) return
       setError(getApiErrorMessage(err, tr('执行计划暂时不可用，请稍后重试。')))
     } finally {
-      setInitialLoading(false)
+      if (seq === refreshSeqRef.current) setInitialLoading(false)
     }
   }
 
   useEffect(() => {
+    refreshSeqRef.current += 1
     setAvailability(null)
     setPlan(null)
+    setError(null)
+    setSettingsOpen(false)
+    setInitialLoading(false)
     if (goal && roadmap.confirmed) void refresh()
+    return () => {
+      refreshSeqRef.current += 1
+    }
     // goal identity / confirmed route version is the refresh boundary.
   }, [goal?.id, roadmap.confirmed, roadmap.active_version?.id])
 
@@ -96,6 +108,9 @@ export function AdaptivePlanPanel({
     () => availability?.date_overrides?.find(item => item.local_date === overrideDate),
     [availability, overrideDate],
   )
+  const missedRoadmapTaskCount = plan?.changes.move_tasks.filter(
+    change => change.from_date != null && change.from_date < plan.from,
+  ).length ?? 0
 
   const saveAvailability = async () => {
     if (!goal || !availability) return
@@ -232,6 +247,126 @@ export function AdaptivePlanPanel({
     )
   }
 
+  if (settingsOpen) {
+    return (
+      <section className={s.executionCard} aria-label={tr('学习时间与临时覆盖')} data-subview="settings">
+        <div className={s.executionHeader}>
+          <div className={s.executionTitle}>
+            <Settings2 size={18} aria-hidden="true" />
+            <div>
+              <strong>{tr('学习时间与临时覆盖')}</strong>
+              <span>{tr('默认预算是长期基线；某一天的 60/240 分钟只覆盖当天。')}</span>
+            </div>
+          </div>
+          <div className={s.executionActions}>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setSettingsOpen(false)}>
+              <ArrowLeft size={14} aria-hidden="true" /> {tr('返回执行节奏')}
+            </Button>
+          </div>
+        </div>
+
+        {error && <Notice tone="danger">{error}</Notice>}
+
+        <div className={s.availabilityForm}>
+          <div className={s.availabilityGrid}>
+            <label>
+              <span>{tr('默认每天')}</span>
+              <Input type="number" min={0} max={1440} value={defaultMinutes} onChange={event => setDefaultMinutes(event.target.value)} suffix="min" />
+            </label>
+            <label>
+              <span>{tr('时区')}</span>
+              <Input value={timeZone} onChange={event => setTimeZone(event.target.value)} placeholder="Asia/Shanghai" />
+            </label>
+          </div>
+
+          <div className={s.weekdayBudget}>
+            <strong>{tr('按星期覆盖（留空 = 默认）')}</strong>
+            <div>
+              {WEEKDAYS.map(([key, label]) => (
+                <label key={key}>
+                  <span>{tr(label)}</span>
+                  <Input
+                    type="number" min={0} max={1440}
+                    value={weekdayMinutes[key] ?? ''}
+                    onChange={event => setWeekdayMinutes(current => ({ ...current, [key]: event.target.value }))}
+                    placeholder={defaultMinutes}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+          <Button size="sm" variant="secondary" disabled={busy || !availability} onClick={() => void saveAvailability()}>
+            {tr('保存长期时间预算')}
+          </Button>
+
+          <div className={s.settingsDivider} />
+
+          <section className={s.overrideRow} aria-label={tr('临时覆盖某一天')}>
+            <div className={s.scheduleHeading}>
+              <strong>{tr('临时覆盖某一天')}</strong>
+              <small>{tr('0 分钟代表休息日；不会修改默认每天时间。')}</small>
+            </div>
+            <div className={s.scheduleFields}>
+              <label className={s.scheduleField}>
+                <span>{tr('日期')}</span>
+                <Input wrapperClassName={s.scheduleControl} type="date" value={overrideDate} onChange={event => {
+                  setOverrideDate(event.target.value)
+                  const found = availability?.date_overrides?.find(item => item.local_date === event.target.value)
+                  setOverrideMinutes(found ? String(found.available_minutes) : '')
+                }} />
+              </label>
+              <label className={s.scheduleField}>
+                <span>{tr('可用时间')}</span>
+                <Input wrapperClassName={s.scheduleControl} type="number" min={0} max={1440} value={overrideMinutes}
+                  onChange={event => setOverrideMinutes(event.target.value)} placeholder="60" suffix="min" />
+              </label>
+              <div className={s.scheduleActions}>
+                <Button size="sm" variant="secondary" disabled={busy || !overrideMinutes} onClick={() => void saveOverride(false)}>
+                  {tr('覆盖当天')}
+                </Button>
+                {override && (
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => void saveOverride(true)}>
+                    {tr('恢复默认')}
+                  </Button>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <div className={s.settingsDivider} />
+
+          <section className={s.manualTimeRow} aria-label={tr('补记没有开计时器的实际学习时间')}>
+            <div className={s.scheduleHeading}>
+              <strong>{tr('补记没有开计时器的实际学习时间')}</strong>
+              <small>{tr('如果当天已有番茄钟，系统会要求更精确的起止时间，避免重复累计。')}</small>
+            </div>
+            <div className={[s.scheduleFields, s.manualFields].join(' ')}>
+              <label className={s.scheduleField}>
+                <span>{tr('日期')}</span>
+                <Input wrapperClassName={s.scheduleControl} type="date" value={manualDate} onChange={event => setManualDate(event.target.value)} />
+              </label>
+              <label className={s.scheduleField}>
+                <span>{tr('学习时长')}</span>
+                <Input wrapperClassName={s.scheduleControl} type="number" min={1} max={1440} value={manualMinutes}
+                  onChange={event => setManualMinutes(event.target.value)} placeholder="45" suffix="min" />
+              </label>
+              <label className={s.scheduleField}>
+                <span>{tr('备注')}</span>
+                <Input wrapperClassName={s.scheduleControl} value={manualNote} onChange={event => setManualNote(event.target.value)}
+                  placeholder={tr('可选备注')} />
+              </label>
+              <div className={s.scheduleActions}>
+                <Button size="sm" variant="secondary" disabled={busy || !manualMinutes} onClick={() => void addManual()}>
+                  {tr('补记实际时间')}
+                </Button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section className={s.executionCard} aria-label={tr('自适应执行计划')}>
       <div className={s.executionHeader}>
@@ -261,6 +396,22 @@ export function AdaptivePlanPanel({
         <div className={s.executionLoading}>{tr('正在根据预算、实际投入和未完成任务计算…')}</div>
       ) : plan ? (
         <>
+          <div className={s.executionFocus}>
+            <div className={s.executionToday}>
+              <span>{tr('今日学习时间')}</span>
+              <strong>{numberText(plan.today.actual_minutes)} <small>/ {numberText(plan.today.budget_minutes)} min</small></strong>
+              <progress value={plan.today.actual_minutes} max={Math.max(plan.today.budget_minutes ?? 0, 1)} aria-label={tr('今日学习时间进度')}/>
+            </div>
+            <div className={s.executionNext}>
+              <span>{tr('下一项计划任务')}</span>
+              <strong>{plan.next_action?.title ?? tr('当前窗口没有可安排的路线任务')}</strong>
+              {plan.next_action && <small>{plan.next_action.local_date} · {plan.next_action.block_minutes == null ? tr('耗时待估') : `${plan.next_action.block_minutes} min`}</small>}
+            </div>
+            <button type="button" className={s.scheduleToggle} aria-expanded={scheduleOpen} onClick={() => setScheduleOpen(value => !value)}>
+              {scheduleOpen ? tr('收起详细计划') : tr('查看 7 天计划')} <ChevronDown size={15} aria-hidden="true"/>
+            </button>
+          </div>
+          {scheduleOpen && <>
           <div className={s.executionStats}>
             <div><span>{tr('今日预算')}</span><strong>{numberText(plan.today.budget_minutes)}<small> min</small></strong></div>
             <div><span>{tr('实际投入')}</span><strong>{numberText(plan.today.actual_minutes)}<small> min</small></strong></div>
@@ -289,13 +440,24 @@ export function AdaptivePlanPanel({
               <small>{tr('只提示数量，不改写复习到期日')}</small>
             </div>
           </div>
+          </>}
 
-          {plan.eta.deadline_risk && (
-            <Notice tone="warning">
-              {tr('按当前可用时间，目标截止日存在风险；系统不会擅自降低目标或修改长期方向。')}
-            </Notice>
+          {(missedRoadmapTaskCount > 0 || plan.eta.deadline_risk) && (
+            <div className={s.executionCallouts}>
+              {missedRoadmapTaskCount > 0 && (
+                <p className={s.executionCallout}>
+                  {tr('有')} {missedRoadmapTaskCount} {tr('项此前未完成的路线任务。系统会优先接着学习这些内容，再安排后续课程；确认计划后才更新任务日期。')}
+                </p>
+              )}
+              {plan.eta.deadline_risk && (
+                <p className={`${s.executionCallout} ${s.executionCalloutWarn}`}>
+                  {tr('按当前可用时间，目标截止日存在风险；系统不会擅自降低目标或修改长期方向。')}
+                </p>
+              )}
+            </div>
           )}
 
+          {scheduleOpen && <>
           <div className={s.adaptiveDays} aria-label={tr('未来 7 天执行预览')}>
             {plan.daily.map(day => (
               <div className={s.adaptiveDay} key={day.local_date}>
@@ -341,88 +503,9 @@ export function AdaptivePlanPanel({
               ? tr('同类完成样本已达到 3 个，后续新任务使用实际时长中位数估时。')
               : tr('同类完成样本不足 3 个时，继续使用保守初始工时，不根据一两次偶然值改估时。')}
           </p>
+          </>}
         </>
       ) : null}
-
-      <Dialog
-        open={settingsOpen}
-        onOpenChange={value => !busy && setSettingsOpen(value)}
-        title={tr('学习时间与临时覆盖')}
-        description={tr('默认预算是长期基线；某一天的 60/240 分钟只覆盖当天。')}
-        width={44}
-        preventOutsideClose={busy}
-      >
-        <div className={s.availabilityForm}>
-          <div className={s.availabilityGrid}>
-            <label>
-              <span>{tr('默认每天')}</span>
-              <Input type="number" min={0} max={1440} value={defaultMinutes} onChange={event => setDefaultMinutes(event.target.value)} suffix="min" />
-            </label>
-            <label>
-              <span>{tr('时区')}</span>
-              <Input value={timeZone} onChange={event => setTimeZone(event.target.value)} placeholder="Asia/Shanghai" />
-            </label>
-          </div>
-
-          <div className={s.weekdayBudget}>
-            <strong>{tr('按星期覆盖（留空 = 默认）')}</strong>
-            <div>
-              {WEEKDAYS.map(([key, label]) => (
-                <label key={key}>
-                  <span>{tr(label)}</span>
-                  <Input
-                    type="number" min={0} max={1440}
-                    value={weekdayMinutes[key] ?? ''}
-                    onChange={event => setWeekdayMinutes(current => ({ ...current, [key]: event.target.value }))}
-                    placeholder={defaultMinutes}
-                  />
-                </label>
-              ))}
-            </div>
-          </div>
-          <Button size="sm" variant="secondary" disabled={busy || !availability} onClick={() => void saveAvailability()}>
-            {tr('保存长期时间预算')}
-          </Button>
-
-          <div className={s.settingsDivider} />
-
-          <div className={s.overrideRow}>
-            <div>
-              <strong>{tr('临时覆盖某一天')}</strong>
-              <small>{tr('0 分钟代表休息日；不会修改默认每天时间。')}</small>
-            </div>
-            <Input type="date" value={overrideDate} onChange={event => {
-              setOverrideDate(event.target.value)
-              const found = availability?.date_overrides?.find(item => item.local_date === event.target.value)
-              setOverrideMinutes(found ? String(found.available_minutes) : '')
-            }} />
-            <Input type="number" min={0} max={1440} value={overrideMinutes} onChange={event => setOverrideMinutes(event.target.value)} placeholder="60" suffix="min" />
-            <Button size="sm" variant="secondary" disabled={busy || !overrideMinutes} onClick={() => void saveOverride(false)}>
-              {tr('覆盖当天')}
-            </Button>
-            {override && (
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void saveOverride(true)}>
-                {tr('恢复默认')}
-              </Button>
-            )}
-          </div>
-
-          <div className={s.settingsDivider} />
-
-          <div className={s.manualTimeRow}>
-            <div>
-              <strong>{tr('补记没有开计时器的实际学习时间')}</strong>
-              <small>{tr('如果当天已有番茄钟，系统会要求更精确的起止时间，避免重复累计。')}</small>
-            </div>
-            <Input type="date" value={manualDate} onChange={event => setManualDate(event.target.value)} />
-            <Input type="number" min={1} max={1440} value={manualMinutes} onChange={event => setManualMinutes(event.target.value)} placeholder="45" suffix="min" />
-            <Input value={manualNote} onChange={event => setManualNote(event.target.value)} placeholder={tr('可选备注')} />
-            <Button size="sm" variant="secondary" disabled={busy || !manualMinutes} onClick={() => void addManual()}>
-              {tr('补记实际时间')}
-            </Button>
-          </div>
-        </div>
-      </Dialog>
     </section>
   )
 }

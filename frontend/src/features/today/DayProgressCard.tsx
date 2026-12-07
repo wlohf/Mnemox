@@ -3,26 +3,14 @@ import { useQuery } from '@tanstack/react-query'
 import { Button, Notice, Tooltip, TooltipProvider } from '../../ui'
 import { tr, trf } from '../../i18n'
 import { dayProgressKey, getDayProgress, type DayProgress } from '../../services/dailyFeedbackApi'
+import { DayCompleteDialog } from './DayCompleteDialog'
+import { ProgressChanges, ProgressTags } from './DayProgressDetails'
 import s from './dailyFeedback.module.css'
+
+export { ProgressTags } from './DayProgressDetails'
 
 export function useDayProgress(day: 'today' | 'yesterday' = 'today', enabled = true) {
   return useQuery({ queryKey: [...dayProgressKey, day], queryFn: () => getDayProgress(day), enabled, staleTime: 15_000 })
-}
-
-export function ProgressTags({ progress }: { progress: DayProgress }) {
-  const labels: string[] = []
-  if (progress.focus_minutes) labels.push(trf('专注 {0} 分钟', [progress.focus_minutes]))
-  else if (progress.pomodoros) labels.push(trf('完成 {0} 个专注', [progress.pomodoros]))
-  if (progress.reviews.done) labels.push(trf('复习 {0} 项 · 记住 {1}', [progress.reviews.done, progress.reviews.remembered]))
-  if (progress.evaluations.length) labels.push(trf('讲清 {0} 次 · {1} 分', [progress.evaluations.length, progress.evaluations[progress.evaluations.length - 1].score]))
-  if (progress.quizzes.length) labels.push(trf('小测 {0} 次 · {1} 分', [progress.quizzes.length, progress.quizzes[progress.quizzes.length - 1].score]))
-  return <div className={s.tags}>{labels.map(label => <span key={label}>{label}</span>)}</div>
-}
-
-export function ProgressChanges({ progress, max = 3 }: { progress: DayProgress; max?: number }) {
-  return <>{progress.mastery_changes.slice(0, max).map(change =>
-    <p key={change.name}>{trf('{0} · 掌握度 {1}% → {2}%', [change.name, change.before, change.after])}</p>,
-  )}</>
 }
 
 /** "今天点亮 N 个知识点" with one dot per concept; new dots pop once per change. */
@@ -54,6 +42,7 @@ export function LitConcepts({ progress, max = 12 }: { progress: DayProgress; max
 }
 
 export function DayProgressCard({ nextTitle }: { nextTitle?: string }) {
+  const [summaryOpen, setSummaryOpen] = useState(false)
   const today = useDayProgress()
   const yesterday = useDayProgress('yesterday', today.isSuccess && !today.data.has_activity)
   const query = today.data?.has_activity ? today : yesterday
@@ -62,6 +51,7 @@ export function DayProgressCard({ nextTitle }: { nextTitle?: string }) {
     actions={<Button size="sm" onClick={() => void (today.isError ? today.refetch() : query.refetch())}>重试</Button>} />
   if (!progress?.has_activity) return null
   const isToday = progress === today.data
+  const complete = isToday && progress.tasks_total > 0 && progress.tasks_done === progress.tasks_total
   return <section className={s.card} aria-label={tr(isToday ? '今天的进展' : '昨天的成果')}>
     <h2 data-feedback="result">{tr(isToday ? '今天的进展' : '昨天的成果')}</h2>
     <ProgressTags progress={progress} />
@@ -70,7 +60,9 @@ export function DayProgressCard({ nextTitle }: { nextTitle?: string }) {
       <LitConcepts progress={progress} />
       <ProgressChanges progress={progress} />
     </div>
-    <p data-feedback="next">{isToday ? tr('继续下面的下一件事') : nextTitle
-      ? trf('今天从这里接着：{0}', [nextTitle]) : tr('看看今天的安排')}</p>
+    {complete ? <Button variant="soft" size="sm" onClick={() => setSummaryOpen(true)}>{tr('查看今日小结')}</Button>
+      : <p data-feedback="next">{isToday ? tr('继续今天的下一件事') : nextTitle
+        ? trf('今天从这里接着：{0}', [nextTitle]) : tr('看看今天的安排')}</p>}
+    {summaryOpen && complete && <DayCompleteDialog progress={progress} onClose={() => setSummaryOpen(false)} />}
   </section>
 }
