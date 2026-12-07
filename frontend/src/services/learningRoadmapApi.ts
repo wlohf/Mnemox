@@ -33,6 +33,13 @@ export interface RoadmapNode {
   blocked: boolean
   dependency_warning: boolean
   review_due: boolean
+  visual?: {
+    study_phase: 'needs_diagnosis' | 'not_started' | 'learning' | 'practiced' | 'studied'
+    mastery_tier: 'unverified' | 'needs_validation' | 'consolidated'
+    review_freshness: 'due' | 'not_due_or_unknown'
+    has_due_review: boolean
+    source: string
+  }
   concept_ids: number[]
   dimensions: Record<string, { label: string; direct_count: number }>
   evidence: RoadmapEvidence[]
@@ -93,7 +100,7 @@ export interface LearningRoadmap {
   } | null
 }
 
-export type RoadmapChoice = 'auto' | 'ai_application' | 'english' | 'general' | `goal:${number}`
+export type RoadmapChoice = 'auto' | `goal:${number}`
 
 export function roadmapQuery(choice: RoadmapChoice) {
   const params = new URLSearchParams()
@@ -102,8 +109,10 @@ export function roadmapQuery(choice: RoadmapChoice) {
   return `/api/learning-roadmaps/current?${params.toString()}`
 }
 
-export async function getLearningRoadmap(choice: RoadmapChoice = 'auto'): Promise<LearningRoadmap> {
-  return apiFetch<LearningRoadmap>(roadmapQuery(choice))
+export async function getLearningRoadmap(choice: RoadmapChoice = 'auto', goalId?: number): Promise<LearningRoadmap> {
+  const base = roadmapQuery(choice)
+  const url = goalId ? base + (base.includes('?') ? '&' : '?') + 'goal_id=' + goalId : base
+  return apiFetch<LearningRoadmap>(url)
 }
 
 
@@ -245,5 +254,50 @@ export async function confirmRoadmapDraft(
 export async function dismissRoadmapDraft(draftId: number): Promise<RoadmapDraft> {
   return apiFetch<RoadmapDraft>(`/api/learning-roadmaps/drafts/${draftId}/dismiss`, {
     method: 'POST',
+  })
+}
+
+export type RoadmapCanvasOperation =
+  | { action: 'stage_add'; title: string; first_node_title?: string; index?: number }
+  | { action: 'stage_edit'; stage_key: string; title?: string; objective?: string; exit_criteria?: string }
+  | { action: 'stage_remove' | 'stage_move'; stage_key: string; index?: number }
+  | { action: 'node_add'; stage_key: string; title: string }
+  | { action: 'node_edit'; node_key: string; title?: string; why?: string; assessment_criteria?: string; required?: boolean }
+  | { action: 'node_remove'; node_key: string }
+  | { action: 'node_move'; node_key: string; target_stage_key: string; index?: number }
+
+export async function importRoadmapCanvas(
+  goalId: number, outline: string,
+  directionKey: 'auto' | 'ai_application' | 'english' | 'general' = 'auto',
+  useAiParse = false,
+): Promise<RoadmapDraft> {
+  return apiFetch<RoadmapDraft>('/api/learning-roadmaps/drafts/import', {
+    method: 'POST',
+    body: JSON.stringify({ goal_id: goalId, outline, direction_key: directionKey, use_ai_parse: useAiParse }),
+  })
+}
+
+export async function suggestRoadmapNodeEdit(
+  draftId: number, revision: number, nodeKey: string, instruction: string,
+): Promise<{ draft_id: number; revision: number; node_key: string; suggested: { title: string; why: string; assessment_criteria: string }; reason: string; applied: false }> {
+  return apiFetch('/api/learning-roadmaps/drafts/' + draftId + '/suggest-node', {
+    method: 'POST', body: JSON.stringify({ expected_revision: revision, node_key: nodeKey, instruction }),
+  })
+}
+
+export async function getPendingRoadmapDraft(goalId: number): Promise<RoadmapDraft | null> {
+  return apiFetch<RoadmapDraft | null>('/api/learning-roadmaps/drafts/pending?goal_id=' + goalId)
+}
+
+export async function getRoadmapDraft(draftId: number): Promise<RoadmapDraft> {
+  return apiFetch<RoadmapDraft>('/api/learning-roadmaps/drafts/' + draftId)
+}
+
+export async function editRoadmapCanvas(
+  draftId: number, expectedRevision: number, operation: RoadmapCanvasOperation,
+): Promise<RoadmapDraft> {
+  return apiFetch<RoadmapDraft>('/api/learning-roadmaps/drafts/' + draftId + '/canvas', {
+    method: 'PATCH',
+    body: JSON.stringify({ expected_revision: expectedRevision, operation }),
   })
 }
