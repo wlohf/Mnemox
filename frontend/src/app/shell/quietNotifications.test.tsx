@@ -12,6 +12,9 @@ const coach = vi.hoisted(() => ({
   getCoachPreferences: vi.fn(async () => ({ enabled: true, proactive_enabled: false, desktop_notifications_enabled: false })),
   markCoachNudgeShown: vi.fn(async () => null),
   evaluateCoach: vi.fn(), recordCoachNudgeFeedback: vi.fn(), startCoachNudgeAction: vi.fn(),
+  isSilentPrepNudge: (nudge: CoachNudge | null | undefined) => Boolean(
+    nudge && (nudge.channel === 'silent_prep' || nudge.explainability?.delivery_mode === 'silent_prep'),
+  ),
 }))
 const intervention = vi.hoisted(() => ({ getDailyIntervention: vi.fn() }))
 const auth = vi.hoisted(() => ({ user: { id: 1, created_at: '2026-01-01 08:00:00' } as { id: number; created_at: string } | null }))
@@ -49,6 +52,7 @@ beforeEach(() => {
   document.body.append(host)
   root = createRoot(host)
   auth.user = { id: 1, created_at: '2026-01-01 08:00:00' }
+  useCompanion.setState({ userId: 1, enabled: true, speech: null, queue: [], said: [] })
   coach.markCoachNudgeShown.mockClear()
 })
 afterEach(() => {
@@ -94,19 +98,19 @@ it('lets the coach orb say an important nudge once instead of popping it up', as
   await act(async () => { present(nudge('high')); present(nudge('high')) })
   expect(info).not.toHaveBeenCalled()
   expect(useCompanion.getState().speech).toMatchObject({ nudgeId: 'cn_1', title: '先做 10 分钟', actionLabel: '开始专注', route: '/pomodoro' })
-  expect(coach.markCoachNudgeShown).toHaveBeenCalledTimes(1)
+  expect(coach.markCoachNudgeShown).not.toHaveBeenCalled()
 })
 
-it('falls back to a popup with its actions when the orb is switched off', async () => {
-  const info = vi.spyOn(toast, 'info').mockReturnValue('t')
-  useCompanion.setState({ enabled: false, speech: null, queue: [], said: [] })
+it('keeps the persisted reminder in the bell with the orb turned off', async () => {
+  const info = vi.spyOn(toast, 'info')
+  const refresh = vi.spyOn(client, 'invalidateQueries')
+  useCompanion.setState({ enabled: false })
   await mount(<Coach />)
   await act(async () => present(nudge('high', 'cn_off')))
-  expect(info).toHaveBeenCalledTimes(1)
-  const [, options] = info.mock.calls[0]
-  expect(options?.actions?.map(a => a.label)).toEqual(['开始专注', '稍后', '太打扰'])
+  expect(info).not.toHaveBeenCalled()
+  expect(coach.markCoachNudgeShown).not.toHaveBeenCalled()
   expect(useCompanion.getState().speech).toBeNull()
-  useCompanion.setState({ enabled: true })
+  expect(refresh).toHaveBeenCalledWith({ queryKey: ['notifications'] })
 })
 
 it('keeps even an important nudge quiet during a new account’s first week', async () => {
@@ -116,6 +120,15 @@ it('keeps even an important nudge quiet during a new account’s first week', as
   await act(async () => present(nudge('high', 'cn_new')))
   expect(info).not.toHaveBeenCalled()
   expect(coach.markCoachNudgeShown).not.toHaveBeenCalled()
+})
+
+it('ignores silent_prep nudges completely even at high priority', async () => {
+  const refresh = vi.spyOn(client, 'invalidateQueries')
+  await mount(<Coach />)
+  await act(async () => present({ ...nudge('high', 'cn_silent'), channel: 'silent_prep' }))
+  expect(useCompanion.getState().speech).toBeNull()
+  expect(coach.markCoachNudgeShown).not.toHaveBeenCalled()
+  expect(refresh).not.toHaveBeenCalledWith({ queryKey: ['notifications'] })
 })
 
 it('browser focus and old reminder settings never schedule extra proactive cycles', async () => {

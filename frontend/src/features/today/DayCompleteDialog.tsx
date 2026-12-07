@@ -6,7 +6,7 @@ import { tr, trf } from '../../i18n'
 import { addDays } from '../../lib/dates'
 import { snoozeReviewReminder, type DayProgress } from '../../services/dailyFeedbackApi'
 import { getApiErrorMessage } from '../../services/apiClient'
-import { ProgressChanges, ProgressTags } from './DayProgressCard'
+import { ProgressChanges, ProgressTags } from './DayProgressDetails'
 import { DayConstellation } from './DayConstellation'
 import s from './dailyFeedback.module.css'
 

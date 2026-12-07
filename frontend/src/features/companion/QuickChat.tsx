@@ -1,3 +1,4 @@
+import { useShell } from '../../app/shell/shellStore'
 import { apiFetch } from '../../services/apiClient'
 import type { CoachPracticeFeedback } from '../coach/PracticeFeedback'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
@@ -6,18 +7,22 @@ import { qk } from '../../app/queryClient'
 import { getCurrentStudySession } from '../../services/studySessionApi'
 import { getLocale } from '../../i18n'
 import { useNavigate } from 'react-router-dom'
-import { ArrowUp, Maximize2, Square, X } from 'lucide-react'
-import { Badge, Button, IconButton } from '../../ui'
+import { Maximize2, SlidersHorizontal, X } from 'lucide-react'
+import { IconButton } from '../../ui'
 import { listConversations } from '../../services/conversationApi'
 import { getConversationPath } from '../../services/conversationRoute'
 import { CoachTurn, UserTurn } from '../coach/Turns'
+import { Composer, type ComposerHandle } from '../coach/Composer'
+import { AddQuestionSet } from '../coach/QuestionSetCard'
 import { CoachBreakNotice } from '../coach/CoachBreakNotice'
+import { CoachNextAction } from './CoachNextAction'
 import { WriteDraftDialog } from '../coach/WriteDraftDialog'
 import { useChatController } from '../coach/useChatController'
 import { localDay } from '../today/useTodayData'
 import { formatMonthDay } from '../../lib/dates'
 import { trf } from '../../i18n'
 import { useCompanion } from './companionStore'
+import { CompanionArtwork } from './CompanionArtwork'
 import s from './companion.module.css'
 
 /** Today's quick chat continues in one conversation, which also shows up under 教练对话. */
@@ -41,10 +46,11 @@ export function quickChatTitle(d = new Date()) {
   return trf('随手问 · {0}', [formatMonthDay(localDay(d))])
 }
 
-export function QuickChat({ userId, style, onBusy, onClose }: {
+export function QuickChat({ userId, style, onBusy, onSwitchToSide, onClose }: {
   userId: number
   style: CSSProperties
   onBusy: (busy: boolean) => void
+  onSwitchToSide?: () => void
   onClose: () => void
 }) {
   const navigate = useNavigate()
@@ -64,9 +70,13 @@ export function QuickChat({ userId, style, onBusy, onClose }: {
   const [resolving, setResolving] = useState(conversationId === null)
   const context = useCompanion(st => st.context)
   const setContext = useCompanion(st => st.setContext)
-  const [text, setText] = useState('')
-  const input = useRef<HTMLTextAreaElement>(null)
+  const orbName = useCompanion(st => st.orbName)
+  const orbAvatarUrl = useCompanion(st => st.orbAvatarUrl)
+  const orbStyle = useCompanion(st => st.orbStyle)
+  const displayName = orbName?.trim() || '教练'
+  const composerRef = useRef<ComposerHandle>(null)
   const body = useRef<HTMLDivElement>(null)
+  const pinnedToBottom = useRef(true)
   const chat = useChatController(conversationId, {
     embedded: true,
     newTitle: quickChatTitle(),
@@ -81,7 +91,7 @@ export function QuickChat({ userId, style, onBusy, onClose }: {
     listConversations({ search: title })
       .then(list => {
         if (cancelled) return
-        const today = list.filter(c => c.title === title).sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1))[0]
+        const today = list.filter(c => c.title === title).sort((a, b) => (a.updated_at === b.updated_at ? b.id - a.id : a.updated_at < b.updated_at ? 1 : -1))[0]
         if (today) { rememberToday(userId, today.id); setConversationId(today.id) }
       })
       .catch(() => { /* a new conversation will be started on the first question */ })
@@ -90,28 +100,18 @@ export function QuickChat({ userId, style, onBusy, onClose }: {
   }, [resolving, userId])
   useEffect(() => { onBusy(chat.busy) }, [chat.busy, onBusy])
   useEffect(() => () => onBusy(false), [onBusy])
-  useEffect(() => { input.current?.focus() }, [])
   useEffect(() => {
     const el = body.current
-    if (el) el.scrollTop = el.scrollHeight
+    if (!el || !pinnedToBottom.current) return
+    el.scrollTop = el.scrollHeight
   }, [chat.messages.length, chat.streaming])
 
-  const send = async () => {
-    const question = text.trim()
-    if (!question || chat.busy || resolving) return
-    // The chip is consumed by the question it was attached to.
-    const sent = await chat.send(context ? `关于「${context}」：${question}` : question, { excludeStudySession: detached })
-    if (sent) {
-      setText('')
-      if (input.current) input.current.style.height = 'auto'
-      if (context) setContext(null)
-    }
-  }
   const lastAssistant = chat.messages.map(m => m.role).lastIndexOf('assistant')
 
   return (
     <section
       className={s.panel}
+      data-coach-orb-panel="true"
       style={style}
       role="dialog"
       aria-label="和教练聊天"
@@ -123,11 +123,31 @@ export function QuickChat({ userId, style, onBusy, onClose }: {
       }}
     >
       <header className={s.panelHead}>
-        <span className={s.miniOrb} aria-hidden />
+        <CompanionArtwork
+          style={orbStyle}
+          avatarUrl={orbAvatarUrl}
+          displayName={displayName}
+          size="mini"
+        />
         <span className={s.panelTitle}>
-          <strong>教练 <Badge>AI</Badge></strong>
+          <strong>{displayName}</strong>
           <span>随手问，记录会保存在“教练对话”里</span>
         </span>
+        {onSwitchToSide && (
+          <button type="button" className={s.modeSwitchBtn} onClick={onSwitchToSide}>
+            临时追问
+          </button>
+        )}
+        <IconButton
+          label="自定义教练球"
+          size="sm"
+          onClick={() => {
+            onClose()
+            useShell.getState().openSettings('coach')
+          }}
+        >
+          <SlidersHorizontal />
+        </IconButton>
         <IconButton
           label="在完整页面打开"
           size="sm"
@@ -143,7 +163,17 @@ export function QuickChat({ userId, style, onBusy, onClose }: {
         </IconButton>
       </header>
 
-      <div className={s.panelBody} ref={body} aria-live="polite" aria-busy={chat.busy || resolving}>
+      <CoachNextAction userId={userId} onClose={onClose} />
+      <div
+        className={s.panelBody}
+        ref={body}
+        aria-live="polite"
+        aria-busy={chat.busy || resolving}
+        onScroll={e => {
+          const el = e.currentTarget
+          pinnedToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96
+        }}
+      >
         <CoachBreakNotice userId={userId} />
         {chat.messages.length === 0 && !chat.busy ? (
           <p className={s.panelEmpty}>
@@ -155,17 +185,56 @@ export function QuickChat({ userId, style, onBusy, onClose }: {
               <UserTurn key={i} message={m} />
             ) : (
               <CoachTurn
-                key={i}
+                key={m.id ?? i}
+                questionSets={m.id ? {
+                  userId, messageId: m.id, blocks: m.ui_blocks,
+                  onAppend: (text, source) => composerRef.current?.appendDraft(text, source) ?? false,
+                } : undefined}
                 practiceFeedback={m.turn_id ? practice.data?.filter(row => row.turn_id === m.turn_id) : undefined}
                 content={m.content}
                 status={m.status}
+                failure={m.failure}
+                failureProvider={m.failure_provider}
+                failureModel={m.failure_model}
+                runId={m.turn_id}
+                conversationId={conversationId}
+                onResumed={chat.refreshConversation}
+                onConnectAI={() => useShell.getState().openSettings('ai')}
+                onRegenerate={m.failure && !chat.busy ? () => void chat.regenerate(i, { excludeStudySession: detached }) : undefined}
+                drafts={m.drafts}
                 last={i === lastAssistant && !chat.busy}
-                context={i === lastAssistant && !chat.busy ? chat.turn : undefined}
+                context={
+                  m.timeline?.length || m.process?.length
+                    ? {
+                      memories: i === lastAssistant && !chat.busy ? (chat.turn?.memories ?? []) : [],
+                      notes: i === lastAssistant && !chat.busy ? (chat.turn?.notes ?? []) : [],
+                      web: i === lastAssistant && !chat.busy ? (chat.turn?.web ?? []) : [],
+                      materials: i === lastAssistant && !chat.busy ? (chat.turn?.materials ?? []) : [],
+                      notice: i === lastAssistant && !chat.busy ? chat.turn?.notice : undefined,
+                      process: m.process || [],
+                      timeline: m.timeline,
+                      execution: m.execution,
+                      drafts: m.drafts || [],
+                      stopReason: m.stop_reason,
+                    }
+                    : i === lastAssistant && !chat.busy
+                      ? chat.turn
+                      : undefined
+                }
               />
             ),
           )
         )}
-        {chat.busy && <CoachTurn content={chat.streaming} streaming />}
+        {chat.busy && (
+          <CoachTurn
+            content={chat.streaming}
+            streaming
+            context={chat.turn}
+            runId={chat.turn?.execution?.runId}
+            conversationId={conversationId}
+            drafts={chat.turn?.drafts}
+          />
+        )}
       </div>
 
       <footer className={s.panelFoot}>
@@ -179,43 +248,64 @@ export function QuickChat({ userId, style, onBusy, onClose }: {
             setDetachedKey(detachKey)
           }}><X /></button>
         </span>}
-        {context && (
-          <span className={s.chip}>
-            <span>@{context}</span>
-            <button type="button" aria-label="不带上这一条" onClick={() => setContext(null)}>
-              <X />
-            </button>
-          </span>
+        {conversationId && chat.questionSetsAvailable && !chat.busy && !chat.writeBusy && (
+          <AddQuestionSet key={conversationId} conversationId={conversationId} refresh={chat.refreshConversation} />
         )}
-        <div className={s.inputRow}>
-          <textarea
-            ref={input}
-            className={s.input}
-            rows={1}
-            aria-label="问教练"
-            placeholder={context ? '关于这一条，想问什么？' : '问教练一个问题…'}
-            value={text}
-            onChange={e => {
-              setText(e.target.value)
-              // Grow with the question, up to the CSS max-height.
-              e.target.style.height = 'auto'
-              e.target.style.height = `${e.target.scrollHeight}px`
-            }}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                void send()
-              }
-            }}
-          />
-          {chat.busy ? (
-            <IconButton label="停止生成" onClick={chat.stop}>
-              <Square />
-            </IconButton>
-          ) : (
-            <Button variant="primary" icon={<ArrowUp />} aria-label="发送" disabled={!text.trim() || chat.writeBusy || resolving} onClick={() => void send()} />
-          )}
-        </div>
+        <Composer
+          ref={composerRef}
+          userId={userId}
+          conversationId={conversationId}
+          compact
+          busy={chat.busy || chat.writeBusy || chat.loadingConversation || resolving}
+          streaming={chat.busy}
+          placeholder={context ? '关于这一条，想问什么？' : `问${displayName}一个问题…`}
+          context={context ? { label: context, onRemove: () => setContext(null), removeLabel: '不带上这一条' } : null}
+          onStop={chat.stop}
+          queue={(chat.queue ?? []).map(item => ({ id: item.id, text: item.text, images: item.opts.images }))}
+          queuePaused={chat.queuePaused}
+          onEnqueue={chat.enqueue ? v => {
+            const queued = chat.enqueue(context ? `关于「${context}」：${v.text}` : v.text, {
+              excludeStudySession: detached,
+              ...(v.images.length ? { images: v.images } : {}),
+              ...(v.providerName ? { providerName: v.providerName, model: v.model } : {}),
+              ...(v.reasoningEffort ? { reasoningEffort: v.reasoningEffort } : {}),
+              ...(v.skillId ? { skillId: v.skillId } : {}),
+              ...(v.webSearch === false ? { webSearch: false } : {}),
+            })
+            if (queued && context) setContext(null)
+            return queued
+          } : undefined}
+          onSteer={chat.steer ? async v => {
+            const ok = await chat.steer(context ? `关于「${context}」：${v.text}` : v.text, {
+              excludeStudySession: detached,
+              ...(v.images.length ? { images: v.images } : {}),
+              ...(v.providerName ? { providerName: v.providerName, model: v.model } : {}),
+              ...(v.reasoningEffort ? { reasoningEffort: v.reasoningEffort } : {}),
+              ...(v.skillId ? { skillId: v.skillId } : {}),
+              ...(v.webSearch === false ? { webSearch: false } : {}),
+            })
+            if (ok && context) setContext(null)
+            return ok
+          } : undefined}
+          onSteerQueued={chat.steerQueued ? id => void chat.steerQueued(id) : undefined}
+          onPromoteQueued={chat.promoteQueued}
+          onRemoveQueued={chat.removeQueued}
+          onResumeQueue={chat.resumeQueue}
+          onClearQueue={chat.clearQueue}
+          onSubmit={async v => {
+            pinnedToBottom.current = true
+            const sent = await chat.sendDraft(context ? `关于「${context}」：${v.text}` : v.text, {
+              excludeStudySession: detached,
+              ...(v.images.length ? { images: v.images } : {}),
+              ...(v.providerName ? { providerName: v.providerName, model: v.model } : {}),
+              ...(v.reasoningEffort ? { reasoningEffort: v.reasoningEffort } : {}),
+              ...(v.skillId ? { skillId: v.skillId } : {}),
+              ...(v.webSearch === false ? { webSearch: false } : {}),
+            })
+            if (sent && context) setContext(null)
+            return sent
+          }}
+        />
       </footer>
 
       <WriteDraftDialog

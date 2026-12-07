@@ -1,16 +1,14 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { toast } from '../../ui'
 import { useAuthStore } from '../../stores/authStore'
 import {
   evaluateCoach,
   getCoachPreferences,
+  isSilentPrepNudge,
   markCoachNudgeShown,
-  recordCoachNudgeFeedback,
   startCoachNudgeAction,
   type CoachChannel,
-  type CoachFeedbackOutcome,
   type CoachNudge,
 } from '../../services/coachApi'
 import {
@@ -22,7 +20,9 @@ import { dismissOnboarding, getOnboardingStatus, checkSystemUpdate } from '../..
 import { qk, queryClient } from '../queryClient'
 import { routeWithCoachAttempt, safeInternalRoute } from '../coachRoutes'
 import { refreshNotifications } from '../../features/notifications/NotificationBell'
-import { useCompanion } from '../../features/companion/companionStore'
+import { useCompanion, type Utterance } from '../../features/companion/companionStore'
+import { captureApiSession } from '../../services/sessionScope'
+import { markNotificationRead } from '../../services/notificationApi'
 import { useShell } from './shellStore'
 
 /*
@@ -55,6 +55,7 @@ export function useCoachNudges(ready: boolean) {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const accountCreatedAt = useAuthStore(st => st.user?.created_at)
+  const userId = useAuthStore(st => st.user?.id)
   const shown = useRef(new Set<string>())
   const prefs = useQuery({ queryKey: qk.coachPreferences, queryFn: getCoachPreferences, enabled: ready, staleTime: 5 * 60_000 })
 
@@ -67,65 +68,42 @@ export function useCoachNudges(ready: boolean) {
     return () => window.removeEventListener('storage', onStorage)
   }, [qc])
 
-  const feedback = useCallback(async (nudge: CoachNudge, outcome: CoachFeedbackOutcome) => {
-    const res = await recordCoachNudgeFeedback(nudge.id, { outcome })
-    toast.dismiss(`coach-${nudge.id}`)
-    if (res && (outcome === 'helpful' || outcome === 'accepted')) toast.success('已记录，教练会参考这次反馈')
-    void qc.invalidateQueries({ queryKey: qk.coachNudges })
-  }, [qc])
-
-  const start = useCallback(async (nudge: CoachNudge) => {
-    const started = await startCoachNudgeAction(nudge.id)
-    toast.dismiss(`coach-${nudge.id}`)
-    const route = safeInternalRoute(started?.nudge.route || nudge.route || nudge.suggested_action?.route)
-    if (!started) {
-      toast.error('暂时无法开始这条建议，请稍后再试')
-      return
-    }
-    if (route) navigate(routeWithCoachAttempt(route, started.attempt, nudge.id))
-  }, [navigate])
-
   const present = useCallback((nudge: CoachNudge | null) => {
-    if (!nudge || shown.current.has(nudge.id)) return
+    if (!userId || !nudge || isSilentPrepNudge(nudge) || shown.current.has(nudge.id)) return
     shown.current.add(nudge.id)
-    // Every nudge is already in the bell; only an important one interrupts, and never in a new account's first week.
+    // Persisted notifications remain in the bell, including the quiet first week.
     refreshNotifications(qc)
     if (!shouldInterrupt(nudge.priority, accountCreatedAt)) return
-    void markCoachNudgeShown(nudge.id)
     const route = safeInternalRoute(nudge.route || nudge.suggested_action?.route)
-    const inApp = () => {
-      // The coach orb says it in a speech bubble; a plain popup only when the orb is switched off.
-      const said = useCompanion.getState().say({
-        nudgeId: nudge.id, title: nudge.title, body: nudge.body,
-        route: route || null, actionLabel: nudge.suggested_action?.label || null,
-      })
-      if (said) return
-      const signals = (nudge.explainability?.signals ?? []).slice(0, 2)
-      toast.info(nudge.title, {
-        id: `coach-${nudge.id}`,
-        description: signals.length ? `${nudge.body}　依据：${signals.join('、')}` : nudge.body,
-        duration: 0,
-        actions: [
-          ...(route ? [{ label: nudge.suggested_action?.label || '去处理', variant: 'primary' as const, onClick: () => void start(nudge) }] : []),
-          { label: '稍后', variant: 'ghost', onClick: () => void feedback(nudge, 'later') },
-          { label: '太打扰', variant: 'ghost', onClick: () => void feedback(nudge, 'too_disruptive') },
-        ],
-      })
+    const utterance: Utterance = {
+      kind: 'coach', nudgeId: nudge.id, title: nudge.title, body: nudge.body,
+      route, actionLabel: nudge.suggested_action?.label || null,
     }
-    if (nudge.channel === 'desktop_notification' && prefs.data?.desktop_notifications_enabled && isDesktopCoachNotificationAvailable()) {
-      void showDesktopCoachNotification({ id: nudge.id, title: nudge.title, body: nudge.body, route: route || null })
-        .then(ok => { if (!ok) inApp() })
+    const session = captureApiSession()
+    const inApp = () => {
+      if (!session.signal.aborted) useCompanion.getState().say(utterance, userId)
+    }
+    if (document.visibilityState === 'hidden' && nudge.channel === 'desktop_notification'
+       && prefs.data?.desktop_notifications_enabled && isDesktopCoachNotificationAvailable()) {
+      if (useCompanion.getState().said.includes(nudge.id)) return
+      void showDesktopCoachNotification({ id: nudge.id, title: nudge.title, body: nudge.body, route })
+        .then(ok => {
+          if (session.signal.aborted) return
+          if (ok) void markCoachNudgeShown(nudge.id)
+          else inApp()
+        })
         .catch(inApp)
       return
     }
     inApp()
-  }, [accountCreatedAt, feedback, prefs.data?.desktop_notifications_enabled, qc, start])
+  }, [accountCreatedAt, prefs.data?.desktop_notifications_enabled, qc, userId])
 
   const evaluate = useCallback(async (
     eventType: string,
     payload: Record<string, unknown>,
     options: { source?: string; dedupeKey?: string; channel?: CoachChannel } = {},
   ) => {
+    const session = captureApiSession()
     const result = await evaluateCoach({
       event: {
         event_type: eventType,
@@ -138,7 +116,7 @@ export function useCoachNudges(ready: boolean) {
       include_recent_notes: false,
       include_memories: true,
     })
-    present(result?.nudge ?? null)
+    if (!session.signal.aborted) present(result?.nudge ?? null)
   }, [present])
 
   // Desktop notification click → start the attempt and route there.
@@ -146,13 +124,22 @@ export function useCoachNudges(ready: boolean) {
     const unsubscribe = onCoachNotificationRoute(payload => {
       const route = safeInternalRoute(payload?.route)
       if (!route) return
-      void startCoachNudgeAction(String(payload?.id || '')).then(started => {
+      const id = String(payload?.id || '')
+      const reviewId = /^review:(\d+)$/.exec(id)
+      if (reviewId) {
+        navigate('/review')
+        void markNotificationRead(Number(reviewId[1]))
+          .then(() => refreshNotifications(qc))
+          .catch(() => undefined)
+        return
+      }
+      void startCoachNudgeAction(id).then(started => {
         if (!started) navigate(route)
         else navigate(routeWithCoachAttempt(safeInternalRoute(started.nudge.route) || route, started.attempt, started.nudge.id))
       })
     })
     return () => unsubscribe?.()
-  }, [navigate])
+  }, [navigate, qc])
 
   // Routine wakeups belong to AgentRuntimeWorker; browser focus never adds an extra cycle.
   return { evaluate, present }

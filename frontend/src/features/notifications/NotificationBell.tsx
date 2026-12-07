@@ -49,7 +49,8 @@ function destination(item: UserNotification): string | null {
 }
 
 const isCoachNudge = (item: UserNotification) => item.kind === 'coach' && item.source_type === 'coach_nudge' && !!item.source_id
-const canOpen = (item: UserNotification) => item.kind === 'app_update' || isCoachNudge(item) || destination(item) !== null
+const isAIIssue = (item: UserNotification) => item.source_type === 'ai_issue'
+const canOpen = (item: UserNotification) => isAIIssue(item) || item.kind === 'app_update' || isCoachNudge(item) || destination(item) !== null
 
 /**
  * The bell keeps every notification Mnemox sent on its own for 30 days. It never pops anything up:
@@ -117,6 +118,7 @@ function AccountNotificationBell({ userId, ready }: { userId: number; ready: boo
     setOpen(false)
     if (item.kind === 'app_update') { useShell.getState().openSettings('system'); return }
     const route = destination(item)
+    if (isAIIssue(item)) { useShell.getState().openSettings('ai', 'issues'); return }
     if (isCoachNudge(item)) {
       // The same action the coach popup offers; an expired suggestion falls back to its page or the workbench.
       const started = await startCoachNudgeAction(item.source_id!)
@@ -210,7 +212,8 @@ function AccountNotificationBell({ userId, ready }: { userId: number; ready: boo
             <time dateTime={item.created_at}>{formatDate(item.created_at)}</time>
           </div>
           <h3>{tr(item.title)}</h3>
-          {item.body && <p className={s.body}>{tr(item.body)}</p>}
+          {isAIIssue(item) ? <p className={s.body}>{tr('在模型设置中查看原因和恢复步骤。')}</p>
+            : item.body && <p className={s.body}>{tr(item.body)}</p>}
           <div className={s.itemActions}>
             {!item.read && <Button size="sm" variant="ghost" disabled={pending !== null} loading={pending === item.id}
               onClick={() => void performRead({ type: 'one', item, open: false })}>标为已读</Button>}
