@@ -26,6 +26,12 @@ export interface GoalTaskItem {
   description?: string | null
   task_type?: string | null
   planned_date?: string | null
+  /** Unfinished task from an earlier day in the current confirmed roadmap.
+      Today's view may surface it without changing its original planned date. */
+  is_carryover?: boolean
+  roadmap_node_key?: string | null
+  roadmap_version_id?: number | null
+  planner_origin?: string | null
   status: 'pending' | 'in_progress' | 'completed' | string
   completed_at?: string | null
 }
@@ -75,10 +81,10 @@ export async function createGoalTask(goalId: number, data: {
   })
 }
 
-export async function updateGoalTask(taskId: number, data: Record<string, any>): Promise<GoalTaskItem | null> {
+export async function updateGoalTask(taskId: number, data: Record<string, any>, version?: number): Promise<GoalTaskItem | null> {
   const result = await apiFetch<GoalTaskItem>(`/api/goals/tasks/${taskId}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(version == null ? {} : { 'If-Match': `"${version}"` }) },
     body: JSON.stringify(data),
   })
   if (data.status === 'completed' && result?.status === 'completed') notifyTaskCompleted()
@@ -90,8 +96,10 @@ export async function deleteGoalTask(taskId: number): Promise<boolean> {
   return true
 }
 
-export async function listDailyTasks(day: string): Promise<GoalTaskItem[]> {
-  return await apiFetch<GoalTaskItem[]>(`/api/goals/tasks/daily?day=${encodeURIComponent(day)}`)
+export async function listDailyTasks(day: string, maxRoadmap?: number): Promise<GoalTaskItem[]> {
+  const qs = new URLSearchParams({ day })
+  if (maxRoadmap != null) qs.set('max_roadmap', String(maxRoadmap))
+  return await apiFetch<GoalTaskItem[]>(`/api/goals/tasks/daily?${qs.toString()}`)
 }
 
 export interface GoalPlanGenerationResult {

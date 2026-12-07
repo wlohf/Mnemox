@@ -22,6 +22,7 @@ export function PersonalTokensSection() {
   const [life, setLife] = useState<'0' | '30' | '90'>('90')
   const [read, setRead] = useState(true)
   const [sync, setSync] = useState(true)
+  const [write, setWrite] = useState(false)
   const [creating, setCreating] = useState(false)
   const [secret, setSecret] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -29,7 +30,7 @@ export function PersonalTokensSection() {
   const [revoking, setRevoking] = useState(false)
 
   const create = async () => {
-    const scopes: PersonalTokenScope[] = [...(read ? ['mnemox.read' as const] : []), ...(sync ? ['mnemox.sync' as const] : [])]
+    const scopes: PersonalTokenScope[] = [...(read ? ['mnemox.read' as const] : []), ...(sync ? ['mnemox.sync' as const] : []), ...(write ? ['mnemox.write' as const] : [])]
     if (!name.trim() || scopes.length === 0) {
       toast.warning(en ? 'Enter a name and select a permission.' : '请输入备注并至少选择一项权限')
       return
@@ -76,11 +77,12 @@ export function PersonalTokensSection() {
         <div className={c.tokenChoices} role="group" aria-label={en ? 'Permissions' : '权限范围'}>
           <label><input type="checkbox" checked={read} onChange={e => setRead(e.target.checked)} />{en ? 'Read learning status' : '读取学习状态'}</label>
           <label><input type="checkbox" checked={sync} onChange={e => setSync(e.target.checked)} />{en ? 'Sync completed conversations' : '同步完整对话'}</label>
+          <label><input type="checkbox" checked={write} onChange={e => setWrite(e.target.checked)} />{en ? 'Import Anki, mistakes and roadmap drafts' : '导入 Anki、错题和路线草案'}</label>
         </div>
         <span className={c.tokenLabel}>{en ? 'Expires' : '有效期'}</span>
         <Segmented ariaLabel={en ? 'Token expiry' : '令牌有效期'} value={life} onChange={v => setLife(v as '0' | '30' | '90')}
           options={[{ value: '30', label: en ? '30 days' : '30 天' }, { value: '90', label: en ? '90 days' : '90 天' }, { value: '0', label: en ? 'Never' : '永不过期' }]} />
-        <Button icon={<Plus />} loading={creating} disabled={!!secret || !read && !sync} onClick={() => void create()}>{en ? 'Create token' : '创建连接令牌'}</Button>
+        <Button icon={<Plus />} loading={creating} disabled={!!secret || !read && !sync && !write} onClick={() => void create()}>{en ? 'Create token' : '创建连接令牌'}</Button>
       </div>
       {query.isPending && <Skeleton height={50} />}
       {query.isError && <Notice tone="danger" title={en ? 'Could not load tokens' : '读取令牌失败'} actions={<Button size="sm" onClick={() => void query.refetch()}>{en ? 'Retry' : '重试'}</Button>}>{getApiErrorMessage(query.error, en ? 'Try again' : '请稍后重试')}</Notice>}
@@ -88,7 +90,7 @@ export function PersonalTokensSection() {
         {query.data.tokens.map(row => <li key={row.id} className={c.tokenRow}>
           <div className={c.tokenInfo}>
             <strong><KeyRound size={14} /> {row.name} <code>{row.token_hint}…</code></strong>
-            <span>{row.scopes.map(s => s === 'mnemox.read' ? (en ? 'Read' : '只读') : (en ? 'Sync' : '同步')).join(' · ')} · {en ? 'Created' : '创建'} {shortDate(row.created_at)} · {en ? 'Last used' : '最近使用'} {formatStamp(row.last_used_at)}</span>
+            <span>{row.scopes.map(s => s === 'mnemox.read' ? (en ? 'Read' : '只读') : s === 'mnemox.write' ? (en ? 'Import' : '导入') : (en ? 'Sync' : '同步')).join(' · ')} · {en ? 'Created' : '创建'} {shortDate(row.created_at)} · {en ? 'Last used' : '最近使用'} {formatStamp(row.last_used_at)}</span>
             <span>{en ? 'Expiry' : '到期'} {row.expires_at ? shortDate(row.expires_at) : (en ? 'Never' : '永不过期')}</span>
           </div>
           <div className={c.tokenActions}>

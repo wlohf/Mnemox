@@ -282,6 +282,40 @@ export interface OutputEvaluateInput {
   attempt_id?: string
 }
 
+export interface InterviewAttemptRecord {
+  id: number
+  task_id: number
+  created_at: string
+  question_id: string
+  primary_question: string
+  primary_answer: string
+  followup_question: string
+  followup_answer: string
+  hint_used: boolean
+  score: number
+  verdict: string
+  strengths: string[]
+  gaps: string[]
+  next_actions: string[]
+  oral_only: true
+  engineering_mastery_verified: false
+  remediation: { actions: string[]; due_date: string; confirmed_at: string; status: string } | null
+}
+
+export async function getTaskInterviewAttempts(taskId: number): Promise<InterviewAttemptRecord[]> {
+  const response = await apiFetch<{ attempts: InterviewAttemptRecord[] }>(`/api/learning/interview-attempts?task_id=${taskId}`)
+  return response.attempts
+}
+
+export async function confirmInterviewRemediation(
+  evaluationId: number, actions: string[], dueDate: string,
+): Promise<{ id: number; remediation: NonNullable<InterviewAttemptRecord['remediation']> }> {
+  return apiFetch(`/api/learning/interview-attempts/${evaluationId}/remediation`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ actions, due_date: dueDate, confirm: true }),
+  })
+}
+
 export async function getTaskEvaluations(taskId: number): Promise<OutputEvalResult[]> {
   const response = await apiFetch<{ evaluations: OutputEvalResult[] }>(`/api/learning/evaluations?task_id=${taskId}`)
   return response.evaluations
@@ -314,13 +348,13 @@ export async function startLearningPipeline(materialId: number): Promise<Learnin
   return apiFetch<LearningAnalysisResponse>(`/api/learning/materials/${materialId}/start-learning`, { method: 'POST' })
 }
 
-export interface BatchLearningResult {
+// Batch endpoint only analyzes materials and returns drafts. Creating goals/tasks
+// requires explicit per-proposal confirmation; it does NOT auto-create tasks.
+export type BatchLearningResult = Partial<LearningAnalysisResponse> & {
   material_id: number
   material_title?: string | null
   error?: string
-  goal_id: number | null
-  auto_created_tasks: number
-  tasks: Array<{ id: number; title: string; task_type?: string; status: string; planned_date?: string | null }>
+  proposal?: { id: number; status: string } | null
 }
 
 export async function startBatchLearningPipeline(materialIds: number[]): Promise<{

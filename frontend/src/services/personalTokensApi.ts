@@ -1,7 +1,7 @@
 import { apiFetch } from './apiClient'
 import type { ApiSessionScope } from './sessionScope'
 
-export type PersonalTokenScope = 'mnemox.read' | 'mnemox.sync'
+export type PersonalTokenScope = 'mnemox.read' | 'mnemox.sync' | 'mnemox.write'
 
 export interface PersonalToken {
   id: number

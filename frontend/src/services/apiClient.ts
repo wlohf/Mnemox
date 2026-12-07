@@ -34,7 +34,20 @@ export class ApiRequestError extends Error {
   }
 }
 
-function parseErrorBody(errorText: string): { message?: string; code?: string; detail?: unknown } {
+const HTML_ERROR_BODY = /^\s*<(?:!doctype|html|head|body|title|h1|center|div|p)\b/i
+
+function summarizeHtmlError(errorText: string, status?: number): string {
+  const title = errorText.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]?.trim()
+  const code = status ?? Number(title?.match(/\b(50[0-9]|4\d{2})\b/)?.[1] || 0)
+  if (code === 502) return '网关响应异常，请稍后重试'
+  if (code === 503) return '服务暂时不可用，请稍后重试'
+  if (code === 504) return '服务响应超时，请稍后重试'
+  if (code >= 500) return '服务器暂时不可用，请稍后重试'
+  if (title) return title.slice(0, 120)
+  return status ? `HTTP ${status}` : '请求失败，请稍后重试'
+}
+
+function parseErrorBody(errorText: string, status?: number): { message?: string; code?: string; detail?: unknown } {
   if (!errorText) return {}
 
   try {
@@ -58,6 +71,9 @@ function parseErrorBody(errorText: string): { message?: string; code?: string; d
     }
     return { detail: parsed }
   } catch {
+    if (HTML_ERROR_BODY.test(errorText)) {
+      return { message: summarizeHtmlError(errorText, status) }
+    }
     return { message: errorText }
   }
 }
@@ -126,6 +142,19 @@ let _lastNetworkToastAt = 0
 export interface ApiFetchOptions extends RequestInit {
   /** Do not show a session-expired toast or change navigation for public probes. */
   authRedirect?: boolean
+  /** The caller owns network and server error feedback. */
+  quiet?: boolean
+  /** This endpoint may use structured model errors as well as application errors. */
+  providerErrors?: boolean
+  /** Abort the request if it does not finish within this duration (ms). */
+  timeoutMs?: number
+}
+
+export function isProviderUnauthorized(detail: unknown): boolean {
+  if (!detail || typeof detail !== 'object') return false
+  const { code, upstream_status } = detail as { code?: string; upstream_status?: number }
+  return upstream_status === 401 || upstream_status === 403
+    || (typeof code === 'string' && /^(ai_)?(provider_(unauthorized|auth|forbidden|authentication|auth_failed)|invalid_(api_)?key|authentication_error)$/i.test(code))
 }
 
 export async function apiFetch<T = any>(
@@ -134,15 +163,27 @@ export async function apiFetch<T = any>(
   session: ApiSessionScope = captureApiSession(),
 ): Promise<T> {
   session.assertActive()
-  const { authRedirect = true, ...fetchOptions } = options
+  const { authRedirect = true, quiet = false, providerErrors = false, timeoutMs, ...fetchOptions } = options
   const headers = new Headers(fetchOptions.headers || {})
   headers.set('Accept-Language', localeTag())
   headers.set('X-Mnemox-Locale', localeTag())
   headers.set('X-Mnemox-Time-Zone', Intl.DateTimeFormat().resolvedOptions().timeZone)
   if (session.userId !== null) headers.set('X-Mnemox-User-Id', String(session.userId))
-  const signal = fetchOptions.signal
-    ? AbortSignal.any([session.signal, fetchOptions.signal])
-    : session.signal
+
+  let timedOut = false
+  let timeoutId: ReturnType<typeof setTimeout> | null = null
+  const timeoutController = timeoutMs && timeoutMs > 0 ? new AbortController() : null
+  if (timeoutController && timeoutMs) {
+    timeoutId = setTimeout(() => {
+      timedOut = true
+      timeoutController.abort()
+    }, timeoutMs)
+  }
+
+  const signals: AbortSignal[] = [session.signal]
+  if (fetchOptions.signal) signals.push(fetchOptions.signal)
+  if (timeoutController) signals.push(timeoutController.signal)
+  const signal = signals.length === 1 ? signals[0] : AbortSignal.any(signals)
 
   // Set Content-Type for non-FormData requests
   if (fetchOptions.body && !(fetchOptions.body instanceof FormData) && !headers.has('Content-Type')) {
@@ -156,11 +197,14 @@ export async function apiFetch<T = any>(
     res = await fetch(url, { ...fetchOptions, signal, headers, redirect: 'follow', credentials: 'same-origin' })
     session.assertActive()
   } catch (err) {
+    if (timedOut) {
+      throw new ApiRequestError('请求超时，请稍后重试', { code: 'TIMEOUT' })
+    }
     // TypeError from fetch usually means network failure
     if (err instanceof TypeError) {
       _networkOnline = false
       const now = Date.now()
-      if (now - _lastNetworkToastAt > 5000) {
+      if (!quiet && now - _lastNetworkToastAt > 5000) {
         _lastNetworkToastAt = now
         notify.error('暂时连不上服务器，请稍后重试')
       }
@@ -170,6 +214,8 @@ export async function apiFetch<T = any>(
       })
     }
     throw err
+  } finally {
+    if (timeoutId !== null) clearTimeout(timeoutId)
   }
 
   // Successful fetch means network is reachable
@@ -178,10 +224,15 @@ export async function apiFetch<T = any>(
   const publicRoute = ['/login', '/privacy', '/reset-password', '/verify-email'].some(
     path => window.location.pathname === path
   )
+  const errorText = res.ok ? '' : await res.text()
+  const parsed = parseErrorBody(errorText, res.status)
+  session.assertActive()
   // A first-time guest (or a deliberate /me probe) has never had a known
   // authenticated identity in this tab. Use AuthGate's client-side navigate;
   // never flash 'session expired' or cause a full-page reload.
-  if (res.status === 401 && authRedirect && session.userId !== null && !publicRoute) {
+  if (res.status === 401 && authRedirect && session.userId !== null && !publicRoute
+    && !(providerErrors && isProviderUnauthorized(parsed.detail))) {
+    invalidateApiSession()
     if (!_redirecting) {
       _redirecting = true
       clearToken()
@@ -195,9 +246,6 @@ export async function apiFetch<T = any>(
   }
 
   if (!res.ok) {
-    const errorText = await res.text()
-    const parsed = parseErrorBody(errorText)
-    session.assertActive()
     if (parsed.code === 'SESSION_USER_MISMATCH') invalidateApiSession()
     const error = new ApiRequestError(parsed.message || `HTTP ${res.status}`, {
       status: res.status,
@@ -205,7 +253,7 @@ export async function apiFetch<T = any>(
       detail: parsed.detail,
       body: errorText,
     })
-    if (res.status >= 500) {
+    if (!quiet && res.status >= 500) {
       notify.error(`${error.message || '服务器错误'} (${res.status})`)
     }
     throw error
