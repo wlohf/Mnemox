@@ -6,6 +6,7 @@ import httpx
 from app.utils.outbound_transport import create_claude_http_client
 from app.ai.base import AIProvider
 from app.ai.protocols import MESSAGES
+from app.utils.ai_errors import AIProviderResponseError
 from app.ai.request_params import is_thinking_model, request_with_parameter_retry, stream_with_parameter_retry
 
 
@@ -50,6 +51,10 @@ class ClaudeProvider(AIProvider):
 
     def _http_client(self) -> httpx.AsyncClient:
         return create_claude_http_client(timeout=300.0 if is_thinking_model(self.model) else 120.0)
+
+    async def aclose(self) -> None:
+        # Every HTTP call owns an async-with client; there is no retained pool.
+        await super().aclose()
 
     def _supports_image_input(self) -> bool:
         model_name = (self.model or "").lower()
@@ -111,7 +116,8 @@ class ClaudeProvider(AIProvider):
         self,
         messages: List[Dict[str, Any]],
         system_prompt: Optional[str] = None,
-        temperature: float = 0.7
+        temperature: float = 0.7,
+        reasoning_effort: str | None = None,
     ) -> str:
         """同步对话"""
         self.clear_last_usage()
@@ -130,6 +136,7 @@ class ClaudeProvider(AIProvider):
 
         data = await request_with_parameter_retry(
             MESSAGES, self.model, self.base_url, temperature, self.max_output_tokens, _send, on_error=self.observe_request_error,
+            reasoning_effort=reasoning_effort,
         )
         self.last_response_truncated = data.get("stop_reason") == "max_tokens"
 
@@ -151,7 +158,8 @@ class ClaudeProvider(AIProvider):
         self,
         messages: List[Dict[str, Any]],
         system_prompt: Optional[str] = None,
-        temperature: float = 0.7
+        temperature: float = 0.7,
+        reasoning_effort: str | None = None,
     ) -> AsyncIterator[str]:
         """流式对话"""
         self.last_response_truncated = False
@@ -183,7 +191,10 @@ class ClaudeProvider(AIProvider):
 
         async for event in stream_with_parameter_retry(
             MESSAGES, self.model, self.base_url, temperature, self.max_output_tokens, _events, on_error=self.observe_request_error,
+            reasoning_effort=reasoning_effort,
         ):
+            if event.get("type") == "error":
+                raise AIProviderResponseError(event.get("error"))
             if event.get("type") == "message_delta":
                 self.last_response_truncated = (event.get("delta") or {}).get("stop_reason") == "max_tokens"
             if event.get("type") == "content_block_delta":

@@ -5,7 +5,7 @@ factory for an AIProvider; the factory selects a protocol adapter using the
 stored api_protocol field.
 """
 
-from typing import Optional
+from typing import Callable, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +27,18 @@ from app.ai.protocols import (
 )
 from app.config import settings
 from app.utils.provider_credentials import user_provider_key
+
+
+# Runtime names predate the configurable settings scenarios. Resolve aliases
+# here so every caller uses the same user-owned route (including its model).
+# Targets must remain keys in ai_settings.ROUTING_SCENARIOS.
+SCENARIO_ALIASES = {
+    "coach": "chat_main",
+    "chat": "chat_main",
+    "agent_planner": "chat_main",
+    "note_assist": "note_metadata",
+    "knowledge_reranker": "material_analyze",
+}
 
 
 class AIProviderFactory:
@@ -103,7 +115,7 @@ class AIProviderFactory:
         elif protocol == MESSAGES:
             provider = MessagesAdapter(**common, base_url=base_url or None)
         elif protocol == GEMINI_GENERATE_CONTENT:
-            provider = GeminiGenerateContentAdapter(**common)
+            provider = GeminiGenerateContentAdapter(**common, base_url=base_url or None)
         else:
             raise ValueError(f"不支持的 API 协议: {protocol}")
         provider.model_profile = resolve_profile(base_url, model, user={
@@ -123,6 +135,7 @@ class AIProviderFactory:
         scenario: Optional[str] = None,
         db: Optional[AsyncSession] = None,
         user_id: Optional[int] = None,
+        on_provider_selected: Callable[[str], None] | None = None,
     ) -> AIProvider:
         """Create the effective provider for one runtime request.
 
@@ -138,7 +151,7 @@ class AIProviderFactory:
                 from app.models.ai_routing import AIRoutingSetting
 
                 route_query = select(AIRoutingSetting).where(
-                    AIRoutingSetting.scenario == scenario,
+                    AIRoutingSetting.scenario == SCENARIO_ALIASES.get(scenario, scenario),
                     AIRoutingSetting.user_id == user_id,
                 )
                 route_result = await db.execute(route_query)
@@ -164,6 +177,8 @@ class AIProviderFactory:
                 row = result.scalar_one_or_none()
 
             if row:
+                if on_provider_selected is not None:
+                    on_provider_selected(row.provider_name)
                 if not row.enabled:
                     raise ValueError(f"{row.display_name or row.provider_name} 已禁用")
                 api_key = user_provider_key(row)
@@ -175,14 +190,29 @@ class AIProviderFactory:
                 from app.utils.outbound_url import validate_ai_provider_url
 
                 safe_base_url = await validate_ai_provider_url(row.base_url)
+                # The same connection can host models with different windows.
+                # Only an exact user + connection + model override may replace
+                # the model's vendor/catalog limits.
+                from app.models.ai_model_preference import AIModelPreference
+                selected_model = model or row.model
+                override = await db.scalar(select(AIModelPreference).where(
+                    AIModelPreference.user_id == user_id,
+                    AIModelPreference.provider_name == row.provider_name,
+                    AIModelPreference.model == selected_model,
+                ))
+                # Model limits are never inherited from the connection. The
+                # v80 migration copied old limits to the original model; keep
+                # the historical columns only for old-image rollback.
+                context_limit = override.max_context_tokens if override else None
+                output_limit = override.max_output_tokens if override else None
                 provider = AIProviderFactory.create_provider_from_settings(
                     provider_name=row.provider_name,
                     api_key=api_key,
-                    model=model or row.model,
+                    model=selected_model,
                     base_url=safe_base_url,
                     api_protocol=getattr(row, "api_protocol", None),
-                    max_context_tokens=row.max_context_tokens,
-                    max_output_tokens=row.max_output_tokens,
+                    max_context_tokens=context_limit,
+                    max_output_tokens=output_limit,
                     input_price_per_million=row.input_price_per_million,
                     output_price_per_million=row.output_price_per_million,
                 )
@@ -191,8 +221,8 @@ class AIProviderFactory:
                 from app.ai.model_capability_store import read_profile
                 provider.model_profile = await read_profile(
                     db, safe_base_url, provider.model,
-                    user={'context_window': row.max_context_tokens,
-                          'max_output': row.max_output_tokens},
+                    user={'context_window': context_limit,
+                          'max_output': output_limit},
                 )
                 from app.models.ai_model_capability import AIModelCapability
                 import json

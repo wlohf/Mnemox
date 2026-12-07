@@ -111,11 +111,16 @@ def create_openai_http_client() -> Any:
     )
 
 
+def create_ai_http_transport() -> Any:
+    """Shared async transport for direct HTTP and SDK-owned httpx clients."""
+    return _pinned_transport(importlib.import_module("httpx"), "httpcore")
+
+
 def create_ai_http_client(*, timeout: Any = 120.0) -> Any:
     """Shared client for direct AI HTTP calls (Claude and model discovery)."""
     httpx = importlib.import_module("httpx")
     return httpx.AsyncClient(
-        timeout=timeout, transport=_pinned_transport(httpx, "httpcore"),
+        timeout=timeout, transport=create_ai_http_transport(),
         follow_redirects=False, trust_env=False,
     )
 
