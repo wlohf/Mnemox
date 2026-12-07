@@ -1,6 +1,11 @@
 # Audited false positives, scoped to exact historical findings.
 # Do not add real or unverified credentials here.
 
+# Audited live-baseline additions: mocked provider input and SQLAlchemy field
+# names (the UUID lease variable is not a literal API credential).
+bf95d23a21f4a39e2ef43fdb71b5c8bdfa8f2dab:backend/tests/test_jev_router_and_model_limits.py:generic-api-key:101
+eeb88726a3e07548f8dd4bb4b5730f566188222a:backend/app/services/obsidian_schedule_service.py:generic-api-key:231
+
 # Mock onboarding provider input; no network provider is contacted by this test.
 eb12924245dd1953a602e5a1664ea1edd255d0ea:frontend/src/features/onboarding/ConnectAIPanel.test.tsx:generic-api-key:68
 eb12924245dd1953a602e5a1664ea1edd255d0ea:frontend/src/features/onboarding/ConnectAIPanel.test.tsx:generic-api-key:76
