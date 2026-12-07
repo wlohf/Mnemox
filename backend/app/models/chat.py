@@ -38,6 +38,7 @@ class ChatProjectMaterial(Base):
 class ChatConversation(Base):
     """对话表"""
     __tablename__ = "chat_conversations"
+    __table_args__ = (Index("uq_chat_conversation_owner_identity", "user_id", "id", unique=True),)
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True, comment="所属用户")
@@ -45,6 +46,7 @@ class ChatConversation(Base):
     title = Column(String(200), default="", comment="对话标题")
     summary = Column(Text, comment="对话摘要")
     is_pinned = Column(Boolean, default=False, comment="是否置顶")
+    is_archived = Column(Boolean, nullable=False, default=False, server_default="false", comment="是否归档")
     created_at = Column(DateTime, server_default=func.now(), comment="创建时间")
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now(), comment="更新时间")
 
@@ -55,7 +57,10 @@ class ChatConversation(Base):
 class ChatMessage(Base):
     """对话消息表"""
     __tablename__ = "chat_messages"
-    __table_args__ = (Index("uq_chat_message_turn_role", "conversation_id", "turn_id", "role", unique=True),)
+    __table_args__ = (
+        Index("uq_chat_message_turn_role", "conversation_id", "turn_id", "role", unique=True),
+        Index("uq_chat_message_conversation_identity", "conversation_id", "id", unique=True),
+    )
 
     turn_id = Column(String(36), nullable=True)
     status = Column(String(20), nullable=False, default="completed", server_default="completed")
@@ -98,6 +103,20 @@ class ChatToolCall(Base):
     created_at = Column(DateTime, server_default=func.now())
 
 
+class ChatExecutionResume(Base):
+    """Durable one-to-one claim: an interrupted turn can be continued once.
+
+    A restart is a NEW model request with safe read-only tools, not an exact
+    provider-stream rewind or an automatic replay of writes.
+    """
+    __tablename__ = "chat_execution_resumes"
+    source_turn_id = Column(String(36), ForeignKey("chat_turns.id", ondelete="CASCADE"), primary_key=True)
+    resumed_turn_id = Column(String(36), unique=True, nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    conversation_id = Column(Integer, ForeignKey("chat_conversations.id", ondelete="CASCADE"), nullable=False)
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)
+
+
 class ChatActionDraft(Base):
     """A proposal saved by a model tool; never execute without user confirmation."""
     __tablename__ = 'chat_action_drafts'
@@ -132,4 +151,5 @@ class ChatTurn(Base):
     context_diagnostics = Column(Text, nullable=False, default="{}", server_default="{}")
     status = Column(String(20), nullable=False)
     stop_reason = Column(String(24), nullable=True)
+    timeline = Column(Text, nullable=True)
     updated_at = Column(DateTime, nullable=False)

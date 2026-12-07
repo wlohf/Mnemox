@@ -15,6 +15,13 @@ from sqlalchemy.schema import Table
 
 from app.database import Base
 
+NOTE_LINK_PARENT_TABLES = {
+    "goal": "goals", "task": "tasks", "session": "study_sessions",
+    "material": "materials", "chapter": "chapters",
+    "wrong_question": "wrong_questions", "conversation": "chat_conversations",
+    "pomodoro": "pomodoros", "review_schedule": "review_schedule",
+}
+
 GLOBAL_TABLES = frozenset({
     "ai_model_capabilities", "projection_outbox_retry_policy",
     "projection_outbox_worker_heartbeats", "system_settings", "invite_codes",
@@ -31,16 +38,20 @@ EXPORT_DENY_COLUMNS = frozenset({
     "users.failed_login_count", "users.login_failed_window_started_at",
     "users.login_locked_until", "users.invite_code_id", "users.username_key",
     "ai_provider_settings.api_key", "ai_search_settings.tavily_api_key",
+    "ai_tool_router_settings.api_key",
     "personal_access_tokens.token_hash", "personal_access_tokens.token_hint",
     "oauth_authorizations.code_hash", "oauth_authorizations.request_hash",
     "oauth_authorizations.binding_hash", "knowledge_extraction_calls.lease_token",
     "knowledge_extraction_runs.lease_token", "agent_jobs.payload",
     "sync_receipts.response_body", "chat_action_drafts.payload",
     "account_exports.file_path", "chapter_quiz_attempts.lease_token",
+    "external_event_inbox.lease_token", "external_event_inbox.payload_ref",
+    "obsidian_sync_schedules.vault_ref", "obsidian_sync_schedules.lease_token",
 })
 SAFE_SENSITIVE_COLUMNS = frozenset({
     "users.password_changed_at", "agent_jobs.cancel_requested_at",
     "ai_provider_settings.max_context_tokens", "ai_provider_settings.max_output_tokens",
+    "ai_model_preferences.max_context_tokens", "ai_model_preferences.max_output_tokens",
     "ai_provider_settings.credential_source", "chat_turns.request_hash",
     "entity_resolution_candidates.identity_hash", "knowledge_embedding_projections.content_hash",
     "knowledge_embedding_projections.configuration_fingerprint",
@@ -63,7 +74,7 @@ JSON_REDACT_COLUMNS = frozenset({
     "agent_execution_logs.metadata", "agent_jobs.payload",
     "coach_action_attempts.action_payload", "coach_events.payload", "coach_personas.card",
     "concept_audit_events.payload", "knowledge_projection_outbox.payload",
-    "learner_evidence.payload", "learning_events.metadata",
+    "learner_evidence.payload", "learning_events.metadata", "learning_handoffs.content",
     "projection_outbox.payload", "understanding_experiences.payload",
     "output_evaluations.source_ref", "output_evaluations.evaluator",
     "output_evaluations.concept_results", "output_evaluations.assessment_meta",
@@ -228,12 +239,8 @@ async def audit_ownership(db: AsyncSession, user_id: int) -> dict[str, dict[str,
         if name == "note_links":
             # The polymorphic link_id is not a database FK. It is still
             # ownership-sensitive and must never reference a foreign user's
-            # task/session/material/chapter.
-            links = {
-                "task": "tasks", "session": "study_sessions",
-                "material": "materials", "chapter": "chapters",
-            }
-            for link_type, parent_name in links.items():
+            # linked parent, including legacy study sessions.
+            for link_type, parent_name in NOTE_LINK_PARENT_TABLES.items():
                 parent = Base.metadata.tables[parent_name]
                 foreign = int(await db.scalar(select(func.count()).select_from(table).where(
                     pred, table.c.link_type == link_type,
@@ -244,7 +251,7 @@ async def audit_ownership(db: AsyncSession, user_id: int) -> dict[str, dict[str,
                 if foreign:
                     conflicts.append(f"polymorphic {link_type} link_id: {foreign}")
             unexpected = int(await db.scalar(select(func.count()).select_from(table).where(
-                pred, table.c.link_type.notin_(tuple(links))
+                pred, table.c.link_type.notin_(tuple(NOTE_LINK_PARENT_TABLES))
             )) or 0)
             if unexpected:
                 conflicts.append(f"unexpected polymorphic link_type: {unexpected}")

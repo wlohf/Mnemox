@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     # MCP is an optional adapter in this API, not a separate server.
     COACH_IDLE_DIGEST_ENABLED: bool = True
     COACH_IDLE_DIGEST_POLL_SECONDS: int = Field(default=60, ge=30, le=3600)
+    COACH_IDLE_DIGEST_MAX_ATTEMPTS: int = 3
     MCP_ENABLED: bool = False
     MCP_DEV_NO_AUTH: bool = False
     MCP_DEV_USER_ID: int | None = Field(default=None, gt=0)
@@ -95,7 +96,15 @@ class Settings(BaseSettings):
 
     # RAG 知识库配置（LlamaIndex + ChromaDB）
     RAG_ENABLED: bool = True
+    # Global API Key never implies every tenant consented to external embeddings.
+    # A production operator must list each allowed user id explicitly.
+    RAG_EMBEDDING_ALLOWED_USER_IDS: str = ""
     RAG_EMBEDDING_MODEL: str = "text-embedding-3-small"
+    # External rerank only after SQL user scoping; NEVER opt in ordinary users by default.
+    RETRIEVAL_RERANK_ENABLED: bool = False
+    RETRIEVAL_RERANK_ALLOWED_USER_IDS: str = ""
+    RETRIEVAL_RERANK_MODEL: str = "Qwen/Qwen3-Reranker-0.6B"
+    RETRIEVAL_RERANK_TIMEOUT_SECONDS: float = Field(default=4.0, ge=0.5, le=15)
     RAG_CHUNK_SIZE: int = 512
     RAG_CHUNK_OVERLAP: int = 64
     RAG_TOP_K: int = 5
@@ -123,6 +132,17 @@ class Settings(BaseSettings):
     # disables browser-side mutation while env-based RAG configuration remains
     # available.
     RAG_SETTINGS_ADMIN_USERNAMES: str = ""
+    # Comma-separated usernames of shared demo accounts where credential,
+    # AI/RAG/search settings, account security, export/delete, PAT and OAuth
+    # mutations are blocked while normal learning features remain usable.
+    LOCKED_DEMO_USERNAMES: str = ""
+    DEMO_AI_RATE_LIMIT_PER_MINUTE: int = Field(default=8, ge=1, le=120)
+    # Optional public showcase login prefill, unlocked ONLY when the caller
+    # presents PUBLIC_DEMO_ACCESS_KEY via POST /api/system/demo-prefill.
+    # All three default to empty so self-hosted installs never expose prefill.
+    PUBLIC_DEMO_LOGIN_USERNAME: str = ""
+    PUBLIC_DEMO_LOGIN_PASSWORD: str = ""
+    PUBLIC_DEMO_ACCESS_KEY: str = ""
     AGENT_LLM_PLANNER_TIMEOUT_SECONDS: float = 12.0
     # Mnemox V2 feature flags remain opt-in. Stage 6 ended 2026-09-04 with
     # Neo4j/Graphiti default-runtime NO-GO. Stage 7 adds an explicit graph
@@ -165,6 +185,9 @@ class Settings(BaseSettings):
     MEMORY_CONSOLIDATION_INTERVAL_SECONDS: int = Field(default=43200, ge=300, le=604800)
     MEMORY_CONTEXT_IO_BUDGET_SECONDS: float = Field(default=2.5, ge=0.05, le=30)
     MEMORY_SEMANTIC_ENABLED: bool = True
+    # Public SaaS: no external memory embedding of any user without explicit opt-in.
+    # For Beta tests set this to the numeric ID of the dedicated QA account.
+    MEMORY_SEMANTIC_ALLOWED_USER_IDS: str = ""
     MEMORY_RETRIEVAL_TIMEOUT_SECONDS: float = Field(default=1.5, ge=0.05, le=15)
     MEMORY_SEMANTIC_MIN_SCORE: float = Field(default=0.55, ge=0, le=1)
     MEMORY_INDEX_POLL_SECONDS: int = Field(default=60, ge=5, le=3600)
@@ -289,6 +312,16 @@ class Settings(BaseSettings):
     # Kept empty by default: the internal Prometheus endpoint rejects every
     # request until the deployment provides a dedicated operations secret.
     OUTBOX_OPS_TOKEN: str = ""
+    # Roll out intake and consumption independently. Disabling both preserves
+    # the inbox and lets the application continue serving existing receipts.
+    EXTERNAL_CONNECTOR_INGEST_ENABLED: bool = False
+    EXTERNAL_CONNECTOR_WORKER_ENABLED: bool = False
+    EXTERNAL_CONNECTOR_USER_RATE_PER_MINUTE: int = Field(default=120, ge=1, le=10000)
+    EXTERNAL_CONNECTOR_WORKER_POLL_INTERVAL_SECONDS: float = Field(default=2.0, gt=0, le=60)
+    EXTERNAL_CONNECTOR_WORKER_BATCH_SIZE: int = Field(default=20, ge=1, le=100)
+    EXTERNAL_CONNECTOR_WORKER_LEASE_SECONDS: int = Field(default=30, ge=5, le=600)
+    EXTERNAL_CONNECTOR_WORKER_MAX_ATTEMPTS: int = Field(default=5, ge=1, le=20)
+    EXTERNAL_CONNECTOR_WORKER_RETRY_BASE_SECONDS: int = Field(default=5, ge=1, le=300)
     # Server-side proactive Coach scan. It is safe to keep enabled because no
     # user is evaluated until that user explicitly turns on proactive Coach.
     AGENT_RUNTIME_SCHEDULER_ENABLED: bool = True
@@ -308,6 +341,9 @@ class Settings(BaseSettings):
     )
     # Obsidian vault 同步根目录白名单；生产环境必须配置后才允许 vault 同步（决策 D6）
     OBSIDIAN_VAULT_ROOT: str = ""
+    CHAT_QUESTION_SETS_ENABLED: bool = False
+    OBSIDIAN_SCHEDULE_ENABLED: bool = False
+    OBSIDIAN_SCHEDULE_ROOT: str = ""
 
     # CORS
     CORS_ORIGINS: List[str] = ["http://localhost:5173", "http://localhost:3000"]
@@ -342,7 +378,7 @@ class Settings(BaseSettings):
     MATERIAL_ARCHIVE_MAX_UNCOMPRESSED_MB: int = Field(default=50, ge=5, le=500)
 
     # App Update
-    APP_VERSION: str = "1.3.0"
+    APP_VERSION: str = "2.2.0"
     SOURCE_CODE_URL: str = "https://github.com/wlohf/Maieutor"
     AI_SETUP_GUIDE_URL: str = ""
     AI_SETUP_GUIDE_NAME: str = ""
