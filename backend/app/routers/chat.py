@@ -4,26 +4,37 @@ import base64
 import binascii
 import json
 import logging
-import re
-import time
 from uuid import UUID, uuid4
 import anyio
-from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc
-from sqlalchemy.exc import OperationalError
-from pydantic import BaseModel, Field
-from typing import Any, AsyncIterator, List, Optional
+from sqlalchemy import select, desc, or_
+from pydantic import BaseModel, Field, PrivateAttr
+from typing import Any, List, Optional, Literal
 
-from app.services.background_runner import chat_turn_enrichment_runner
+from app.services.chat_skill_service import resolve_chat_skill_for_user, selected_skill_system_appendix
 from app.services.chat_progress import chat_request_hash, save_chat_progress
+from app.services.chat_stream_pump import TurnTimelineRecorder, pump_durable_chunks
+from app.services.chat_tool_dispatch import (
+    build_coach_tool_dispatcher,
+    build_durable_tool_receipt,
+    resolve_turn_tool_capabilities,
+)
+from app.services.chat_turn_persistence import (
+    CORRECTION_MARKERS,
+    SQLITE_LOCK_RETRY_DELAYS,
+    detect_and_create_wrong_questions,
+    enrich_streamed_chat_turn,
+    is_sqlite_database_locked,
+    persist_streamed_chat_turn,
+    persist_streamed_chat_turn_once,
+)
 from app.database import get_db
-from app.i18n import language_instruction, request_locale, t, user_locale
+from app.i18n import language_instruction, request_locale, user_locale
 from app.ai.factory import AIProviderFactory
-from app.ai.rag_service import get_rag_service
 from app.services.retrieval_router import RetrievalRouter
+from app.services.material_image_service import list_material_images, rewrite_material_image_links
 from app.models.material import Material
 from app.models.chat import (
     ChatConversation,
@@ -33,38 +44,41 @@ from app.models.chat import (
 )
 from app.models.session import Conversation as StudyConversation, StudySession
 from app.services.memory_service import (
-    build_memory_prompt_fragment,
     detect_progress_feedback,
     get_conversation_summary_text,
-    get_relevant_memories,
-    upsert_conversation_summary,
-    upsert_user_memories_from_turn,
 )
 from app.services.context_builder import ContextBuilder, add_personal_context, estimate_tokens
+from app.services.learning_session_context import build_learning_session_context
+from app.services.teaching_policy_service import COACH_SYSTEM_PROMPT
 from app.services.context_policy import request_for_user
 from app.services.note_context_service import (
-    build_note_context_prompt,
     search_note_context,
     to_note_context_indicators,
 )
 from app.services.search_settings_service import get_search_settings_dict
-from app.services.search_cache_service import search_web_with_cache
-from app.services.web_search import SearchProviderSettings, WebSearchResult, search_web
+from app.services.web_search import search_web
 
 from app.config import settings
 from app.auth import get_current_user
 from app.models.user import User
-from app.utils.ai_errors import format_ai_provider_error
+from app.utils.ai_errors import classify_ai_failure
+from app.services.model_availability_service import (
+    clear_unavailable_model_isolated,
+    record_model_unavailable_isolated,
+    should_mark_model_unavailable,
+)
 from app.utils.error_safety import safe_exception_summary
 from app.utils.prompt_safety import wrap_untrusted_context
+from app.utils.utc import utc_now_db
 
 logger = logging.getLogger(__name__)
 
-_SQLITE_LOCK_RETRY_DELAYS = (0.25, 0.75, 1.5, 3.0)
-# Streaming checkpoints: roughly two short write transactions per second per
-# active stream instead of one every 150 ms.
-_PROGRESS_FLUSH_INTERVAL_SECONDS = 0.5
-_PROGRESS_FLUSH_MAX_CHARS = 2048
+_SQLITE_LOCK_RETRY_DELAYS = SQLITE_LOCK_RETRY_DELAYS
+# Commit before delivery, with a short latency window. Keep the checkpoint
+# size for burst coalescing; SSE frame size is independent of DB write size.
+_PROGRESS_FLUSH_INTERVAL_SECONDS = 0.035
+_PROGRESS_FLUSH_MAX_CHARS = 128
+_SSE_TEXT_MAX_CHARS = 32
 WEB_SEARCH_MODE_AUTO = "auto"
 WEB_SEARCH_MODE_PROVIDER_HOSTED = "provider_hosted"
 WEB_SEARCH_MODE_APP_SEARCH = "app_search"
@@ -79,25 +93,8 @@ _WEB_SEARCH_MODES = {
     WEB_SEARCH_MODE_TAVILY,
     WEB_SEARCH_MODE_LOCAL_FALLBACK,
 }
-_DEFAULT_GROK_SEARCH_PROVIDER_NAME = "openai-grok"
-_URL_PATTERN = re.compile(r"https?://[^\s<>()\"']+")
-
-
-# Correction markers that suggest the user made a mistake
-_CORRECTION_MARKERS = [
-    # 中文纠正标识
-    "不正确", "不对", "错了", "纠正", "更正", "准确地说", "应该是",
-    "正确的是", "其实", "不太准确", "需要注意", "请注意",
-    "让我纠正", "让我重新解释", "这里有个误解",
-    "常见误解", "常见错误", "不完全正确",
-    "有一点偏差", "不够准确", "并非如此",
-    "事实上", "实际上", "严格来说",
-    # 英文纠正标识
-    "not correct", "actually", "incorrect", "wrong",
-    "misconception", "let me correct", "let me clarify",
-    "that's not quite", "not exactly", "not quite right",
-    "common mistake", "be careful", "important to note",
-]
+_CORRECTION_MARKERS = CORRECTION_MARKERS
+_is_sqlite_database_locked = is_sqlite_database_locked
 
 
 async def _detect_and_create_wrong_questions(
@@ -110,89 +107,19 @@ async def _detect_and_create_wrong_questions(
     turn_id: str,
 ) -> None:
     """After a completed reply, propose evidence-backed mistakes for confirmation."""
-    # Asking a question does not demonstrate a misconception. Only the user's
-    # own declarative answers can become candidate wrong questions.
-    cleaned_user = " ".join((user_msg or "").split())
-    if not cleaned_user or cleaned_user.endswith(("?", "？")):
-        return
-    if not any(marker in (ai_reply or "").lower() for marker in _CORRECTION_MARKERS):
-        return
-
-    from app.services.behavior_evidence_service import resolve_analysis_time_zone
-    from app.services.coach_time_service import current_time_line
-    zone, origin = await resolve_analysis_time_zone(db, user_id)
-    time_line = current_time_line(zone, unknown_time_zone=(origin != 'coach_preference'))
-    prompt = (
-        "你是错题检测器。只判断用户自己陈述的观点或给出的答案是否有知识性错误。"
-        "用户只是在提问不算错误；AI 自己的更正、补充和 AI 前面的错误也不算。"
-        "每条结果必须提供 evidence，逐字摘自本次【用户消息】里出错的说法。"
-        "只输出最多2条的 JSON 数组：\n"
-        '[{"content":"错误的问题/概念","answer":"正确答案","explanation":"错误原因","evidence":"用户原话"}]\n'
-        "找不到用户自己的明确错误就输出 []；不要解释。\n"
-        + time_line + "\n"
-        + wrap_untrusted_context(
-            "待检测对话",
-            f"用户消息：{user_msg[:500]}\nAI回复：{ai_reply[:800]}",
-            source="chat_turn",
-        )
+    await detect_and_create_wrong_questions(
+        user_msg,
+        ai_reply,
+        conversation_id,
+        db,
+        user_id,
+        turn_id=turn_id,
+        create_provider_fn=AIProviderFactory.create_provider,
     )
-    try:
-        from app.ai.factory import AIProviderFactory
-        import re as _re
-        from app.services.coach_drafts import create_action_draft
-        from app.services.notification_service import record_notification
-
-        provider = await AIProviderFactory.create_provider(
-            db=db, scenario="wrong_detect", user_id=user_id)
-        raw = await provider.chat(
-            messages=[{"role": "user", "content": prompt}],
-            system_prompt="你是错题检测器。"+time_line+"\n只输出 JSON 数组。\n" + language_instruction(await user_locale(db, user_id)),
-            temperature=0.1,
-        )
-        reply = (raw or "").strip()
-        if reply.startswith("###"):
-            return
-        if reply.startswith("```"):
-            reply = _re.sub(r"^```(?:json)?", "", reply, flags=_re.IGNORECASE).strip()
-            if reply.endswith("```"):
-                reply = reply[:-3].strip()
-        items = json.loads(reply)
-        if not isinstance(items, list):
-            return
-        accepted = 0
-        for item in items[:2]:
-            if not isinstance(item, dict):
-                continue
-            evidence = " ".join(str(item.get("evidence") or "").split())
-            if len(evidence) < 4 or evidence not in cleaned_user:
-                continue
-            content = str(item.get("content") or "").strip()
-            if not content:
-                continue
-            draft = await create_action_draft(
-                user_id, conversation_id, turn_id, f"auto_wrong:{accepted}",
-                "add_wrong_question", {
-                    "content": content,
-                    "answer": str(item.get("answer") or ""),
-                    "explanation": str(item.get("explanation") or ""),
-                })
-            if draft.get("status") == "pending":
-                accepted += 1
-        if accepted:
-            locale = await user_locale(db, user_id)
-            await record_notification(
-                db, user_id, kind="wrong_question",
-                title=t("教练发现了可能的错题，等你确认", locale),
-                body=t("确认后才会收入错题本；说得不对就点「忽略」。", locale),
-                route=f"/conversations/{conversation_id}", action_label=t("去确认", locale),
-                dedupe_key=f"auto_wrong:{conversation_id}:{turn_id}",
-            )
-            await db.flush()
-    except Exception as exc:
-        logger.warning("错题候选检测失败: %s", safe_exception_summary(exc))
 
 
 router = APIRouter()
+from app.ai.base import close_provider_safely
 
 
 @router.get('/tool-support')
@@ -201,6 +128,7 @@ async def coach_tool_support(
     db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user),
 ):
     """Only provider metadata, not credentials, is returned."""
+    provider = None
     try:
         from app.ai.tool_compat import tool_available
         provider = await AIProviderFactory.create_provider(
@@ -212,6 +140,32 @@ async def coach_tool_support(
         return {'supports_tools': supported}
     except Exception:
         return {'supports_tools': False}
+    finally:
+        await close_provider_safely(provider)
+
+
+class SteerTurnRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=4000)
+    conversation_id: Optional[int] = None
+
+
+@router.post('/turns/{turn_id}/steer')
+async def steer_chat_turn(
+    turn_id: UUID,
+    body: SteerTurnRequest,
+    current_user: User = Depends(get_current_user),
+):
+    """Inject a mid-loop steering correction into an active owner-scoped turn."""
+    clean = body.message.strip()
+    if not clean:
+        raise HTTPException(status_code=400, detail="纠偏消息不能为空")
+    from app.services.turn_steering import try_steer_active_turn
+    return try_steer_active_turn(
+        str(turn_id),
+        user_id=int(current_user.id),
+        message=clean,
+        conversation_id=body.conversation_id,
+    )
 
 
 class ActionDraftDecision(BaseModel):
@@ -241,16 +195,6 @@ async def dismiss_chat_action_draft(
 BASE_SYSTEM_PROMPT = (
     "你是一个专业的学习助手，帮助用户理解和掌握各种学科知识。"
     "请清晰、简洁地回答问题。如果涉及公式或代码，请使用 Markdown 格式。"
-)
-
-COACH_SYSTEM_PROMPT = (
-    "【内嵌学习教练策略】\n"
-    "你是一位学习教练，但不要把苏格拉底式提问或费曼学习法做成孤立模式。\n"
-    "1. 普通事实性问题：先给清晰简洁的答案，再视情况给 1 个启发问题。\n"
-    "2. 概念理解、推理、知识关联或用户明显困惑时：用苏格拉底式追问帮助用户说出自己的理解。\n"
-    "3. 每日复盘、总结、学习结束时：使用费曼技巧，引导用户用自己的话讲给初学者听。\n"
-    "4. 用户卡住时先给渐进式提示，不要直接替用户完成全部思考。\n"
-    "5. 每次最多追问 1-2 个关键问题，避免打断学习节奏。\n"
 )
 
 MAX_TOTAL_CHARS = 30000
@@ -328,8 +272,10 @@ async def _load_materials(ids: List[int], db: AsyncSession, user_id: int) -> Lis
     out = []
     for mid in ids:
         m = mat_map.get(mid)
-        if m and m.content:
-            out.append({"id": m.id, "title": m.title, "content": m.content})
+        if m and (m.content or m.content_status == "image" or
+                  (m.file_type or "").lower() in {"png", "jpg", "jpeg", "gif", "webp", "svg"}):
+            out.append({"id": m.id, "title": m.title, "content": m.content or "",
+                        "file_type": m.file_type, "content_status": m.content_status})
     return out
 
 
@@ -340,6 +286,7 @@ async def _build_system_prompt_with_rag(
     user_id: int,
     *,
     context_builder: ContextBuilder | None = None,
+    material_pages: dict[int, list[int]] | None = None,
 ) -> str:
     """构建 RAG 感知的系统提示词。
 
@@ -347,12 +294,29 @@ async def _build_system_prompt_with_rag(
     大资料使用 RAG 语义检索 top-k chunk。
     如果 RAG 不可用，回退到全文截断注入。
     """
+    from app.utils.file_extract import extract_page_numbers
+
     if not material_ids:
         return BASE_SYSTEM_PROMPT
 
     materials_data = await _load_materials(material_ids, db, user_id=user_id)
     if not materials_data:
         return BASE_SYSTEM_PROMPT
+
+    def record_pages(mat_id: Any, text: str | None) -> None:
+        if material_pages is None or mat_id is None:
+            return
+        pages = extract_page_numbers(text, limit=5)
+        if not pages:
+            return
+        try:
+            key = int(mat_id)
+        except (TypeError, ValueError):
+            return
+        bucket = material_pages.setdefault(key, [])
+        for p in pages:
+            if p not in bucket and len(bucket) < 5:
+                bucket.append(p)
 
     threshold = settings.SMALL_MATERIAL_THRESHOLD
 
@@ -368,13 +332,23 @@ async def _build_system_prompt_with_rag(
                 break
             excerpt = mat["content"][:min(remaining, 5000)]
             remaining -= len(excerpt)
+            record_pages(mat["id"], excerpt)
             builder.add(f"material:{mat['id']}", "material", {"title": mat["title"],
-                "text": excerpt, "truncated": len(excerpt) < len(mat["content"]),
+                "text": rewrite_material_image_links(int(mat["id"]), excerpt),
+                "truncated": len(excerpt) < len(mat["content"]),
                 "retrieval_mode": "fallback_excerpt"}, priority=85, truncatable=True)
 
     # 小资料：全文注入，但明确标记为不可信资料上下文，防止资料内 prompt injection 越权。
     for i, mat in enumerate(small_materials):
-        builder.add(f"material:{mat['id']}", "material", {"title": mat["title"], "text": mat["content"]},
+        record_pages(mat["id"], mat["content"])
+        text = rewrite_material_image_links(int(mat["id"]), mat["content"])
+        if not text and (mat.get("content_status") == "image" or
+                         (mat.get("file_type") or "").lower() in {"png", "jpg", "jpeg", "gif", "webp", "svg"}):
+            text = (f"资料标题：{mat['title']}\n类型：图片资料\n"
+                    f"原图链接：/api/materials/{mat['id']}/file\n"
+                    f"提示：可调用 inspect_material_image(material_id={mat['id']}) 查看图片内容，"
+                    "或直接用 Markdown 引用该链接讲解。")
+        builder.add(f"material:{mat['id']}", "material", {"title": mat["title"], "text": text},
             priority=85, truncatable=True)
 
     # 大资料：RAG 检索
@@ -393,6 +367,11 @@ async def _build_system_prompt_with_rag(
             chunks = [hit.to_material_chunk() for hit in material_hits]
             if chunks:
                 for index, chunk in enumerate(chunks):
+                    chunk = dict(chunk)
+                    record_pages(chunk.get("material_id"), chunk.get("text"))
+                    if chunk.get("material_id") is not None:
+                        chunk["text"] = rewrite_material_image_links(
+                            int(chunk["material_id"]), chunk.get("text") or "")
                     source = chunk.get("chunk_id") or f"material:{chunk.get('material_id')}#chunk:{chunk.get('chunk_index', index)}"
                     builder.add(source, "material", chunk, version=chunk.get("source_version"), priority=85)
             else:
@@ -406,36 +385,46 @@ async def _build_system_prompt_with_rag(
         # RAG 未启用，回退
         add_fallback()
 
-    return BASE_SYSTEM_PROMPT + ("\n" + builder.build().render() if context_builder is None else "")
-
-
-def _fallback_large_materials(materials: List[dict]) -> str:
-    """大资料回退：截断注入。"""
-    remaining = MAX_TOTAL_CHARS
-    parts = []
-    truncated = False
-
-    for mat in materials:
-        if remaining <= 0:
-            truncated = True
+    # A small bounded inventory also exposes PDF figures and companion images
+    # outside the retrieved excerpt. Discovery verifies files and ownership.
+    image_budget = 12
+    visible_material_text = "\n".join(
+        str(item.content.get("text", "")) for item in builder.items
+        if item.kind == "material" and isinstance(item.content, dict))
+    for mat in materials_data:
+        if image_budget <= 0:
             break
-        content = mat["content"]
-        if len(content) > remaining:
-            content = content[:remaining]
-            truncated = True
-        remaining -= len(content)
-        parts.append(wrap_untrusted_context(f"资料截断：{mat['title']}", content, source=f"material:{mat.get('id')}"))
+        if not mat["content"]:
+            continue
+        try:
+            images = (await list_material_images(
+                db, user_id=user_id, material_id=int(mat["id"]), include_dimensions=False))[:6]
+        except Exception as exc:
+            logger.debug("Optional material image inventory unavailable: %s", safe_exception_summary(exc))
+            continue
+        images = [item for item in images if item["url"] not in visible_material_text][:image_budget]
+        if images:
+            inventory = "可用原图清单：\n" + "\n".join(
+                f"- {item.get('alt') or item.get('filename') or '配图'} -> {item['url']} "
+                f"(material_id={mat['id']}, asset_path={item['asset_path']})"
+                for item in images)
+            builder.add(f"material:{mat['id']}:images", "material",
+                        {"title": mat["title"], "text": inventory}, priority=85, truncatable=True)
+            image_budget -= len(images)
 
-    text = "".join(parts)
-    if truncated:
-        text += "（注意：资料内容较长，以上仅为部分内容）\n"
-    text += "--- 资料内容结束 ---\n"
-    return text
+    page_hint = ""
+    if material_pages and any(material_pages.values()):
+        page_hint = "\n资料片段中若包含 [第 N 页] 页码标记，引用具体内容时可用 [P.N] 标注出处页码，方便用户核对原文。"
+
+    from app.services.material_image_prompt import MATERIAL_IMAGE_REFERENCE_RULE
+
+    return (BASE_SYSTEM_PROMPT + page_hint + "\n" + MATERIAL_IMAGE_REFERENCE_RULE
+            + ("\n" + builder.build().render() if context_builder is None else ""))
 
 
 async def _get_material_briefs(ids: List[int], db: AsyncSession, user_id: int) -> List[dict]:
     """返回当前用户资料简要信息，供前端展示自动命中的资料标签。"""
-    if not ids:
+    if not ids or not hasattr(db, "execute"):
         return []
 
     result = await db.execute(
@@ -461,6 +450,9 @@ async def _resolve_materials_and_build_prompt(
     chat_mode: str = "normal",
     context_builder: ContextBuilder | None = None,
     browser_time_zone: str | None = None,
+    learning_task_id: int | None = None,
+    selected_skill: dict | None = None,
+    include_practice_tools: bool = True,
 ) -> tuple[str, List[dict], List[dict]]:
     """解析资料 ID 并构建系统提示词
 
@@ -525,7 +517,20 @@ async def _resolve_materials_and_build_prompt(
     # 构建 RAG 感知的系统提示
     shared_context = context_builder is not None
     context_builder = context_builder if context_builder is not None else ContextBuilder()
-    system_prompt = await _build_system_prompt_with_rag(message, all_ids, db, user_id=user_id, context_builder=context_builder)
+    material_pages: dict[int, list[int]] = {}
+    system_prompt = await _build_system_prompt_with_rag(
+        message, all_ids, db, user_id=user_id,
+        context_builder=context_builder, material_pages=material_pages,
+    )
+    if manual_ids:
+        existing_brief_ids = {item["id"] for item in detected} | {item["id"] for item in auto_selected}
+        missing_manual = [mid for mid in manual_ids if mid not in existing_brief_ids]
+        if missing_manual:
+            auto_selected.extend(await _get_material_briefs(missing_manual, db, user_id=user_id))
+    for item in detected + auto_selected:
+        pages = material_pages.get(int(item["id"]))
+        if pages:
+            item["pages"] = pages
 
     # 根据 chat_mode 注入对应的用户自定义或默认 prompt
     try:
@@ -543,11 +548,17 @@ async def _resolve_materials_and_build_prompt(
             system_prompt = mode_prompt + "\n" + system_prompt
     except Exception as _mpe:
         logger.warning("模式 prompt 注入失败: %s", safe_exception_summary(_mpe))
-        # fallback 到原来的 coach 逻辑
-        if chat_mode == "coach":
-            system_prompt = COACH_SYSTEM_PROMPT + "\n" + system_prompt
 
     # 记忆和摘要
+    if chat_mode in ("normal", "coach"):
+        try:
+            from app.services.coach_action_service import silent_prep_context
+            async with db.begin_nested():
+                silent_context = await silent_prep_context(db, user_id)
+            if silent_context:
+                context_builder.add("coach:silent_prep", "state", silent_context, priority=62)
+        except Exception as exc:
+            logger.warning("静默备课上下文不可用 error_type=%s", type(exc).__name__)
     try:
         if conversation_id:
             summary = await get_conversation_summary_text(
@@ -560,6 +571,16 @@ async def _resolve_materials_and_build_prompt(
     from app.services.coach_persona_service import COACH_SAFETY_RULES
     teaching = COACH_SYSTEM_PROMPT if chat_mode in ("normal", "coach") else ""
     system_prompt = COACH_SAFETY_RULES + "\n" + teaching + "\n" + system_prompt
+    if teaching and project_id is None:
+        try:
+            async with db.begin_nested():
+                session_context = await build_learning_session_context(
+                    db, user_id, task_id=learning_task_id, topic=message, skill=selected_skill,
+                )
+            context_builder.add("learning_session:shared", "state", session_context,
+                                version=session_context["context_version"], priority=86)
+        except Exception as exc:
+            logger.warning("学习会话上下文暂不可用 error_type=%s", type(exc).__name__)
 
     # 项目默认指令
     if conversation_id:
@@ -608,6 +629,7 @@ async def _resolve_materials_and_build_prompt(
 
     try:
         request = await request_for_user(db, user_id, message, material_ids=all_ids,
+                                         target_scope={"task_id": learning_task_id} if learning_task_id else None,
                                          browser_time_zone=browser_time_zone)
         from dataclasses import replace
         request = replace(request, conversation_id=conversation_id)
@@ -615,42 +637,25 @@ async def _resolve_materials_and_build_prompt(
     except Exception as exc:
         logger.warning("阶段性理解上下文暂不可用: %s", safe_exception_summary(exc))
 
-    bundle = context_builder.build()
     if not shared_context:
+        bundle = context_builder.build()
         system_prompt += "\n\n" + bundle.render()
-    logger.info("context assembled policy=%s tokens=%s selected=%s", bundle.diagnostics["policy_version"],
-        bundle.diagnostics["estimated_tokens"], len(bundle.items))
+        logger.info("context assembled policy=%s tokens=%s selected=%s", bundle.diagnostics["policy_version"],
+            bundle.diagnostics["estimated_tokens"], len(bundle.items))
     # One F8 entry point covers defaults, custom prompts, streaming and sync.
-    from app.services.coach_answer_feedback import COACH_PRACTICE_INSTRUCTIONS
-    system_prompt += "\n" + COACH_PRACTICE_INSTRUCTIONS
+    from app.services.coach_answer_feedback import (
+        COACH_PRACTICE_INSTRUCTIONS,
+        COACH_PRACTICE_INSTRUCTIONS_NO_TOOLS,
+    )
+    system_prompt += "\n" + (
+        COACH_PRACTICE_INSTRUCTIONS if include_practice_tools
+        else COACH_PRACTICE_INSTRUCTIONS_NO_TOOLS
+    )
     if not shared_context:
         from app.services.coach_persona_service import build_coach_persona_prompt
         system_prompt += await build_coach_persona_prompt(db, user_id,
             locale=await user_locale(db, user_id), chat_mode=chat_mode)
     return system_prompt, detected, auto_selected
-
-
-async def _get_project_material_ids(conversation_id: int, db: AsyncSession, user_id: int) -> List[int]:
-    """获取对话所属项目绑定的资料 ID 列表。"""
-    conv_result = await db.execute(
-        select(ChatConversation).where(
-            ChatConversation.id == conversation_id,
-            ChatConversation.user_id == user_id,
-        )
-    )
-    conv = conv_result.scalar_one_or_none()
-    if not conv or not conv.project_id:
-        return []
-
-    assoc_result = await db.execute(
-        select(ChatProjectMaterial.material_id)
-        .join(Material, ChatProjectMaterial.material_id == Material.id)
-        .where(
-            ChatProjectMaterial.project_id == conv.project_id,
-            Material.user_id == user_id,
-        )
-    )
-    return [row[0] for row in assoc_result.all()]
 
 
 async def _get_recent_material_ids(
@@ -663,7 +668,8 @@ async def _get_recent_material_ids(
     """获取最近上传的资料 ID（仅含有内容的资料）。"""
     query = (
         select(Material.id)
-        .where(Material.content.is_not(None), Material.user_id == user_id)
+        .where(or_(Material.content.is_not(None), Material.content_status == "image"),
+               Material.user_id == user_id)
     )
     if project_id is not None:
         query = query.join(
@@ -683,6 +689,10 @@ class ChatMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
+    # Only the owner-scoped recovery endpoint can set this private field.
+    # It cannot be supplied in a normal /api/chat/send JSON payload.
+    _resume_source_turn_id: str | None = PrivateAttr(default=None)
+    _resume_context_prompt: str | None = PrivateAttr(default=None)
     turn_id: UUID = Field(default_factory=uuid4)
     message: str
     history: Optional[List[ChatMessage]] = None
@@ -692,11 +702,14 @@ class ChatRequest(BaseModel):
     study_session_id: Optional[int] = None
     image_data: Optional[List[str]] = None
     chat_mode: Optional[str] = "normal"  # "normal" | "coach"
+    skill_id: Optional[str] = Field(default=None, max_length=64)
     provider_name: Optional[str] = None
     model: Optional[str] = None
-    web_search_enabled: bool = False
+    web_search_enabled: Optional[bool] = None
+    reasoning_effort: Optional[Literal["low", "medium", "high", "xhigh", "max"]] = None
     web_search_mode: str = WEB_SEARCH_MODE_AUTO
     web_search_provider_name: Optional[str] = None
+    steer_redirect: bool = False
 
 
 _IMAGE_SIGNATURES = (
@@ -727,21 +740,24 @@ def _image_data_url(image: str) -> str:
     return f"data:{media_type};base64,{payload}"
 
 
-def _is_sqlite_database_locked(exc: Exception) -> bool:
-    if isinstance(exc, OperationalError) and "database is locked" in str(exc).lower():
-        return True
-    return "sqlite3.operationalerror" in str(exc).lower() and "database is locked" in str(exc).lower()
-
-
 async def _persist_streamed_chat_turn_once(
     *,
     body: ChatRequest,
     full_reply: str,
     user_id: int,
     sessionmaker,
+    timeline: list[dict] | None = None,
+    consulted: dict | None = None,
 ) -> None:
-    await save_chat_progress(body=body, user_id=user_id, content=full_reply,
-                             status="completed", sessionmaker=sessionmaker)
+    await persist_streamed_chat_turn_once(
+        body=body,
+        full_reply=full_reply,
+        user_id=user_id,
+        sessionmaker=sessionmaker,
+        timeline=timeline,
+        consulted=consulted,
+        save_progress_fn=save_chat_progress,
+    )
 
 
 async def _persist_streamed_chat_turn(
@@ -750,68 +766,20 @@ async def _persist_streamed_chat_turn(
     full_reply: str,
     user_id: int,
     sessionmaker=None,
+    timeline: list[dict] | None = None,
+    consulted: dict | None = None,
 ) -> Optional[asyncio.Task]:
-    """Persist the recoverable part of a streamed chat turn before SSE success.
-
-    Post-turn enrichment is detached from the stream and returned as a task:
-    the client gets ``[DONE]`` without waiting for extra model calls, and a
-    disconnect after the core save can no longer cancel memory extraction.
-    """
-    if not (body.conversation_id or body.study_session_id):
-        return None
-
-    if sessionmaker is None:
-        from app.database import async_session_maker
-        sessionmaker = async_session_maker
-
-    for attempt, delay in enumerate((0, *_SQLITE_LOCK_RETRY_DELAYS), start=1):
-        if delay:
-            await asyncio.sleep(delay)
-        try:
-            await _persist_streamed_chat_turn_once(
-                body=body,
-                full_reply=full_reply,
-                user_id=user_id,
-                sessionmaker=sessionmaker,
-            )
-            break
-        except Exception as exc:
-            if _is_sqlite_database_locked(exc) and attempt <= len(_SQLITE_LOCK_RETRY_DELAYS):
-                logger.warning(
-                    "流式对话核心消息保存遇到 SQLite 写锁，准备重试: attempt=%s conversation_id=%s study_session_id=%s user_id=%s",
-                    attempt,
-                    body.conversation_id,
-                    body.study_session_id,
-                    user_id,
-                )
-                continue
-            logger.warning(
-                "流式对话核心消息保存失败: conversation_id=%s study_session_id=%s user_id=%s err=%s",
-                body.conversation_id,
-                body.study_session_id,
-                user_id,
-                safe_exception_summary(exc),
-            )
-            raise
-
-    if not body.conversation_id:
-        return None
-
-    # Capture plain values only: the request body may hold base64 images.
-    conversation_id = int(body.conversation_id)
-    message = body.message
-    chat_mode = body.chat_mode or "normal"
-    return chat_turn_enrichment_runner.submit(
-        ("conversation", int(user_id), conversation_id),
-        lambda: _enrich_streamed_chat_turn(
-            conversation_id=conversation_id,
-            message=message,
-            full_reply=full_reply,
-            chat_mode=chat_mode,
-            turn_id=str(body.turn_id),
-            user_id=int(user_id),
-            sessionmaker=sessionmaker,
-        ),
+    """Persist the recoverable part of a streamed chat turn before SSE success."""
+    return await persist_streamed_chat_turn(
+        body=body,
+        full_reply=full_reply,
+        user_id=user_id,
+        sessionmaker=sessionmaker,
+        timeline=timeline,
+        consulted=consulted,
+        persist_once_fn=_persist_streamed_chat_turn_once,
+        sleep_fn=asyncio.sleep,
+        enrich_fn=_enrich_streamed_chat_turn,
     )
 
 
@@ -826,129 +794,39 @@ async def _enrich_streamed_chat_turn(
     sessionmaker,
 ) -> None:
     """Best-effort summary, memory, reflection, mistake and event enrichment."""
-    async with sessionmaker() as enrich_db:
-        try:
-            try:
-                from app.services.conversation_digest_service import run_conversation_digest
-                await run_conversation_digest(enrich_db, user_id, conversation_id)
-                await enrich_db.commit()
-            except Exception as e:
-                await enrich_db.rollback()
-                logger.warning('对话摘要合并任务失败: %s', safe_exception_summary(e))
-
-            try:
-                from app.services.coach_chat_store import proactive_compact_conversation
-                await proactive_compact_conversation(enrich_db, user_id, conversation_id)
-                await enrich_db.commit()
-            except Exception as e:
-                await enrich_db.rollback()
-                logger.warning('后台上下文预整理失败: %s', safe_exception_summary(e))
-
-            try:
-                await _detect_and_create_wrong_questions(
-                    message,
-                    full_reply,
-                    conversation_id,
-                    enrich_db,
-                    user_id=user_id,
-                    turn_id=turn_id,
-                )
-                await enrich_db.commit()
-            except Exception as e:
-                await enrich_db.rollback()
-                logger.warning("错题自动检测失败: %s", safe_exception_summary(e))
-
-            try:
-                from app.services.event_tracker import EventTracker as _ET
-                from app.models.learning_event import EventType as _EVT
-                _tracker = _ET(enrich_db, user_id=user_id)
-                await _tracker.track(
-                    event_type=_EVT.AI_QUESTION_ASKED,
-                    event_data={
-                        "conversation_id": conversation_id,
-                        "message_len": len(message),
-                        "reply_len": len(full_reply),
-                        "chat_mode": chat_mode,
-                    },
-                    session_id=str(conversation_id),
-                )
-                await enrich_db.commit()
-            except Exception as e:
-                await enrich_db.rollback()
-                logger.warning("学习事件追踪失败: %s", safe_exception_summary(e))
-        except Exception as exc:
-            await enrich_db.rollback()
-            logger.warning(
-                "流式对话后处理失败，但核心消息已保存: conversation_id=%s user_id=%s err=%s",
-                conversation_id,
-                user_id,
-                safe_exception_summary(exc),
-            )
-
-
-
-
-def _is_ai_configuration_error(exc: Exception) -> bool:
-    text = str(exc)
-    return ("API Key 未配置" in text or "不支持的 AI 提供商" in text
-            or "请先在 AI 设置中选择模型" in text
-            or "请先在 AI 设置中配置自己的提供商" in text
-            or "已禁用" in text)
-
-
-def _ai_configuration_error(exc: Exception) -> HTTPException:
-    safe_error = format_ai_provider_error(exc)
-    return HTTPException(
-        status_code=400,
-        detail={
-            "code": "AI_PROVIDER_NOT_CONFIGURED",
-            "message": (
-                f"AI 提供商未配置或不可用：{safe_error}。"
-                "需要先连接 AI。请在设置中填写 API Key 并选择模型。"
-            ),
-        },
+    await enrich_streamed_chat_turn(
+        conversation_id=conversation_id,
+        message=message,
+        full_reply=full_reply,
+        chat_mode=chat_mode,
+        turn_id=turn_id,
+        user_id=user_id,
+        sessionmaker=sessionmaker,
+        detect_wrong_questions_fn=_detect_and_create_wrong_questions,
     )
 
 
-def _format_web_search_context(results: list[WebSearchResult]) -> str:
-    lines: list[str] = []
-    for index, item in enumerate(results, start=1):
-        provider = getattr(item, "source_provider", "local")
-        domain = getattr(item, "source_domain", None)
-        credibility = getattr(item, "credibility_score", None)
-        merged = getattr(item, "merged_from_providers", None) or []
-        source_bits = [f"搜索来源: {provider}"]
-        if domain:
-            source_bits.append(f"域名: {domain}")
-        if credibility is not None:
-            source_bits.append(f"可信度: {credibility:.2f}")
-        if len(merged) > 1:
-            source_bits.append(f"合并来源: {', '.join(merged)}")
-        lines.append(
-            "\n".join(
-                [
-                    f"[{index}] {item.title}",
-                    f"URL: {item.url}",
-                    f"摘要: {item.snippet or '无摘要'}",
-                    *source_bits,
-                ]
-            )
-        )
-    return "\n\n".join(lines)
-
-
-def _is_hosted_web_search_unsupported(exc: Exception) -> bool:
-    text = str(exc).lower()
-    return (
-        "当前供应商不支持 openai 内置联网搜索" in text
-        or "当前供应商不支持工具调用联网搜索" in text
-        or ("does not support" in text and "web_search" in text)
-        or ("unsupported" in text and "web_search" in text)
-        or ("unsupported" in text and "tool" in text)
-        or ("tool_choice" in text and "no tools were specified" in text)
-        or ("tool choice" in text and "no tools were specified" in text)
-        or ("不支持" in text and "工具" in text)
-    )
+def _chat_provider_error(
+    exc: Exception,
+    *,
+    creating: bool = False,
+    provider_name: Optional[str] = None,
+    model: Optional[str] = None,
+) -> HTTPException:
+    failure = classify_ai_failure(exc)
+    detail = failure.metadata()
+    if creating and failure.configuration:
+        detail["code"] = "AI_PROVIDER_NOT_CONFIGURED"
+        status_code = 400
+    else:
+        status_code = 500
+    if provider_name:
+        detail["provider_name"] = provider_name
+    if model:
+        detail["model"] = model
+    prefix = "无法创建 AI 提供商" if creating else "AI 回复失败"
+    detail["message"] = f"{prefix}：{failure.message}"
+    return HTTPException(status_code=status_code, detail=detail)
 
 
 def _message_text_for_token_budget(message: dict) -> str:
@@ -978,21 +856,6 @@ def _starting_with_user(messages: list[dict]) -> list[dict]:
     """Providers such as Anthropic require the conversation to open with a user turn."""
     start = next((index for index, message in enumerate(messages) if message.get("role") == "user"), len(messages))
     return messages[start:]
-
-
-def _history_messages(history: Optional[List[ChatMessage]]) -> list[dict]:
-    """Prior turns that are safe to resend to any provider.
-
-    A failed turn is stored as an empty interrupted reply. Resending it makes
-    Anthropic reject every later turn of the conversation, so only non-empty
-    user/assistant messages are kept.
-    """
-    messages = [
-        {"role": msg.role, "content": msg.content}
-        for msg in history or []
-        if msg.role in {"user", "assistant"} and (msg.content or "").strip()
-    ]
-    return _starting_with_user(messages)
 
 
 async def _coach_current_time_line(db: AsyncSession, user_id: int, request: Request) -> str:
@@ -1068,13 +931,14 @@ def _lower_chat_context_from_error(provider, messages: list[dict], system_prompt
 
 
 async def _stream_chat_with_context_retry(stream_method, provider, messages,
-                                          system_prompt, temperature):
+                                          system_prompt, temperature, reasoning_effort=None):
     current = messages
     for attempt in range(2):
         emitted = False
         try:
             async for part in stream_method(messages=current, system_prompt=system_prompt,
-                                            temperature=temperature):
+                                            temperature=temperature,
+                                            **({"reasoning_effort": reasoning_effort} if reasoning_effort is not None else {})):
                 emitted = True
                 yield part
             return
@@ -1115,259 +979,6 @@ def _normalize_web_search_mode(raw: Optional[str]) -> str:
     return mode
 
 
-def _extract_urls(text: str) -> list[str]:
-    seen: set[str] = set()
-    urls: list[str] = []
-    for match in _URL_PATTERN.findall(text or ""):
-        url = match.rstrip(".,);]}>\"'")
-        if not url.startswith(("http://", "https://")):
-            continue
-        key = url.rstrip("/")
-        if key in seen:
-            continue
-        seen.add(key)
-        urls.append(url)
-    return urls
-
-
-def _strip_markdown_fences(text: str) -> str:
-    cleaned = (text or "").strip()
-    if not cleaned.startswith("```"):
-        return cleaned
-    lines = cleaned.splitlines()
-    if lines and lines[0].startswith("```"):
-        lines = lines[1:]
-    if lines and lines[-1].startswith("```"):
-        lines = lines[:-1]
-    return "\n".join(lines).strip()
-
-
-def _parse_search_summary_payload(raw_text: str) -> tuple[str, list[dict]]:
-    cleaned = _strip_markdown_fences(raw_text)
-    candidates = [cleaned]
-    start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start != -1 and end > start:
-        candidates.append(cleaned[start : end + 1])
-
-    for candidate in candidates:
-        try:
-            data = json.loads(candidate)
-        except Exception:
-            continue
-        if not isinstance(data, dict):
-            continue
-
-        summary = str(
-            data.get("summary")
-            or data.get("answer")
-            or data.get("content")
-            or ""
-        ).strip()
-        sources_raw = data.get("sources") or data.get("results") or []
-        results: list[dict] = []
-        for item in sources_raw:
-            if not isinstance(item, dict):
-                continue
-            url = str(item.get("url") or "").strip()
-            if not url.startswith(("http://", "https://")):
-                continue
-            results.append(
-                {
-                    "title": str(item.get("title") or url).strip(),
-                    "url": url,
-                    "snippet": str(item.get("snippet") or "").strip(),
-                }
-            )
-        if summary or results:
-            return summary, results[:5]
-
-    urls = _extract_urls(cleaned)
-    fallback_results = [
-        {"title": url, "url": url, "snippet": ""}
-        for url in urls[:5]
-    ]
-    return cleaned, fallback_results
-
-
-async def _collect_stream_text(stream: AsyncIterator[str], *, max_chars: int = 16000) -> str:
-    parts: list[str] = []
-    total = 0
-    async for chunk in stream:
-        text = str(chunk)
-        if not text:
-            continue
-        parts.append(text)
-        total += len(text)
-        if total >= max_chars:
-            break
-    return "".join(parts)
-
-
-async def _build_provider_search_summary_prompt(
-    *,
-    query: str,
-    db: AsyncSession,
-    user_id: int,
-    provider_name: Optional[str] = None,
-) -> tuple[str, list[dict]]:
-    search_provider_name = (provider_name or _DEFAULT_GROK_SEARCH_PROVIDER_NAME).strip()
-    search_provider = await AIProviderFactory.create_provider(
-        provider_name=search_provider_name,
-        db=db,
-        scenario="chat_main",
-        user_id=user_id,
-    )
-
-    if not search_provider.supports_web_search():
-        raise ValueError("选定的搜索提供商不支持联网搜索。")
-
-    stream_method = getattr(search_provider, "chat_stream_with_web_search", None)
-    if not callable(stream_method):
-        raise ValueError("选定的搜索提供商不支持联网搜索。")
-
-    summary_instruction = (
-        "你是一名联网研究助手。请先搜索网页，再输出严格 JSON 对象，不要使用 Markdown 代码块。"
-        '格式必须是 {"summary":"...","sources":[{"title":"...","url":"...","snippet":"..."}]}。'
-        "summary 请简洁总结；sources 保留 2-5 个最重要来源；url 必须是绝对链接。"
-    )
-    summary_instruction += "\n" + language_instruction(await user_locale(db, user_id))
-    raw_summary = await _collect_stream_text(
-        stream_method(
-            messages=[{"role": "user", "content": query}],
-            system_prompt=summary_instruction,
-            temperature=0.1,
-        )
-    )
-    summary, results = _parse_search_summary_payload(raw_summary)
-    if not summary and not results:
-        raise ValueError("搜索提供商没有返回可用搜索结果。")
-
-    payload_parts: list[str] = []
-    if summary:
-        payload_parts.append(f"搜索总结:\n{summary}")
-    if results:
-        payload_parts.append(
-            "来源链接:\n"
-            + _format_web_search_context(
-                [WebSearchResult(**item) for item in results]
-            )
-        )
-    wrapped = wrap_untrusted_context(
-        "联网搜索结果（专用搜索提供商总结）",
-        "\n\n".join(payload_parts),
-        source=f"search_provider:{search_provider_name}",
-        max_chars=8000,
-    )
-    prompt = (
-        "\n\n用户开启了联网搜索。下面是由专用搜索提供商联网检索并总结的网页结果。"
-        "请优先基于这些结果回答；如果结果不足以支持结论，请明确说明不确定。"
-        "引用网页信息时请带上对应 URL。\n"
-        f"{wrapped}"
-    )
-    return prompt, results
-
-
-def _should_use_provider_web_search(provider, mode: str, search_settings: Optional[dict] = None) -> bool:
-    normalized_mode = _normalize_web_search_mode(mode)
-    if normalized_mode == WEB_SEARCH_MODE_PROVIDER_HOSTED:
-        supports_native = getattr(provider, "supports_native_web_search", lambda: False)
-        return bool(supports_native())
-    if not provider.supports_web_search():
-        return False
-
-    if normalized_mode in {
-        WEB_SEARCH_MODE_APP_SEARCH,
-        WEB_SEARCH_MODE_GROK_SUMMARY,
-        WEB_SEARCH_MODE_TAVILY,
-        WEB_SEARCH_MODE_LOCAL_FALLBACK,
-    }:
-        return False
-    if normalized_mode == WEB_SEARCH_MODE_AUTO and search_settings:
-        if (
-            search_settings.get("enabled")
-            and search_settings.get("tavily_api_key")
-            and search_settings.get("provider") in {"auto", "tavily"}
-        ):
-            return False
-    return True
-
-
-async def _build_external_web_search_prompt(
-    query: str,
-    *,
-    db: Optional[AsyncSession] = None,
-    user_id: Optional[int] = None,
-    mode: str = WEB_SEARCH_MODE_AUTO,
-) -> tuple[str, list[dict]]:
-    settings_data: Optional[dict] = None
-    if db is not None and user_id is not None:
-        try:
-            settings_data = await get_search_settings_dict(db, user_id)
-        except Exception:
-            settings_data = None
-
-    if settings_data:
-        if mode == WEB_SEARCH_MODE_TAVILY:
-            settings_data["enabled"] = True
-            settings_data["provider"] = "tavily"
-        elif mode in {WEB_SEARCH_MODE_APP_SEARCH, WEB_SEARCH_MODE_LOCAL_FALLBACK}:
-            settings_data["enabled"] = True
-            settings_data["provider"] = "local_fallback"
-    settings = (
-        SearchProviderSettings(
-            **{
-                key: value
-                for key, value in (settings_data or {}).items()
-                if key in SearchProviderSettings.__dataclass_fields__
-            }
-        )
-        if settings_data
-        else None
-    )
-    results = await search_web_with_cache(
-        query,
-        db=db,
-        user_id=user_id,
-        limit=5,
-        settings=settings,
-        mode=mode,
-        search_func=search_web,
-    )
-    if not results:
-        return "", []
-
-    payload = _format_web_search_context(results)
-    wrapped = wrap_untrusted_context(
-        "联网搜索结果",
-        payload,
-        source="external_web_search",
-        max_chars=6000,
-    )
-    prompt = (
-        "\n\n用户开启了联网搜索，但当前模型供应商没有内置搜索工具。"
-        "下面是启问代为检索到的网页搜索结果。请优先基于这些结果回答；"
-        "如果结果不足或无法支持结论，请明确说明不确定。引用网页信息时请带上对应 URL。\n"
-        f"{wrapped}"
-    )
-    event_results = [
-        {
-            "title": item.title,
-            "url": item.url,
-            "snippet": item.snippet,
-            "source_provider": getattr(item, "source_provider", "local"),
-            "score": getattr(item, "score", None),
-            "published_date": getattr(item, "published_date", None),
-            "canonical_url": getattr(item, "canonical_url", None),
-            "source_domain": getattr(item, "source_domain", None),
-            "credibility_score": getattr(item, "credibility_score", None),
-            "rank_score": getattr(item, "rank_score", None),
-            "merged_from_providers": getattr(item, "merged_from_providers", []),
-        }
-        for item in results
-    ]
-    return prompt, event_results
-
 # ---- SSE streaming endpoint ----
 
 @router.post("/send")
@@ -1381,6 +992,8 @@ async def chat_send(
     user_id = int(current_user.id)  # Freeze before context compaction can roll back.
     if not body.message.strip():
         raise HTTPException(status_code=400, detail="消息不能为空")
+    # Validate owner-scoped Skill before writing chat messages.
+    selected_skill = await resolve_chat_skill_for_user(db, user_id, body.skill_id, body.message)
 
     # Verify conversation ownership if conversation_id is provided
     if body.conversation_id:
@@ -1413,6 +1026,21 @@ async def chat_send(
     if not manual_ids and session_task and session_task.get("material_id"):
         manual_ids.append(int(session_task["material_id"]))
 
+    # One opt-in JEV route decides optional note RAG and main-model tools.
+    # Explicit attachments, owner scope and actual tool execution stay app-owned.
+    from app.ai.turn_runtime import plan_runtime_route
+    from app.services.tool_registry import coach_tools_for_skill
+    runtime_route = await plan_runtime_route(
+        db, user_id=user_id, user_message=body.message,
+        tool_names=list(coach_tools_for_skill(selected_skill)),
+        has_explicit_materials=bool(manual_ids), has_image=bool(body.image_data),
+        has_selected_skill=bool(selected_skill),
+        resume=bool(body._resume_source_turn_id),
+    )
+    logger.info('runtime route source=%s tools=%s auto_rag=%s attempts=%s',
+                runtime_route.source, runtime_route.use_tools,
+                runtime_route.auto_retrieve, runtime_route.attempts)
+
     context_builder = ContextBuilder()
     system_prompt, detected, auto_selected = await _resolve_materials_and_build_prompt(
         message=body.message,
@@ -1423,11 +1051,14 @@ async def chat_send(
         chat_mode=body.chat_mode or "normal",
         context_builder=context_builder,
         browser_time_zone=(request.headers.get("X-Mnemox-Time-Zone") if request else None),
+        learning_task_id=live_session.task_id if live_session and session_task else None,
+        selected_skill=selected_skill,
     )
 
     note_context_hits = []
     try:
-        note_context_hits = await search_note_context(
+        if runtime_route.auto_retrieve:
+            note_context_hits = await search_note_context(
             db,
             user_id=user_id,
             query=body.message,
@@ -1441,12 +1072,6 @@ async def chat_send(
         logger.warning("构建笔记上下文失败")
         note_context_hits = []
 
-    # Fetch memory indicators for SSE
-    memory_indicators = []
-    try:
-        memory_indicators = await get_relevant_memories(db, topic=body.message, limit=5, user_id=user_id)
-    except Exception:
-        memory_indicators = []
     from app.services.coach_chat_store import load_coach_history, prepare_context_window
     history_rows = await load_coach_history(db, user_id, body.conversation_id,
                                             exclude_turn_id=str(body.turn_id))
@@ -1457,6 +1082,13 @@ async def chat_send(
     if recent:
         system_prompt += '\n[最近其他学习对话]\n' + wrap_untrusted_context(
             '近期对话线索', recent, source='recent_conversations') + '\n[/最近其他学习对话]'
+    try:
+        from app.services.side_thread_service import build_side_thread_context_block
+        side_context = await build_side_thread_context_block(db, int(user_id), body.conversation_id)
+        if side_context:
+            system_prompt += '\n' + side_context
+    except Exception:
+        logger.debug("跳过临时概念澄清上下文组装")
     if live_session and session_task:
         minutes = max(0, int((utc_now_db() - live_session.started_at).total_seconds() // 60))
         task_name = session_task.get("title") or ""
@@ -1485,6 +1117,11 @@ async def chat_send(
                       ' Never use create_goal_tasks for long-term plans; nothing is created until user confirms.'
                       '用户明确以“记住…”提出要求时，可调用 remember 即时记录原话；'
                       '敏感或冲突信息仍需用户确认，绝不替用户编造记忆。')
+    if body.steer_redirect:
+        system_prompt += (
+            '\n[插队纠偏提示] 用户刚才在中途打断了你的上一条未完成回复，并给出了新的方向或补充要求。'
+            '请直接顺着用户这条最新指令调整方向继续回答，承接前文已经给出的有效信息，不要重复前文已说过的内容。'
+        )
 
     # 构建用户消息（支持图片）
     if body.image_data and len(body.image_data) > 0:
@@ -1499,6 +1136,7 @@ async def chat_send(
         messages.append({"role": "user", "content": body.message})
 
     # 获取当前激活的 AI 提供商
+    selected_provider_names: list[str] = []
     try:
         provider = await AIProviderFactory.create_provider(
             provider_name=body.provider_name,
@@ -1506,14 +1144,15 @@ async def chat_send(
             db=db,
             scenario="chat_main",
             user_id=user_id,
+            on_provider_selected=selected_provider_names.append,
         )
     except Exception as e:
-        if _is_ai_configuration_error(e):
-            raise _ai_configuration_error(e)
-        raise HTTPException(
-            status_code=500,
-            detail=f"无法创建 AI 提供商：{format_ai_provider_error(e)}",
-        )
+        raise _chat_provider_error(
+            e,
+            creating=True,
+            provider_name=(selected_provider_names[0] if selected_provider_names else body.provider_name),
+            model=body.model,
+        ) from None
 
     # Compute *actual* tool declarations before history compaction; the stream
     # must use this exact capability snapshot, not re-decide the policy later.
@@ -1522,122 +1161,86 @@ async def chat_send(
     except Exception as exc:
         logger.warning("读取联网设置失败，改为普通对话: %s", safe_exception_summary(exc))
         search_settings = {"coach_web_search_enabled": False}
-    search_allowed = bool(search_settings.get("coach_web_search_enabled", True))
-    from app.ai.tool_compat import tool_available
-    from app.services.tool_registry import COACH_READ_TOOLS, COACH_DRAFT_TOOLS, COACH_PRACTICE_TOOLS
-    from app.services.coach_chat_store import plan_context_budget, coach_tool_declarations
-    enabled_tools = {**COACH_READ_TOOLS, **COACH_DRAFT_TOOLS, **COACH_PRACTICE_TOOLS}
-    if not search_allowed:
-        enabled_tools.pop('web_search', None)
-        enabled_tools.pop('fetch_url', None)
-    supports_tools = (
-        getattr(provider, 'codec', None) is not None
-        and provider.supports_tool_calling()
-        and tool_available(provider.api_protocol, getattr(provider, 'base_url', ''), provider.model)
-    )
-    declarations = coach_tool_declarations(provider, enabled_tools) if supports_tools else []
-    system_prompt += '\n' + await _coach_current_time_line(db, user_id, request)
-    system_prompt += '\n' + language_instruction(request_locale(request))
-    from app.services.coach_persona_service import build_coach_persona_prompt
-    persona_prompt = await build_coach_persona_prompt(db, user_id,
-        locale=request_locale(request), chat_mode=body.chat_mode or 'normal')
-    # Reserve the suffix before budgeting history and extras; finalize places it last.
-    system_prompt += persona_prompt
-    budget_plan = plan_context_budget(provider, system_prompt, messages[-1], tool_declarations=declarations)
-    context_builder.token_budget = budget_plan.extras_cap
-    context_bundle = context_builder.build()
-    extras_tokens = estimate_tokens(context_bundle.render())
-    compaction_status: dict = {}
-    messages, system_prompt, compacted_messages = await prepare_context_window(
-        db, user_id, body.conversation_id, history_rows,
-        messages[-1], system_prompt, provider, plan=budget_plan,
-        extras_tokens=extras_tokens, compact_status=compaction_status)
-    if compacted_messages:
-        # The streaming request rolls back its read session before yielding;
-        # commit only the successfully generated digest coverage checkpoint.
-        await db.commit()
-    system_prompt, messages, context_bundle = _finalize_chat_context(
-        system_prompt, messages, provider, context_bundle, tool_tokens=budget_plan.tool_tokens,
-        persona_prompt=persona_prompt)
-    selected_sources = {item.source for item in context_bundle.items}
-    note_context_hits = [hit for hit in note_context_hits if f"note:{hit.id}" in selected_sources]
-    memory_indicators = [item for item in memory_indicators if f"memory:{item['id']}" in selected_sources]
-
-    # 用于收集完整回复以便保存
-    collected_reply = []
-
+    except BaseException:
+        await close_provider_safely(provider)
+        raise
     try:
-        await db.rollback()
-    except Exception as exc:
-        logger.warning(
-            "释放流式对话请求数据库会话失败: %s",
-            safe_exception_summary(exc),
+        from app.services.coach_chat_store import plan_context_budget
+        tool_caps = resolve_turn_tool_capabilities(
+            provider=provider,
+            selected_skill=selected_skill,
+            search_settings=search_settings,
+            request_web_search_enabled=body.web_search_enabled,
+            resume_source_turn_id=body._resume_source_turn_id,
+            resume_context_prompt=body._resume_context_prompt,
+            system_prompt=system_prompt,
         )
+        search_allowed = tool_caps.search_allowed
+        enabled_tools = tool_caps.enabled_tools
+        supports_tools = tool_caps.supports_tools
+        declarations = tool_caps.declarations
+        system_prompt = tool_caps.system_prompt
+        system_prompt += '\n' + await _coach_current_time_line(db, user_id, request)
+        system_prompt += '\n' + language_instruction(request_locale(request))
+        from app.services.coach_persona_service import build_coach_persona_prompt
+        persona_prompt = await build_coach_persona_prompt(db, user_id,
+            locale=request_locale(request), chat_mode=body.chat_mode or 'normal',
+            user_message=body.message)
+        # Reserve the suffix before budgeting history and extras; finalize places it last.
+        system_prompt += persona_prompt
+        system_prompt += selected_skill_system_appendix(selected_skill)
+        budget_plan = plan_context_budget(provider, system_prompt, messages[-1], tool_declarations=declarations)
+        context_builder.token_budget = budget_plan.extras_cap
+        context_bundle = context_builder.build()
+        extras_tokens = estimate_tokens(context_bundle.render())
+        compaction_status: dict = {}
+        messages, system_prompt, compacted_messages = await prepare_context_window(
+            db, user_id, body.conversation_id, history_rows,
+            messages[-1], system_prompt, provider, plan=budget_plan,
+            extras_tokens=extras_tokens, compact_status=compaction_status)
+        if compacted_messages or db.dirty:
+            # Persist digest coverage and quote cooldown before releasing reads.
+            await db.commit()
+        system_prompt, messages, context_bundle = _finalize_chat_context(
+            system_prompt, messages, provider, context_bundle, tool_tokens=budget_plan.tool_tokens,
+            persona_prompt=persona_prompt)
+        selected_sources = {item.source for item in context_bundle.items}
+        note_context_hits = [hit for hit in note_context_hits if f"note:{hit.id}" in selected_sources]
+        note_indicators = to_note_context_indicators(note_context_hits) if note_context_hits else []
+        memory_indicators = [dict(item.content) for item in context_bundle.items
+                             if item.kind == "memory" and item.source.startswith("memory:")
+                             and isinstance(item.content, dict) and "id" in item.content]
+        merged_detected = []
+        seen_ids = set()
+        for item in detected + auto_selected:
+            if item["id"] in seen_ids:
+                continue
+            seen_ids.add(item["id"])
+            merged_detected.append(item)
+        consulted_sources: dict[str, list[dict]] = {
+            "materials": list(merged_detected),
+            "notes": list(note_indicators),
+            "memories": list(memory_indicators),
+            "web": [],
+        }
 
-    request_hash = chat_request_hash(body)
-    runtime_records: list[dict] = []
-    progress = await save_chat_progress(body=body, user_id=user_id, request_hash=request_hash,
-                                        context_diagnostics=context_bundle.diagnostics)
-
-    async def durable_chunks(source):
-        # Each chunk is committed before it is yielded. The first chunk is
-        # immediate; later ones are grouped per flush interval to bound write
-        # load, and a deadline releases held text when the provider pauses.
-        iterator = source.__aiter__()
-        pending: list[str] = []
-        pending_chars = 0
-        last_flush = 0.0
-        next_chunk: Optional[asyncio.Future] = None
+        collected_reply: list[str] = []
+        timeline_recorder = TurnTimelineRecorder()
         try:
-            while True:
-                if next_chunk is None:
-                    next_chunk = asyncio.ensure_future(iterator.__anext__())
-                timeout = None
-                if pending:
-                    timeout = max(0.0, _PROGRESS_FLUSH_INTERVAL_SECONDS - (time.monotonic() - last_flush))
-                done, _ = await asyncio.wait({next_chunk}, timeout=timeout)
-                if done:
-                    arrived, next_chunk = next_chunk, None
-                    try:
-                        chunk = arrived.result()
-                    except StopAsyncIteration:
-                        break
-                    if not chunk:
-                        continue
-                    if isinstance(chunk, dict):
-                        if pending:
-                            await save_chat_progress(
-                                body=body, user_id=user_id, content="".join(collected_reply),
-                                request_hash=request_hash,
-                            )
-                            yield "".join(pending)
-                            pending.clear()
-                            pending_chars = 0
-                        yield chunk
-                        continue
-                    collected_reply.append(chunk)
-                    pending.append(chunk)
-                    pending_chars += len(chunk)
-                    if (
-                        time.monotonic() - last_flush < _PROGRESS_FLUSH_INTERVAL_SECONDS
-                        and pending_chars < _PROGRESS_FLUSH_MAX_CHARS
-                    ):
-                        continue
-                await save_chat_progress(body=body, user_id=user_id, content="".join(collected_reply),
-                                         request_hash=request_hash)
-                yield "".join(pending)
-                pending.clear()
-                pending_chars = 0
-                last_flush = time.monotonic()
-            if pending:
-                await save_chat_progress(body=body, user_id=user_id, content="".join(collected_reply),
-                                         request_hash=request_hash)
-                yield "".join(pending)
-        finally:
-            if next_chunk is not None and not next_chunk.done():
-                next_chunk.cancel()
+            await db.rollback()
+        except Exception as exc:
+            logger.warning("释放流式对话请求数据库会话失败: %s", safe_exception_summary(exc))
 
-    async def event_stream():
+        request_hash = chat_request_hash(body)
+        runtime_records: list[dict] = []
+        progress = await save_chat_progress(body=body, user_id=user_id, request_hash=request_hash,
+                                            context_diagnostics=context_bundle.diagnostics,
+                                            consulted=consulted_sources)
+    except BaseException:
+        await close_provider_safely(provider)
+        raise
+
+    async def _event_stream():
         # Emit a binding update only if this turn explicitly supplied a
         # study-session ID; ordinary chats retain their existing SSE order.
         # Invalid/ended/foreign IDs must not interrupt the user's response.
@@ -1661,14 +1264,6 @@ async def chat_send(
         if compacted_messages or compaction_status:
             yield f"data: {json.dumps({'type': 'context_compacted', 'phase': compaction_status.get('phase', 'digest'), 'summarized_messages': compacted_messages}, ensure_ascii=False)}\n\n"
         # 先发送自动命中的资料信息（标题匹配 + 项目资料 + 读取资料库意图）
-        merged_detected = []
-        seen_ids = set()
-        for item in detected + auto_selected:
-            if item["id"] in seen_ids:
-                continue
-            seen_ids.add(item["id"])
-            merged_detected.append(item)
-
         if merged_detected:
             det_data = json.dumps(
                 {"type": "materials_detected", "materials": merged_detected},
@@ -1684,11 +1279,11 @@ async def chat_send(
             )
             yield f"data: {mem_data}\n\n"
 
-        if note_context_hits:
+        if note_indicators:
             note_data = json.dumps(
                 {
                     "type": "note_context_indicators",
-                    "notes": to_note_context_indicators(note_context_hits),
+                    "notes": note_indicators,
                 },
                 ensure_ascii=False,
             )
@@ -1698,45 +1293,59 @@ async def chat_send(
             # E: the user-level switch is authoritative. Never eagerly search based
             # on message keywords; the model chooses whether to invoke web_search.
             from app.ai.turn_runtime import run_turn
-            from app.services.coach_tools import execute_coach_read_tool
+            from app.services.turn_steering import (
+                drain_turn_steers,
+                mark_turn_phase,
+                register_active_turn,
+            )
             # Do not share a live AsyncSession with concurrently running reads.
             # A separate per-call executor enforces the authenticated owner.
-            if supports_tools:
+            # Same Runtime decision controls optional RAG and tool access;
+            # no second JEV call and all tool validation still uses run_turn.
+            use_tools_for_turn = supports_tools and runtime_route.use_tools
+            turn_id_str = str(body.turn_id)
+            register_active_turn(
+                turn_id_str,
+                user_id=user_id,
+                conversation_id=body.conversation_id,
+                supports_mid_loop=use_tools_for_turn,
+            )
+            if use_tools_for_turn:
                 from app.models.coach import CoachPreference
                 tool_round_limit = await db.scalar(select(CoachPreference.max_tool_rounds).where(
                     CoachPreference.user_id == user_id)) or 30
-                from app.services.coach_drafts import create_action_draft
-
-                async def dispatch_coach_tool(name, args, *, call_id=None):
-                    if name == 'record_practice_result':
-                        from app.services.coach_answer_feedback import execute_coach_practice_tool
-                        return await execute_coach_practice_tool(
-                            user_id, body.conversation_id, str(body.turn_id), args)
-                    if name == 'remember':
-                        from app.services.coach_remember import remember_direct_statement
-                        return await remember_direct_statement(
-                            user_id, body.conversation_id, str(body.turn_id), args)
-                    if name in COACH_DRAFT_TOOLS:
-                        if not call_id:
-                            raise ValueError('tool_call_id_missing')
-                        return await create_action_draft(
-                            user_id, body.conversation_id, str(body.turn_id),
-                            call_id, name, args)
-                    return await execute_coach_read_tool(
-                        user_id, name, args, conversation_id=body.conversation_id,
-                        search_settings={**search_settings,
-                                         'coach_web_search_enabled': search_allowed})
+                dispatch_coach_tool = build_coach_tool_dispatcher(
+                    user_id=user_id,
+                    conversation_id=body.conversation_id,
+                    turn_id=body.turn_id,
+                    selected_skill=selected_skill,
+                    search_settings=search_settings,
+                    search_allowed=search_allowed,
+                )
+                durable_tool_receipt = build_durable_tool_receipt(
+                    user_id=user_id,
+                    conversation_id=body.conversation_id,
+                    turn_id=body.turn_id,
+                    collected_reply=collected_reply,
+                    turn_timeline=timeline_recorder,
+                    request_hash=request_hash,
+                    body=body,
+                    save_progress_fn=save_chat_progress,
+                )
 
                 stream = run_turn(
                     provider=provider, messages=messages, system_prompt=system_prompt,
                     user_id=user_id, enabled_tools=enabled_tools,
                     max_rounds=tool_round_limit,
                     execute=dispatch_coach_tool,
-                    records=runtime_records,
+                    records=runtime_records, on_tool_receipt=durable_tool_receipt,
+                    on_phase_change=lambda phase: mark_turn_phase(turn_id_str, phase),
+                    drain_steers=lambda: drain_turn_steers(turn_id_str),
+                    **({"reasoning_effort": body.reasoning_effort} if body.reasoning_effort is not None else {}),
                 )
             else:
                 auto_stream = getattr(provider, "chat_stream_auto_web_search", None)
-                if search_allowed and callable(auto_stream):
+                if search_allowed and not supports_tools and callable(auto_stream):
                     configure_search = getattr(provider, "configure_web_search", None)
                     if callable(configure_search):
                         configure_search(search_settings, hosted=(
@@ -1746,9 +1355,20 @@ async def chat_send(
                 else:
                     stream_method = provider.chat_stream
                 stream = _stream_chat_with_context_retry(
-                    stream_method, provider, messages, system_prompt, 0.7)
+                    stream_method, provider, messages, system_prompt, 0.7,
+                    **({"reasoning_effort": body.reasoning_effort} if body.reasoning_effort is not None else {}))
             await db.rollback()
-            async for chunk in durable_chunks(stream):
+            async for chunk in pump_durable_chunks(
+                stream,
+                body=body,
+                user_id=user_id,
+                request_hash=request_hash,
+                collected_reply=collected_reply,
+                timeline_recorder=timeline_recorder,
+                save_progress_fn=save_chat_progress,
+                flush_interval=_PROGRESS_FLUSH_INTERVAL_SECONDS,
+                flush_max_chars=_PROGRESS_FLUSH_MAX_CHARS,
+            ):
                 if isinstance(chunk, dict):
                     if chunk.get('type') == 'heartbeat':
                         yield ': ping\n\n'
@@ -1756,17 +1376,31 @@ async def chat_send(
                     # Typed process events are never appended to assistant text.
                     if chunk.get('type') == 'loop_stopped':
                         runtime_stop_reason = chunk.get('reason')
+                    elif chunk.get('type') == 'web_search_results' and isinstance(chunk.get('results'), list):
+                        seen_urls = {str(w.get('url') or '') for w in consulted_sources['web']}
+                        for item in chunk['results']:
+                            if isinstance(item, dict) and item.get('url') and str(item['url']) not in seen_urls:
+                                seen_urls.add(str(item['url']))
+                                consulted_sources['web'].append(item)
                     yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
                 else:
-                    data = json.dumps({"content": chunk}, ensure_ascii=False)
-                    yield f"data: {data}\n\n"
+                    # The whole chunk is already durable. Smaller frames do not
+                    # require extra transactions or expose uncommitted text.
+                    for offset in range(0, len(chunk), _SSE_TEXT_MAX_CHARS):
+                        data = json.dumps(
+                            {"content": chunk[offset:offset + _SSE_TEXT_MAX_CHARS]},
+                            ensure_ascii=False,
+                        )
+                        yield f"data: {data}\n\n"
 
             # F3: persist a visible completion notice, including reasoning-only truncation.
             if getattr(provider, "last_response_truncated", False):
                 notice = "\n\n⚠️ 回答被截断，可以说「继续」。"
                 collected_reply.append(notice)
+                timeline_recorder.record_text(notice)
                 await save_chat_progress(
                     body=body, user_id=user_id, content="".join(collected_reply), request_hash=request_hash,
+                    timeline=timeline_recorder.snapshot(),
                 )
                 yield f"data: {json.dumps({'type': 'response_truncated_notice', 'message': notice.strip(), 'content': notice}, ensure_ascii=False)}\n\n"
 
@@ -1786,10 +1420,19 @@ async def chat_send(
                 pass
 
             try:
+                seen_urls = {str(w.get('url') or '') for w in consulted_sources['web']}
+                for rec in runtime_records:
+                    if rec.get('tool') == 'web_search' and isinstance(rec.get('sources'), list):
+                        for src in rec['sources']:
+                            if isinstance(src, dict) and src.get('url') and str(src['url']) not in seen_urls:
+                                seen_urls.add(str(src['url']))
+                                consulted_sources['web'].append(src)
                 await _persist_streamed_chat_turn(
                     body=body,
                     full_reply=full_reply,
                     user_id=user_id,
+                    timeline=timeline_recorder.snapshot(),
+                    consulted=consulted_sources,
                 )
                 from app.services.coach_chat_store import persist_tool_receipts
                 await persist_tool_receipts(user_id, body.conversation_id,
@@ -1804,25 +1447,41 @@ async def chat_send(
                 return
 
             finished = True
+            resolved_provider = getattr(provider, "provider_name", None) or (
+                selected_provider_names[0] if selected_provider_names else body.provider_name
+            )
+            resolved_model = getattr(provider, "model", None) or body.model
+            await clear_unavailable_model_isolated(user_id, resolved_provider, resolved_model)
             # 保存成功后再发送结束标记，避免前端误判为可恢复成功。
             yield "data: [DONE]\n\n"
         except Exception as e:
-            logger.warning(
-                "流式 AI 回复失败: conversation_id=%s user_id=%s err=%s",
-                body.conversation_id,
-                user_id,
-                safe_exception_summary(e),
+            failure = classify_ai_failure(e)
+            resolved_provider = getattr(provider, "provider_name", None) or (
+                selected_provider_names[0] if selected_provider_names else body.provider_name
             )
-            error_text = format_ai_provider_error(e)
-            if "API Key 不正确或没有权限" in error_text:
-                error_text = (
-                    f"{error_text} "
-                    "请打开 AI 提供商设置，检查当前供应商的 API Key、Base URL，并先搜索模型后选择一个模型进行验证。"
+            resolved_model = getattr(provider, "model", None) or body.model
+            if should_mark_model_unavailable(failure.code, explicit_test=False):
+                await record_model_unavailable_isolated(
+                    user_id, resolved_provider, resolved_model, reason=failure.code,
                 )
-            error_data = json.dumps({"error": f"AI 回复失败：{error_text}"}, ensure_ascii=False)
+            logger.warning(
+                "流式 AI 回复失败 conversation_id=%s user_id=%s code=%s status=%s",
+                body.conversation_id, user_id, failure.code, failure.upstream_status,
+            )
+            error_payload = {
+                "error": f"AI 回复失败：{failure.message}",
+                **failure.metadata(),
+            }
+            if resolved_provider:
+                error_payload["provider_name"] = resolved_provider
+            if resolved_model:
+                error_payload["model"] = resolved_model
+            error_data = json.dumps(error_payload, ensure_ascii=False)
             yield f"data: {error_data}\n\n"
             return
         finally:
+            from app.services.turn_steering import unregister_active_turn
+            unregister_active_turn(str(body.turn_id))
             if not finished:
                 # Cancellation cannot erase already emitted content. A hard process
                 # exit leaves status=streaming, which history also shows as unfinished.
@@ -1830,7 +1489,9 @@ async def chat_send(
                     try:
                         await save_chat_progress(body=body, user_id=user_id,
                             content="".join(collected_reply), status="interrupted",
-                            request_hash=request_hash)
+                            request_hash=request_hash,
+                            timeline=timeline_recorder.snapshot(),
+                            consulted=consulted_sources)
                     except Exception as exc:
                         logger.warning("保存聊天中断状态失败: %s", safe_exception_summary(exc))
                 if runtime_records or runtime_stop_reason:
@@ -1843,11 +1504,35 @@ async def chat_send(
                         except Exception as exc:
                             logger.warning('保存已执行的工具记录失败: %s', safe_exception_summary(exc))
 
+    from app.services.agent_execution_stream import execution_event_stream
+    from app.services.execution_journal import append_execution_event
+
+    async def record_execution_metadata(event: dict) -> None:
+        # Only conversation-based, user-owned turns have a replayable journal.
+        # This is metadata only; text, tools' raw inputs and results are never
+        # passed to the persistent log.
+        if body.conversation_id:
+            await append_execution_event(user_id, int(body.conversation_id), event)
+
+    async def event_stream():
+        from contextlib import aclosing
+        try:
+            # Explicitly close both generators: async-for alone does not close
+            # its source when the SSE consumer disconnects between frames.
+            async with aclosing(_event_stream()) as source:
+                async with aclosing(execution_event_stream(
+                    source, str(body.turn_id), on_metadata_event=record_execution_metadata,
+                )) as events:
+                    async for event in events:
+                        yield event
+        finally:
+            await close_provider_safely(provider)
+
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
         headers={
-            "Cache-Control": "no-cache",
+            "Cache-Control": "no-cache, no-transform",
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         },
@@ -1872,6 +1557,8 @@ async def chat_send_sync(
     user_id = int(current_user.id)
     if not body.message.strip():
         raise HTTPException(status_code=400, detail="消息不能为空")
+    # Validate owner-scoped Skill before writing chat messages.
+    selected_skill = await resolve_chat_skill_for_user(db, user_id, body.skill_id, body.message)
 
     # Verify conversation ownership if conversation_id is provided
     if body.conversation_id:
@@ -1899,6 +1586,8 @@ async def chat_send_sync(
         chat_mode=body.chat_mode or "normal",
         context_builder=context_builder,
         browser_time_zone=(request.headers.get("X-Mnemox-Time-Zone") if request else None),
+        selected_skill=selected_skill,
+        include_practice_tools=False,
     )
 
     note_context_hits = []
@@ -1928,6 +1617,7 @@ async def chat_send_sync(
             '近期对话线索', recent, source='recent_conversations')
     messages.append({"role": "user", "content": body.message})
 
+    selected_provider_names: list[str] = []
     try:
         provider = await AIProviderFactory.create_provider(
             provider_name=body.provider_name,
@@ -1935,44 +1625,51 @@ async def chat_send_sync(
             db=db,
             scenario="chat_main",
             user_id=user_id,
+            on_provider_selected=selected_provider_names.append,
         )
     except Exception as e:
-        if _is_ai_configuration_error(e):
-            raise _ai_configuration_error(e)
-        raise HTTPException(
-            status_code=500,
-            detail=f"无法创建 AI 提供商：{format_ai_provider_error(e)}",
-        )
+        raise _chat_provider_error(
+            e,
+            creating=True,
+            provider_name=(selected_provider_names[0] if selected_provider_names else body.provider_name),
+            model=body.model,
+        ) from None
 
-    from app.services.coach_chat_store import plan_context_budget
-    system_prompt += '\n' + await _coach_current_time_line(db, user_id, request)
-    system_prompt += '\n' + language_instruction(request_locale(request))
-    from app.services.coach_persona_service import build_coach_persona_prompt
-    persona_prompt = await build_coach_persona_prompt(db, user_id,
-        locale=request_locale(request), chat_mode=body.chat_mode or 'normal')
-    system_prompt += persona_prompt
-    budget_plan = plan_context_budget(provider, system_prompt, messages[-1])
-    context_builder.token_budget = budget_plan.extras_cap
-    context_bundle = context_builder.build()
-    messages, system_prompt, compacted_messages = await prepare_context_window(
-        db, user_id, body.conversation_id, history_rows,
-        messages[-1], system_prompt, provider, plan=budget_plan,
-        extras_tokens=estimate_tokens(context_bundle.render()))
-    # Persist only a successful digest; release reads before the reply model.
-    if compacted_messages:
-        await db.commit()
-    else:
-        await db.rollback()
-    system_prompt, messages, context_bundle = _finalize_chat_context(
-        system_prompt, messages, provider, context_bundle, persona_prompt=persona_prompt)
-    selected_sources = {item.source for item in context_bundle.items}
-    note_context_hits = [hit for hit in note_context_hits if f"note:{hit.id}" in selected_sources]
+    try:
+        from app.services.coach_chat_store import plan_context_budget
+        system_prompt += '\n' + await _coach_current_time_line(db, user_id, request)
+        system_prompt += '\n' + language_instruction(request_locale(request))
+        from app.services.coach_persona_service import build_coach_persona_prompt
+        persona_prompt = await build_coach_persona_prompt(db, user_id,
+            locale=request_locale(request), chat_mode=body.chat_mode or 'normal',
+            user_message=body.message)
+        system_prompt += persona_prompt
+        system_prompt += selected_skill_system_appendix(selected_skill)
+        budget_plan = plan_context_budget(provider, system_prompt, messages[-1])
+        context_builder.token_budget = budget_plan.extras_cap
+        context_bundle = context_builder.build()
+        messages, system_prompt, compacted_messages = await prepare_context_window(
+            db, user_id, body.conversation_id, history_rows,
+            messages[-1], system_prompt, provider, plan=budget_plan,
+            extras_tokens=estimate_tokens(context_bundle.render()))
+        # Persist only a successful digest; release reads before the reply model.
+        if compacted_messages:
+            await db.commit()
+        else:
+            await db.rollback()
+        system_prompt, messages, context_bundle = _finalize_chat_context(
+            system_prompt, messages, provider, context_bundle, persona_prompt=persona_prompt)
+        selected_sources = {item.source for item in context_bundle.items}
+        note_context_hits = [hit for hit in note_context_hits if f"note:{hit.id}" in selected_sources]
 
-    if body.web_search_enabled:
-        raise HTTPException(
-            status_code=400,
-            detail="联网搜索目前仅支持流式对话接口。",
-        )
+        if body.web_search_enabled:
+            raise HTTPException(
+                status_code=400,
+                detail="联网搜索目前仅支持流式对话接口。",
+            )
+    except BaseException:
+        await close_provider_safely(provider)
+        raise
 
     try:
         try:
@@ -1998,9 +1695,28 @@ async def chat_send_sync(
             seen_ids.add(item["id"])
             merged_detected.append(item)
 
+        resolved_provider = getattr(provider, "provider_name", None) or (
+            selected_provider_names[0] if selected_provider_names else body.provider_name
+        )
+        resolved_model = getattr(provider, "model", None) or body.model
+        if (reply or "").strip():
+            await clear_unavailable_model_isolated(user_id, resolved_provider, resolved_model)
         return ChatResponse(
             reply=reply,
             detected_materials=merged_detected if merged_detected else None,
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"AI 回复失败：{format_ai_provider_error(e)}")
+        failure = classify_ai_failure(e)
+        resolved_provider = getattr(provider, "provider_name", None) or (
+            selected_provider_names[0] if selected_provider_names else body.provider_name
+        )
+        resolved_model = getattr(provider, "model", None) or body.model
+        if should_mark_model_unavailable(failure.code, explicit_test=False):
+            await record_model_unavailable_isolated(
+                user_id, resolved_provider, resolved_model, reason=failure.code,
+            )
+        raise _chat_provider_error(
+            e, provider_name=resolved_provider, model=resolved_model,
+        ) from None
+    finally:
+        await close_provider_safely(provider)

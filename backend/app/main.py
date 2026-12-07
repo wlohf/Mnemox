@@ -612,7 +612,17 @@ app.include_router(pomodoro.router, prefix="/api/pomodoro", tags=["番茄钟"])
 app.include_router(rag.router, prefix="/api/rag", tags=["RAG 知识库"])
 app.include_router(plans.router, prefix="/api/plans", tags=["日历/计划"])
 app.include_router(ai_settings.router, prefix="/api/ai-settings", tags=["AI 设置"])
+from app.routers import ai_issues
+app.include_router(ai_issues.router, prefix="/api/ai/issues", tags=["AI 问题"])
 app.include_router(chat.router, prefix="/api/chat", tags=["AI 对话"])
+from app.routers import execution_runs
+app.include_router(execution_runs.router, prefix="/api/chat", tags=["Agent 执行历史"])
+from app.routers import execution_resume
+app.include_router(execution_resume.router, prefix="/api/chat", tags=["Agent 安全恢复执行"])
+from app.routers import chat_skills
+app.include_router(chat_skills.router, prefix="/api/chat-skills", tags=["聊天技能"])
+from app.routers import side_threads
+app.include_router(side_threads.router, prefix="/api/side-threads", tags=["临时追问小窗"])
 app.include_router(conversations.router, prefix="/api/conversations", tags=["对话管理"])
 app.include_router(chat_projects.router, prefix="/api/chat-projects", tags=["对话项目"])
 app.include_router(wrong_questions.router, prefix="/api/wrong-questions", tags=["错题本/复习"])

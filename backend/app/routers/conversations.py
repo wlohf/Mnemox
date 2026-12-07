@@ -6,12 +6,15 @@ import logging
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc, or_, func
+from sqlalchemy import select, desc, or_, func, delete, update
 from pydantic import BaseModel, Field
 from typing import Any, Optional, List
 
+from app.config import settings
 from app.database import get_db
-from app.models.chat import ChatConversation, ChatMessage, ChatToolCall, ChatTurn
+from app.models.chat_ui_block import ChatUIBlock
+from app.services.chat_question_sets import CreateQuestionSet, blocks_for_messages, create_question_set
+from app.models.chat import ChatConversation, ChatMessage, ChatToolCall, ChatTurn, ChatProject
 from app.models.memory import ChatMemoryEvent, UserMemory
 from app.models.coach import CoachPreference
 from app.auth import get_current_user
@@ -20,6 +23,64 @@ from app.utils.pydantic_compat import provided_model_fields
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _hydrate_turn_timeline(raw_timeline: Any, process_entries: List[dict]) -> Optional[List[dict]]:
+    """Reconstruct interleaved thinking/text/tool segments from ChatTurn.timeline and ChatToolCall receipts."""
+    if not raw_timeline:
+        return None
+    if isinstance(raw_timeline, str):
+        try:
+            parsed = json.loads(raw_timeline)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return None
+    elif isinstance(raw_timeline, list):
+        parsed = raw_timeline
+    else:
+        return None
+    if not isinstance(parsed, list) or not parsed:
+        return None
+
+    step_by_call_id = {
+        str(step.get("call_id")): step
+        for step in process_entries
+        if isinstance(step, dict) and step.get("call_id")
+    }
+    used_call_ids: set[str] = set()
+    hydrated: List[dict] = []
+    for idx, item in enumerate(parsed):
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("type")
+        if kind == "text":
+            text = str(item.get("text") or "")
+            if text:
+                hydrated.append({"type": "text", "id": f"text-{idx}", "text": text})
+        elif kind == "thinking":
+            text = str(item.get("text") or "").strip()
+            if text:
+                hydrated.append({"type": "thinking", "id": f"thinking-{idx}", "text": text, "status": "done"})
+        elif kind == "tools":
+            call_ids = item.get("call_ids")
+            if isinstance(call_ids, list):
+                steps = []
+                for cid in call_ids:
+                    key = str(cid)
+                    if key in step_by_call_id and key not in used_call_ids:
+                        used_call_ids.add(key)
+                        steps.append(step_by_call_id[key])
+                if steps:
+                    hydrated.append({"type": "tools", "id": f"tools-{idx}", "steps": steps})
+
+    leftover = [
+        step for step in process_entries
+        if isinstance(step, dict) and str(step.get("call_id") or "") not in used_call_ids
+    ]
+    if leftover:
+        hydrated.insert(0, {"type": "tools", "id": "tools-leftover", "steps": leftover})
+
+    has_non_text = any(block.get("type") in ("tools", "thinking") for block in hydrated)
+    return hydrated if has_non_text else None
 
 
 def _parse_message_image_data(raw: Any) -> Optional[List[str]]:
@@ -53,14 +114,19 @@ class ConversationCreate(BaseModel):
 
 
 class ConversationUpdate(BaseModel):
-    title: Optional[str] = None
+    title: Optional[str] = Field(None, max_length=200)
     project_id: Optional[int] = None
     is_pinned: Optional[bool] = None
+    is_archived: Optional[bool] = None
 
 
 class ConversationFork(BaseModel):
     title: Optional[str] = None
     up_to_index: Optional[int] = None
+
+
+class ConversationTruncate(BaseModel):
+    keep_count: int = Field(..., ge=0)
 
 
 class ConversationMessageCreate(BaseModel):
@@ -90,6 +156,7 @@ class ConversationOut(BaseModel):
     title: str
     project_id: Optional[int] = None
     is_pinned: bool
+    is_archived: bool = False
     summary: Optional[str] = None
     created_at: str
     updated_at: str
@@ -107,16 +174,23 @@ class ConversationDetail(ConversationOut):
 async def list_conversations(
     project_id: Optional[int] = Query(None),
     search: Optional[str] = Query(None),
+    archived: bool = Query(False),
+    unfiled: bool = Query(False),
     skip: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """列出对话（支持按项目筛选和关键词搜索）"""
-    query = select(ChatConversation).where(ChatConversation.user_id == current_user.id)
+    query = select(ChatConversation).where(
+        ChatConversation.user_id == current_user.id,
+        ChatConversation.is_archived.is_(archived),
+    )
 
     if project_id is not None:
         query = query.where(ChatConversation.project_id == project_id)
+    elif unfiled:
+        query = query.where(ChatConversation.project_id.is_(None))
 
     if search:
         # 搜索对话标题或消息内容
@@ -165,6 +239,7 @@ async def list_conversations(
                 "title": c.title,
                 "project_id": c.project_id,
                 "is_pinned": c.is_pinned,
+                "is_archived": c.is_archived,
                 "summary": c.summary,
                 "matched_preview": matched_preview,
                 "created_at": to_utc_iso(c.created_at) if c.created_at else "",
@@ -182,6 +257,14 @@ async def create_conversation(
     current_user: User = Depends(get_current_user),
 ):
     """创建新对话"""
+    if body.project_id is not None:
+        project = await db.scalar(select(ChatProject.id).where(
+            ChatProject.id == body.project_id,
+            ChatProject.user_id == current_user.id,
+            ChatProject.is_archived.is_(False),
+        ))
+        if project is None:
+            raise HTTPException(status_code=404, detail="项目不存在")
     conv = ChatConversation(
         user_id=current_user.id,
         title=body.title if body.title is not None else "",
@@ -195,6 +278,7 @@ async def create_conversation(
         "title": conv.title,
         "project_id": conv.project_id,
         "is_pinned": conv.is_pinned,
+        "is_archived": conv.is_archived,
         "created_at": to_utc_iso(conv.created_at) if conv.created_at else "",
         "updated_at": to_utc_iso(conv.updated_at) if conv.updated_at else "",
     }
@@ -275,6 +359,9 @@ async def get_conversation(
     total_messages = count_result.scalar() or 0
     from app.services.coach_chat_store import tool_process_for_messages
     process_by_message = await tool_process_for_messages(db, current_user.id, conversation_id, messages)
+    blocks_by_message = await blocks_for_messages(
+        db, current_user.id, conversation_id, [m.id for m in messages if m.role == "assistant"],
+    )
     from app.services.coach_drafts import get_drafts_for_messages
     draft_by_message = await get_drafts_for_messages(
         db, current_user.id, conversation_id, [m.id for m in messages if m.role == 'assistant'])
@@ -295,17 +382,39 @@ async def get_conversation(
             })
     turn_ids = [m.turn_id for m in messages if m.role == 'assistant' and m.turn_id]
     stopped = {}
+    timelines = {}
+    consulted_by_turn = {}
     if turn_ids:
         turns = (await db.scalars(select(ChatTurn).where(
             ChatTurn.user_id == current_user.id, ChatTurn.conversation_id == conversation_id,
             ChatTurn.id.in_(turn_ids)))).all()
         stopped = {item.id: item.stop_reason for item in turns if item.stop_reason}
+        timelines = {item.id: item.timeline for item in turns if item.timeline}
+        for item in turns:
+            if not item.context_diagnostics:
+                continue
+            try:
+                diag = json.loads(item.context_diagnostics)
+            except (ValueError, TypeError):
+                continue
+            raw_consulted = diag.get("consulted") if isinstance(diag, dict) else None
+            if not isinstance(raw_consulted, dict):
+                continue
+            cleaned = {
+                "materials": [x for x in (raw_consulted.get("materials") or []) if isinstance(x, dict)],
+                "notes": [x for x in (raw_consulted.get("notes") or []) if isinstance(x, dict)],
+                "memories": [x for x in (raw_consulted.get("memories") or []) if isinstance(x, dict)],
+                "web": [x for x in (raw_consulted.get("web") or []) if isinstance(x, dict)],
+            }
+            if any(cleaned.values()):
+                consulted_by_turn[item.id] = cleaned
 
     return {
         "id": conv.id,
         "title": conv.title,
         "project_id": conv.project_id,
         "is_pinned": conv.is_pinned,
+        "is_archived": conv.is_archived,
         "summary": conv.summary,
         "created_at": to_utc_iso(conv.created_at) if conv.created_at else "",
         "updated_at": to_utc_iso(conv.updated_at) if conv.updated_at else "",
@@ -316,7 +425,16 @@ async def get_conversation(
                 "content": m.content,
                 "image_data": _parse_message_image_data(m.image_data),
                 "status": m.status, "turn_id": m.turn_id,
+                **({"ui_blocks": blocks_by_message[m.id]} if m.id in blocks_by_message else {}),
                 "process": process_by_message.get(m.id, []),
+                **({
+                    "timeline": hydrated,
+                } if m.role == "assistant" and m.turn_id and (hydrated := _hydrate_turn_timeline(
+                    timelines.get(m.turn_id), process_by_message.get(m.id, []),
+                )) else {}),
+                **({
+                    "consulted": consulted_by_turn[m.turn_id],
+                } if m.role == "assistant" and m.turn_id and m.turn_id in consulted_by_turn else {}),
                 "memory_events": memory_events_by_message.get(m.id, []),
                 "drafts": draft_by_message.get(m.id, []),
                 "stop_reason": stopped.get(m.turn_id),
@@ -325,9 +443,23 @@ async def get_conversation(
             for m in messages
         ],
         "total_messages": total_messages,
+        "question_sets_available": settings.CHAT_QUESTION_SETS_ENABLED and not conv.is_archived and conv.project_id is None,
         "limit": limit,
         "offset": offset,
     }
+
+
+@router.post("/{conversation_id}/question-set")
+async def append_question_set(
+    conversation_id: int,
+    body: CreateQuestionSet,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not settings.CHAT_QUESTION_SETS_ENABLED:
+        raise HTTPException(404, "题卡功能未启用")
+    message_id = await create_question_set(db, current_user.id, conversation_id, body)
+    return {"message_id": message_id}
 
 
 @router.post("/{conversation_id}/messages")
@@ -403,9 +535,19 @@ async def update_conversation(
     if body.title is not None:
         conv.title = body.title
     if "project_id" in fields_set:
+        if body.project_id is not None:
+            project = await db.scalar(select(ChatProject.id).where(
+                ChatProject.id == body.project_id,
+                ChatProject.user_id == current_user.id,
+                ChatProject.is_archived.is_(False),
+            ))
+            if project is None:
+                raise HTTPException(status_code=404, detail="项目不存在")
         conv.project_id = body.project_id
     if body.is_pinned is not None:
         conv.is_pinned = body.is_pinned
+    if body.is_archived is not None:
+        conv.is_archived = body.is_archived
 
     await db.flush()
     await db.refresh(conv)
@@ -414,9 +556,65 @@ async def update_conversation(
         "title": conv.title,
         "project_id": conv.project_id,
         "is_pinned": conv.is_pinned,
+        "is_archived": conv.is_archived,
         "created_at": to_utc_iso(conv.created_at) if conv.created_at else "",
         "updated_at": to_utc_iso(conv.updated_at) if conv.updated_at else "",
     }
+
+
+@router.post("/{conversation_id}/truncate")
+async def truncate_conversation(
+    conversation_id: int,
+    body: ConversationTruncate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """原地保留消息前缀，清除被截断轮次的展示数据和执行记录。"""
+    from app.utils.mutation_lock import lock_user_mutation
+
+    await lock_user_mutation(db, current_user.id)
+    conversation = await db.scalar(select(ChatConversation).where(
+        ChatConversation.id == conversation_id,
+        ChatConversation.user_id == current_user.id,
+    ))
+    if conversation is None:
+        raise HTTPException(status_code=404, detail="对话不存在")
+
+    messages = (await db.scalars(select(ChatMessage).where(
+        ChatMessage.conversation_id == conversation_id,
+    ).order_by(ChatMessage.id.asc()))).all()
+    kept, to_delete = messages[:body.keep_count], messages[body.keep_count:]
+    if to_delete:
+        deleted_ids = [message.id for message in to_delete]
+        # In this schema turn identity lives on ChatMessage, not on ChatTurn.
+        turn_ids = {message.turn_id for message in to_delete if message.turn_id}
+        await db.execute(delete(ChatUIBlock).where(
+            ChatUIBlock.source_message_id.in_(deleted_ids)))
+        receipt_filter = ChatToolCall.message_id.in_(deleted_ids)
+        if turn_ids:
+            # Include receipts created before an assistant message was persisted.
+            receipt_filter = or_(receipt_filter, (
+                (ChatToolCall.conversation_id == conversation_id)
+                & ChatToolCall.turn_id.in_(turn_ids)))
+        await db.execute(delete(ChatToolCall).where(receipt_filter))
+        if turn_ids:
+            # Execution events and resume claims use ON DELETE CASCADE.
+            # Side threads only reference the conversation and remain intact.
+            await db.execute(delete(ChatTurn).where(
+                ChatTurn.conversation_id == conversation_id,
+                ChatTurn.id.in_(turn_ids)))
+            await db.execute(update(ChatMessage).where(
+                ChatMessage.conversation_id == conversation_id,
+                ChatMessage.turn_id.in_(turn_ids),
+                ChatMessage.id.not_in(deleted_ids),
+            ).values(turn_id=None))
+        # Memory events and action drafts retain their audit history via
+        # ON DELETE SET NULL; UI blocks must be removed before their messages.
+        await db.execute(delete(ChatMessage).where(ChatMessage.id.in_(deleted_ids)))
+        conversation.summary = None
+        conversation.updated_at = utc_now_db()
+        await db.flush()
+    return {"id": conversation.id, "kept_count": len(kept), "deleted_count": len(to_delete)}
 
 
 @router.post("/{conversation_id}/fork")
@@ -467,13 +665,25 @@ async def fork_conversation(
             role=msg.role,
             content=msg.content,
             image_data=msg.image_data,
-            status=msg.status,
+            status='interrupted' if msg.status == 'streaming' else msg.status,
         )
         db.add(copy)
         forked_messages.append((msg, copy))
 
     await db.flush()
     mapping = {original.id: clone.id for original, clone in forked_messages}
+    if mapping:
+        blocks = await db.scalars(select(ChatUIBlock).where(
+            ChatUIBlock.user_id == current_user.id,
+            ChatUIBlock.conversation_id == conversation_id,
+            ChatUIBlock.source_message_id.in_(mapping),
+        ))
+        for block in blocks:
+            db.add(ChatUIBlock(
+                user_id=current_user.id, conversation_id=fork.id,
+                source_message_id=mapping[block.source_message_id], block_id=block.block_id,
+                version=block.version, payload=block.payload,
+            ))
     if mapping:
         original_receipts = (await db.scalars(select(ChatToolCall).where(
             ChatToolCall.user_id == current_user.id,
@@ -496,6 +706,7 @@ async def fork_conversation(
         "title": fork.title,
         "project_id": fork.project_id,
         "is_pinned": fork.is_pinned,
+        "is_archived": fork.is_archived,
         "summary": fork.summary,
         "created_at": to_utc_iso(fork.created_at) if fork.created_at else "",
         "updated_at": to_utc_iso(fork.updated_at) if fork.updated_at else "",
