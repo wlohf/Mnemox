@@ -284,11 +284,23 @@ class MemoryV2Tests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([item.source for item in baseline.items], [item.source for item in shadow.items])
             self.assertEqual(len([item for item in shadow.items if item.kind == "memory"]), 1)
 
+    async def test_worker_skips_unconfigured_embedding_without_touching_users(self):
+        from app.services.memory_index_worker import MemoryIndexWorker
+        with patch.object(settings, "MEMORY_SEMANTIC_ENABLED", True), patch(
+            "app.services.memory_embedding_service.get_memory_index") as index, patch(
+            "app.services.memory_index_worker.sync_user_memory_index", new_callable=AsyncMock) as sync:
+            index.return_value.configuration.return_value.enabled = False
+            result = await MemoryIndexWorker(self.factory).run_once()
+        self.assertEqual(result, {"status": "unconfigured", "upserts": 0})
+        sync.assert_not_awaited()
+
     async def test_worker_stops_cycle_on_provider_failure(self):
         from app.services.memory_index_worker import MemoryIndexWorker
         with patch.object(settings, "MEMORY_SEMANTIC_ENABLED", True), patch(
+            "app.services.memory_embedding_service.get_memory_index") as index, patch(
             "app.services.memory_index_worker.sync_user_memory_index", new_callable=AsyncMock,
             side_effect=RuntimeError("provider unavailable")) as sync:
+            index.return_value.configuration.return_value.enabled = True
             result = await MemoryIndexWorker(self.factory).run_once()
         self.assertEqual(sync.await_count, 1)
         self.assertEqual(result["status"], "degraded")

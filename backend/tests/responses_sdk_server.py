@@ -9,6 +9,7 @@ from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
 LOG = []
+INJECT_VENDOR_EVENT_BEFORE_CREATED = False
 
 
 def ev(kind, **data):
@@ -37,6 +38,9 @@ async def responses(request: Request):
     has_output = any(isinstance(it, dict) and it.get("type") == "function_call_output" for it in items)
 
     async def gen():
+        if INJECT_VENDOR_EVENT_BEFORE_CREATED:
+            # Some compatible relays emit vendor metadata before response.created.
+            yield ev("codex.rate_limits", sequence_number=-1, rate_limits={"remaining": 123})
         yield ev("response.created", sequence_number=0, response=resp_obj("resp_1", [], "in_progress"))
         if has_output or not body.get("tools") or body.get("tool_choice") == "none":
             msg = {"id": "msg_1", "type": "message", "role": "assistant", "status": "completed",

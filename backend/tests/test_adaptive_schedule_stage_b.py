@@ -223,6 +223,39 @@ class StageBTests(unittest.IsolatedAsyncioTestCase):
                 )
             self.assertEqual(cm.exception.status_code, 409)
 
+    async def test_missing_a_day_resumes_the_same_unfinished_route_tasks_before_new_lessons(self):
+        async with self.sessions() as db:
+            await self._confirm_plan(db)
+            yesterday_tasks = (await db.scalars(select(Task).where(
+                Task.goal_id == self.alice_goal, Task.planned_date == TODAY,
+                Task.planner_origin == 'roadmap',
+            ).order_by(Task.id))).all()
+            self.assertGreaterEqual(len(yesterday_tasks), 1)
+            first = yesterday_tasks[0]
+            first_id = first.id
+            first_title = first.title
+            tomorrow = TODAY + timedelta(days=1)
+            with patch('app.services.adaptive_schedule_service.utc_now_db', return_value=NOW + timedelta(days=1)):
+                preview = await build_adaptive_plan(
+                    db, self.alice, self.alice_goal, from_date=tomorrow, days=7,
+                )
+                moved = {m['task_id']: m for m in preview['changes']['move_tasks']}
+                self.assertIn(first_id, moved)
+                self.assertEqual(moved[first_id]['from_date'], TODAY.isoformat())
+                self.assertEqual(moved[first_id]['to_date'], tomorrow.isoformat())
+                self.assertEqual(preview['next_action']['task_id'], first_id)
+                self.assertEqual(preview['next_action']['title'], first_title)
+                # The preview does not secretly move dates or mark courses done.
+                self.assertEqual((await db.get(Task, first_id)).planned_date, TODAY)
+                self.assertEqual((await db.get(Task, first_id)).status, 'pending')
+                result = await confirm_adaptive_plan(
+                    db, self.alice, self.alice_goal, from_date=tomorrow,
+                    days=7, preview_hash=preview['preview_hash'], auto_shift_unlocked=False,
+                )
+                self.assertTrue(any(item['id'] == first_id for item in result['moved_tasks']))
+                self.assertEqual((await db.get(Task, first_id)).planned_date, tomorrow)
+                self.assertEqual((await db.get(Task, first_id)).status, 'pending')
+
     async def test_actual_60_or_240_minutes_never_changes_default_120_or_completes_task(self):
         async with self.sessions() as db:
             await self._confirm_plan(db)
@@ -603,15 +636,18 @@ class StageBTests(unittest.IsolatedAsyncioTestCase):
                 block["kind"] == "roadmap_task" for block in review_day["blocks"]
             ))
 
-            await confirm_adaptive_plan(
-                db,
-                self.alice,
-                self.alice_goal,
-                from_date=TODAY,
-                days=7,
-                preview_hash=preview["preview_hash"],
-                auto_shift_unlocked=False,
-            )
+            # Keep confirmation in the same deterministic clock as the preview.
+            # Otherwise this fixture starts failing as real calendar time advances.
+            with patch("app.services.adaptive_schedule_service.utc_now_db", return_value=NOW):
+                await confirm_adaptive_plan(
+                    db,
+                    self.alice,
+                    self.alice_goal,
+                    from_date=TODAY,
+                    days=7,
+                    preview_hash=preview["preview_hash"],
+                    auto_shift_unlocked=False,
+                )
             await db.refresh(review)
             self.assertEqual(review.scheduled_date, due_at)
             self.assertEqual(review.status, "pending")

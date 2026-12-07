@@ -33,18 +33,12 @@ async def test_output_ceiling_is_learned_and_retried_once():
 
 
 class FakeStream:
-    def __init__(self, owner, body):
-        self.owner = owner
-        self.body = body
-    async def __aenter__(self):
-        self.owner.calls.append(dict(self.body))
-        if 'include' in self.body:
-            raise upstream_400('unsupported include parameter')
-        if 'store' in self.body:
-            raise upstream_400('store parameter is not supported')
-        return self
-    async def __aexit__(self, *args):
-        return False
+    def __init__(self):
+        self.closed = False
+
+    async def aclose(self):
+        self.closed = True
+
     def __aiter__(self):
         async def iterator():
             yield {'type': 'response.output_text.delta', 'delta': 'hello'}
@@ -55,8 +49,17 @@ class FakeStream:
 class FakeResponses:
     def __init__(self):
         self.calls = []
-    def stream(self, **body):
-        return FakeStream(self, body)
+        self.streams = []
+
+    async def create(self, **body):
+        self.calls.append(dict(body))
+        if 'include' in body:
+            raise upstream_400('unsupported include parameter')
+        if 'store' in body:
+            raise upstream_400('store parameter is not supported')
+        result = FakeStream()
+        self.streams.append(result)
+        return result
 
 
 @pytest.mark.asyncio

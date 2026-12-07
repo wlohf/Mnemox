@@ -23,6 +23,39 @@ def call_event(call_id, query):
                                             'arguments': {'query': query}})
 
 
+@pytest.mark.asyncio
+async def test_tool_receipt_is_durable_before_visible_success():
+    observations = []
+    calls = 0
+
+    async def transport(provider, codec, body):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            yield call_event('persisted-call', 'Tool Calling')
+            yield NormalizedEvent('Stop', {'reason': 'tool_use'})
+        else:
+            yield NormalizedEvent('TextDelta', {'text': '完成'})
+            yield NormalizedEvent('Stop', {'reason': 'end'})
+
+    async def executor(name, args):
+        return {'results': [{'id': 1, 'title': 'one note'}]}
+
+    async def persist(record):
+        observations.append(('committed', record['call_id']))
+
+    async for event in run_turn(
+        provider=fake_provider(ChatCompletionsCodec()),
+        messages=[{'role': 'user', 'content': '查笔记'}], system_prompt='system',
+        user_id=1, execute=executor,
+        enabled_tools={'search_notes': COACH_READ_TOOLS['search_notes']},
+        stream_transport=transport, on_tool_receipt=persist,
+    ):
+        if isinstance(event, dict) and event.get('type') == 'tool_call_finished':
+            observations.append(('visible', event['call_id']))
+    assert observations == [('committed', 'persisted-call'), ('visible', 'persisted-call')]
+
+
 async def collect(protocol, transport, executor, *, max_rounds=30, tools=None):
     items = []
     records = []

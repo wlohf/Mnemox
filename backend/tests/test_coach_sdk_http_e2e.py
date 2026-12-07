@@ -126,3 +126,15 @@ async def test_real_openai_responses_sdk_replays_encrypted_reasoning(responses_h
     assert reasoning < function_call < function_result
     assert items[reasoning]['encrypted_content'] == 'enc-1'
     assert items[function_result]['call_id'] == items[function_call]['call_id']
+
+
+@pytest.mark.asyncio
+async def test_real_sdk_run_turn_ignores_vendor_events_before_response_created(responses_http, monkeypatch):
+    """Reproduce the actual chat path: run_turn -> ResponsesCodec -> real SDK HTTP."""
+    monkeypatch.setattr(resp_server, 'INJECT_VENDOR_EVENT_BEFORE_CREATED', True)
+    outcome = await resp_server.main(responses_http)
+    assert outcome is not None
+    assert outcome['error'] is None, outcome
+    assert outcome['text'] == 'RESP-ANSWER'
+    assert outcome['events'].count('tool_call_finished') == 1
+    assert len(outcome['requests']) == 2

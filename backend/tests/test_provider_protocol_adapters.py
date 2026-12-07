@@ -1,6 +1,8 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+
+import httpx
 
 from app.ai.factory import AIProviderFactory
 from app.ai.protocol_adapters import (
@@ -55,6 +57,30 @@ class ProviderProtocolAdapterTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIsInstance(provider, GeminiGenerateContentAdapter)
         self.assertEqual(provider.api_protocol, GEMINI_GENERATE_CONTENT)
+
+    async def test_gemini_catalog_and_generation_use_the_same_custom_endpoint(self):
+        from app.routers.ai_settings import _fetch_model_catalog
+
+        requests = []
+        def respond(request):
+            requests.append((request.method, str(request.url), request.headers.get("x-goog-api-key")))
+            if request.method == "GET":
+                return httpx.Response(200, json={"models": [{"name": "models/gemini-test"}]})
+            return httpx.Response(200, json={"candidates": [{"content": {"role": "model", "parts": [{"text": "ok"}]}}]})
+
+        base = "https://relay.example/google/v1beta/models"
+        with patch("app.routers.ai_settings.create_ai_http_client", return_value=httpx.AsyncClient(transport=httpx.MockTransport(respond))), \
+             patch("app.ai.gemini_provider.create_ai_http_transport", return_value=httpx.MockTransport(respond)):
+            models = await _fetch_model_catalog(GEMINI_GENERATE_CONTENT, "fixture", base)
+            provider = AIProviderFactory.create_provider_from_settings(
+                provider_name="relay", api_key="fixture", model=models[0],
+                base_url=base, api_protocol=GEMINI_GENERATE_CONTENT,
+            )
+            try:
+                assert await provider.chat([{"role": "user", "content": "hi"}]) == "ok"
+            finally:
+                await provider.close_extraction()
+        assert requests == [("GET", base, "fixture"), ("POST", base + "/gemini-test:generateContent", "fixture")]
 
     async def test_responses_adapter_uses_responses_for_plain_chat(self):
         provider = AIProviderFactory.create_provider_from_settings(

@@ -9,7 +9,9 @@ import app.models
 from app.models.user import User
 from app.models.ai_settings import AIProviderSetting
 from app.models.ai_routing import AIRoutingSetting
-from app.routers.ai_settings import QuickConnectRequest, quick_connect_provider
+from app.routers.ai_settings import (
+    ProviderCreate, ProviderUpdate, QuickConnectRequest, create_provider, quick_connect_provider, update_provider,
+)
 from app.ai.quick_connect import detect_candidate, choose_chat_model
 from app.utils.provider_credentials import user_provider_key
 
@@ -46,7 +48,39 @@ class QuickConnectTests(unittest.IsolatedAsyncioTestCase):
         assert key not in provider.api_key
         assert user_provider_key(provider) == key
         route=(await self.db.scalars(select(AIRoutingSetting).where(AIRoutingSetting.scenario=='chat_main'))).one()
-        assert route.provider_name == result.provider_name
+        assert route.provider_name is None and route.model is None
+
+    async def test_primary_save_switches_accounts_default_and_preserves_scene_overrides(self):
+        from app.ai.factory import AIProviderFactory
+        current = await create_provider(ProviderCreate(
+            display_name="original", model="model-a", api_key="test-one", make_active=True,
+            max_context_tokens=32000,
+        ), self.db, self.user)
+        route = (await self.db.scalars(select(AIRoutingSetting))).one()
+        route.provider_name, route.model = current.provider_name, "model-a"
+        other_user = User(username="other", email="other@example.test", hashed_password="unused")
+        self.db.add(other_user)
+        await self.db.commit()
+        other = await create_provider(ProviderCreate(
+            display_name="original", model="other-model", api_key="test-other", make_active=True,
+        ), self.db, other_user)
+        second = await create_provider(ProviderCreate(
+            display_name="alternate", model="model-b", api_key="test-two", make_active=True,
+        ), self.db, self.user)
+        saved = await update_provider(second.provider_name, ProviderUpdate(
+            model="model-c", available_models=["model-b", "model-c"],
+        ), self.db, self.user)
+        assert saved.is_active and saved.available_models == ["model-b", "model-c"]
+        following = await AIProviderFactory.create_provider(db=self.db, user_id=self.user.id, scenario="wrong_detect")
+        pinned = await AIProviderFactory.create_provider(db=self.db, user_id=self.user.id, scenario="chat_main")
+        assert (following.provider_name, following.model) == (second.provider_name, "model-c")
+        assert (pinned.provider_name, pinned.model) == (current.provider_name, "model-a")
+        saved = await update_provider(current.provider_name, ProviderUpdate(make_active=True), self.db, self.user)
+        assert saved.is_active and saved.max_context_tokens == 32000
+        active = (await self.db.scalars(select(AIProviderSetting).where(AIProviderSetting.is_active.is_(True)))).all()
+        assert {(row.user_id, row.provider_name) for row in active} == {
+            (self.user.id, current.provider_name), (other_user.id, other.provider_name),
+        }
 
     async def test_failed_probe_never_saves_provider_or_key(self):
         fake=SimpleNamespace(chat=AsyncMock(side_effect=RuntimeError('upstream failed')))
