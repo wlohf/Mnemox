@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+import re
 import os
 import ipaddress
 import jwt
@@ -12,30 +13,43 @@ from typing import Deque
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse, Response
+from starlette.exceptions import HTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.config import settings
 
 # Token exchange and revocation share the stricter login budget.
 _OAUTH_CREDENTIAL_PATHS = frozenset({"/api/oauth/token"})
-_AUTH_CREDENTIAL_PATHS = frozenset({"/api/auth/login", "/api/auth/register", "/api/auth/password-reset/check", "/api/auth/password-reset/confirm", "/api/auth/password-reset/request", "/api/auth/email/verify/confirm"})
+_AUTH_CREDENTIAL_PATHS = frozenset({
+    "/api/auth/login", "/api/auth/register", "/api/auth/password-reset/check",
+    "/api/auth/password-reset/confirm", "/api/auth/password-reset/request",
+    "/api/auth/email/verify/confirm", "/api/system/demo-prefill",
+})
+_DEMO_AI_PREFIXES = ("/api/chat", "/api/side-threads")
 
 
-def _signed_session_user_id(request: Request) -> str | None:
+def _signed_session_identity(request: Request) -> tuple[str | None, str | None]:
     """Never trust caller-provided user IDs; verify the signed session token."""
     token = request.cookies.get(settings.AUTH_COOKIE_NAME) or ""
     authorization = request.headers.get("authorization", "")
     if not token and authorization.lower().startswith("bearer "):
         token = authorization[7:].strip()
     if not token:
-        return None
+        return None, None
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"])
         user_id = payload.get("sub")
+        username = str(payload.get("username") or "").strip().casefold() or None
         if user_id is not None and str(user_id).isdigit():
-            return str(user_id)
+            return str(user_id), username
     except (InvalidTokenError, ValueError, TypeError):
         pass
-    return None
+    return None, None
+
+
+def _signed_session_user_id(request: Request) -> str | None:
+    uid, _ = _signed_session_identity(request)
+    return uid
 
 
 
@@ -54,7 +68,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; "
-            "form-action 'self'; object-src 'none'; script-src 'self'; "
+            "frame-src 'self' blob:; form-action 'self'; object-src 'none'; script-src 'self'; "
             "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; "
             "font-src 'self' data:; connect-src 'self' https:; "
             "worker-src 'self' blob:; manifest-src 'self'",
@@ -64,30 +78,68 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
-class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next) -> Response:
-        content_length = request.headers.get("content-length")
-        if content_length:
-            try:
-                size = int(content_length)
-            except ValueError:
-                size = 0
-            limit_mb = settings.MAX_REQUEST_BODY_MB
-            if request.url.path == "/api/materials/upload":
-                # Multipart needs a little boundary overhead; the route itself
-                # enforces the exact material-file limit while streaming.
-                limit_mb = settings.MATERIAL_UPLOAD_MAX_MB + 5
-            elif request.url.path in {
-                "/api/images/upload",
-                "/api/images/upload-background",
-                "/api/images/upload-batch",
-            }:
-                # Do not let an image request reserve the much larger material
-                # upload allowance before the image route can reject it.
-                limit_mb = settings.IMAGE_UPLOAD_MAX_MB + 5
-            if limit_mb > 0 and size > limit_mb * 1024 * 1024:
-                return JSONResponse(status_code=413, content={"detail": f"请求体超过限制 ({limit_mb}MB)"})
-        return await call_next(request)
+class _RequestBodyTooLarge(HTTPException):
+    """HTTPException survives FastAPI's body-parser exception handling."""
+
+
+class RequestSizeLimitMiddleware:
+    """Count incoming ASGI bytes lazily, without buffering bodies or SSE."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope)
+        limit_mb = settings.MAX_REQUEST_BODY_MB
+        if request.url.path in {"/api/materials/upload", "/api/materials/upload-archive"}:
+            # Routes enforce exact file limits; reserve multipart overhead here.
+            limit_mb = settings.MATERIAL_UPLOAD_MAX_MB + 5
+        elif request.url.path in {
+            "/api/images/upload", "/api/images/upload-background", "/api/images/upload-batch",
+        } or re.fullmatch(r"/api/materials/\d+/assets", request.url.path):
+            limit_mb = settings.IMAGE_UPLOAD_MAX_MB + 5
+        if limit_mb <= 0:
+            await self.app(scope, receive, send)
+            return
+        limit = limit_mb * 1024 * 1024
+        detail = f"请求体超过限制 ({limit_mb}MB)"
+        try:
+            declared_size = int(request.headers.get("content-length", "0"))
+        except ValueError:
+            declared_size = 0
+        if declared_size > limit:
+            await JSONResponse(status_code=413, content={"detail": detail})(scope, receive, send)
+            return
+
+        total = 0
+        response_started = False
+
+        async def limited_receive() -> Message:
+            nonlocal total
+            message = await receive()
+            if message["type"] == "http.request":
+                total += len(message.get("body", b""))
+                if total > limit:
+                    raise _RequestBodyTooLarge(status_code=413, detail=detail)
+            return message
+
+        async def tracked_send(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except _RequestBodyTooLarge:
+            # FastAPI normally handles this exception itself. Bare ASGI apps
+            # propagate it here; never start a second response after SSE starts.
+            if response_started:
+                raise
+            await JSONResponse(status_code=413, content={"detail": detail})(scope, receive, send)
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -108,7 +160,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:
         enabled = settings.RATE_LIMIT_ENABLED or _is_production()
-        if not enabled or request.url.path in {"/health", "/"}:
+        if (
+            not enabled
+            or request.url.path in {"/health", "/"}
+            or (
+                request.method == "OPTIONS"
+                and "origin" in request.headers
+                and "access-control-request-method" in request.headers
+            )
+        ):
             return await call_next(request)
 
         now = time.monotonic()
@@ -116,9 +176,21 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         client = get_request_client_ip(request)
         path = request.url.path
         credential_path = path in _AUTH_CREDENTIAL_PATHS or path in _OAUTH_CREDENTIAL_PATHS
-        signed_user = None if credential_path else _signed_session_user_id(request)
+        signed_user, signed_username = (None, None) if credential_path else _signed_session_identity(request)
+        locked_demos = {
+            item.strip().casefold()
+            for item in str(getattr(settings, "LOCKED_DEMO_USERNAMES", "") or "").split(",")
+            if item.strip()
+        }
+        is_demo_ai_call = (
+            bool(signed_username and signed_username in locked_demos)
+            and request.method == "POST"
+            and any(path == prefix or path.startswith(f"{prefix}/") for prefix in _DEMO_AI_PREFIXES)
+        )
         if credential_path:
             bucket, limit = f"{client}:auth", settings.AUTH_RATE_LIMIT_PER_MINUTE
+        elif is_demo_ai_call:
+            bucket, limit = f"{client}:demo_ai", settings.DEMO_AI_RATE_LIMIT_PER_MINUTE
         elif signed_user:
             bucket, limit = f"user:{signed_user}:api", settings.USER_RATE_LIMIT_PER_MINUTE
         else:

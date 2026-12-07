@@ -9,7 +9,7 @@ from starlette.responses import JSONResponse
 
 from app.mcp.oauth import challenge, oauth_urls
 from app.models.user import User
-from app.services.oauth_service import ACCESS_PREFIX, SUPPORTED_SCOPES, SCOPE_SYNC, authenticate_access_token
+from app.services.oauth_service import ACCESS_PREFIX, SUPPORTED_SCOPES, SCOPE_SYNC, SCOPE_WRITE, authenticate_access_token
 from app.services.personal_access_token_service import (
     PERSONAL_TOKEN_PREFIX, authenticate_personal_token,
 )
@@ -91,6 +91,6 @@ class MCPIdentityMiddleware:
         # DSH's model-facing bridge ALWAYS uses this header: the model cannot
         # upload chats even if the token also permits explicit plugin sync.
         if request.headers.get('x-mnemox-read-only') == '1':
-            scopes = frozenset(scopes) - {SCOPE_SYNC}
+            scopes = frozenset(scopes) - {SCOPE_SYNC, SCOPE_WRITE}
         state["mcp_scopes"] = scopes
         await self.app(scope, receive, send)
