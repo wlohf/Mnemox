@@ -1,0 +1,155 @@
+# 2026-12-07：聊天体验与学习提醒优化
+
+## 本周期目标与范围
+
+让教练对话更顺畅、切换页面不轻易打断正在生成的回复，改善原文、图片和输入续接体验；减少明确日常学习进度的重复确认。
+
+本记录区分三个事实：**功能实现、Docker 部署、Git 提交**。今日功能已分批部署，但当前仓库混有大量更早的未提交改造，不能把整个工作区或现网版本声称为“今日八个独立提交”。
+
+- 整理前基线：`main@af590c4`，提交时间为 2026-11-15。
+- 整理开始时 `git status --short` 有 828 项，包含历史修改、未跟踪文件及删除；暂存区为空。
+- 本地跟踪引用显示相对 `origin/main` 超前 184 个提交；本轮未 fetch，不据此判断远程最新分歧或直接推送。
+- 不做：删除或回退既有 UI / 功能 / 动效、整仓打包提交、自动 push / merge / Release、批量修改存量错题时间。
+- 尚无本轮前后对照的真人效率或性能指标，不宣称学习效果、首字速度或帧率达到某个量化提升。
+
+## 已完成：按模块梳理
+
+### 1. 思考强度与液态玻璃滑块
+
+- 恢复液态玻璃滑块及玻璃发光、热度火焰表现，提供轻量、均衡、深入、极深、拉满五个界面档位，保存用户选择。
+- 主聊天、快捷聊天和续跑请求透传 `reasoning_effort`；后端在 Provider、协议适配和工具循环中映射参数，拒绝不支持参数时按既有兼容机制降级。
+- 关键文件：`frontend/src/ui/LiquidSlider.tsx`、`liquidSlider.module.css`，`frontend/src/features/coach/Composer.tsx`、`chatModelOptions.ts`，`frontend/src/services/chatApi.ts`，`backend/app/ai/request_params.py`、providers / codecs / `turn_runtime.py`，聊天及续跑路由。
+- **能力边界**：五档是界面偏好，不代表所有供应商都有五个真实独立推理档位。当前 OpenAI 路径将 `xhigh` / `max` 保守映射为 `high`；Claude 思考预算还受最大输出限制。
+
+### 2. 更平滑的流式输出
+
+- 前端增加自适应 `requestAnimationFrame` 文本平滑器，积压变多时加速，停止 / 结束时清空缓冲；尊重减少动效设置。
+- 流式期间延后代码高亮，减少每次小增量触发的渲染工作。
+- 后端进度刷新窗口由 120ms 调为 35ms；已经持久化的文本拆为最多 32 字符的 SSE 帧，继续保持先落库再向客户端输出。
+- 关键文件：`frontend/src/features/coach/streamSmoother.ts`、`useChatController.ts`，`frontend/src/ui/Prose.tsx`，`backend/app/routers/chat.py`、`backend/app/services/chat_stream_pump.py`。
+- **验证边界**：自动化验证文本顺序、停止与持久化；没有真实浏览器性能剖析，不把 35ms 配置解释为用户端固定延迟保证。
+
+### 3. 站内切页时保留正在生成的回复
+
+- 新增 `backgroundStreamStore`，组件卸载后保留已经建立的 SSE；返回对话时恢复当前内容并接续实时更新。
+- 保留主动停止、会话失效和账号隔离；不是把停止操作改成后台继续。
+- 关键文件：`frontend/src/features/coach/backgroundStreamStore.ts`、`useChatController.ts` 及相关回归测试。
+- **能力边界**：只在同一个浏览器页面运行期间保持流，不是独立服务端持久任务；不保证刷新、关页、断网之后仍持续生成。
+
+### 4. 原文阅读器入口与拖拽
+
+- 增强已有右侧阅读器：顶栏提供“对照原文”，右侧增加“原文”入口，方便从聊天返回资料。
+- 拖动宽度时通过 rAF 更新 CSS 变量，松手后再提交 React state 并保存宽度，减少拖拽时整页重绘。
+- 关键文件：`frontend/src/features/coach/CoachPage.tsx`、`SourceReaderPanel.tsx`、`sourceReader.module.css`。
+- 这是既有阅读能力的入口和交互增强，不是从零新增完整阅读器。
+
+### 5. 未发送文字的本地草稿
+
+- 按用户、对话、主聊天 / 快捷聊天分别保存文字草稿，切页返回时继续输入；成功发送后清理对应草稿。
+- 关键文件：`frontend/src/features/coach/Composer.tsx` 及其调用方。
+- 草稿保存在当前浏览器 `localStorage`，不是云端多设备同步；不宣称附件和所有编辑上下文都被持久保存。
+
+### 6. 当前对话内重新生成与编辑重发
+
+- 新增 `POST /api/conversations/{conversation_id}/truncate` 及客户端接口。
+- 重新生成、编辑重发会在当前对话中截断对应后续内容再发出，不再隐式创建分支；用户显式“创建分支”仍保留新对话语义。
+- 服务端同步清理相关轮次、工具记录、UIBlock 和摘要，沿用归属及执行状态检查。
+- 关键文件：`backend/app/routers/conversations.py`、`backend/tests/test_conversation_truncate.py`，`frontend/src/services/conversationApi.ts`、`frontend/src/features/coach/useChatController.ts`。
+- **数据影响**：该操作会移除被截断的后续历史，不是保留旧回答的版本归档；需要保留旧路径时使用显式分支。
+
+### 7. 图片引用、预览与大图
+
+- 强化资料图片引用规则，原图链接支持悬停预览及点击查看大图。
+- 修复预览卡片点击未绑定、Lightbox 层级与缩放问题，并补救 `[/api/materials/...png]` 一类裸路径显示。
+- 关键文件：`backend/app/services/material_image_prompt.py` 及图片上下文调用点，`frontend/src/ui/Prose.tsx`、`ImageLightbox.tsx`、`imageLightbox.module.css`、`FigureExplainBlock.tsx`。
+- 这是已有资料图片能力的修复与增强，不表示自动识图质量或所有历史图片路径均已完成真实场景验收。
+
+### 8. 错题到期与学习进度记忆
+
+- 新建错题首次到期改为**创建后满一天**，同时对齐错题行与复习排程；不是次日零点。后续仍使用现有 FSRS 优先、SM-2 兜底调度。
+- 不批量回填已经存在的错题时间。
+- 对用户明确说出的当前章节 / 学习进度，允许基于用户消息证据自动确认，并把旧进度与声明标记为被替代，保留历史链。
+- 敏感内容、凭据、锁定事实、用户已拒绝的键、真正冲突及缺乏用户证据的推断继续受保护，不把所有长期目标或偏好静默覆盖。
+- 移除无实际用途的进度夸奖 toast；不是关闭所有记忆通知、错误反馈或确认入口。
+- 关键文件：`backend/app/routers/wrong_questions.py`、`backend/app/services/conversation_digest_service.py`、`memory_declaration_service.py`、`coach_remember.py`，对应错题和记忆测试，以及聊天进度反馈调用点。
+
+## 验证结果
+
+### 本轮整理时重新运行
+
+| 验证对象 | 范围 | 结果 |
+| --- | --- | --- |
+| 当前工作区前端 | Composer、模型选项、平滑器、controller、CoachPage、原文面板、快捷聊天、chat API、Prose、FigureExplain、i18n | 11 文件 / 83 项通过 |
+| 当前工作区前端 | `npx tsc --noEmit` | 通过 |
+| 当前工作区后端 | 参数、思考强度、流生命周期、持久化、timeline、truncate、图片、错题、digest、remember，10 个测试文件 | 132 项通过、62 子测试通过、1 项失败 |
+| `af590c4` 导出快照 + 仅错题路由和对应测试 | `test_learning_recommendations.py` | 8 项通过 |
+| `af590c4` 导出快照 + 仅本轮进度记忆代码块及相关文件 | digest、remember、自动声明、审核门禁、时态生命周期、声明，6 个测试文件 | 49 项通过 |
+| 已提交的 `89152c7` 干净导出快照 | 上述错题与记忆组合，7 个测试文件；不含其他工作区改动 | 57 项通过 |
+
+后端唯一失败为 `test_ai_request_params.py::ProviderWireTests::test_claude_stream_400_reads_body_and_shows_real_reason`：测试期望原始英文错误 `model name is invalid`，安全 formatter 返回中文安全摘要。此前已识别，不在整理提交时放宽安全输出或擅自修改断言；本组合不能写成“全部通过”。
+
+前端运行环境为 Node `v26.14.0`。直接调用 Vitest 时，Node 原生 Web Storage 与 jsdom 冲突导致 `localStorage` 不可用，首轮 51 项失败；仅对测试进程设置 `NODE_OPTIONS=--no-experimental-webstorage` 后 83 项全部通过，未为此修改产品源码。
+
+可复验的前端命令（在 `frontend/` 下）：
+
+```bash
+NODE_OPTIONS=--no-experimental-webstorage npx vitest run \
+  src/features/coach/ComposerSkills.test.tsx src/features/coach/chatModelOptions.test.ts \
+  src/features/coach/streamSmoother.test.ts src/features/coach/useChatController.test.tsx \
+  src/features/coach/CoachPage.test.tsx src/features/coach/SourceReaderPanel.test.tsx \
+  src/features/companion/QuickChat.test.tsx src/services/chatApi.test.ts \
+  src/ui/Prose.test.tsx src/ui/FigureExplainBlock.test.tsx src/i18n/i18n.test.ts
+npx tsc --noEmit
+```
+
+后端工作区命令（在 `backend/` 下）：
+
+```bash
+venv/bin/python -m pytest -q \
+  tests/test_ai_request_params.py tests/test_reasoning_effort.py \
+  tests/test_stream_lifecycle_phase2.py tests/test_chat_stream_persistence.py \
+  tests/test_turn_timeline_and_orb_prefs.py tests/test_conversation_truncate.py \
+  tests/test_coach_material_images.py tests/test_learning_recommendations.py \
+  tests/test_conversation_digest_s4.py tests/test_coach_remember_s15.py
+```
+
+### 今日实现阶段已有证据
+
+- 多批前端专项、类型检查和 Docker 生产构建曾通过；最后原文面板拖拽专项为 2 文件 / 6 项通过。
+- 后端分模块验收已报告：流式 32 项通过；truncate / 图片直接专项 13 项及 8 子测试通过、回归 44 项通过；错题相关 49 项及 25 子测试通过；记忆相关 102 项及 10 子测试通过。
+- 上述批次范围重叠，不与本轮复验数字相加；也不替代全量前后端回归、真实供应商兼容及真实浏览器性能测试。
+
+## 模块提交与历史边界
+
+本轮已完成以下两个本地业务提交，均先在旧基线上独立验证；文档另行归档，不夹带其余工作区：
+
+| 模块 | 提交范围 | 状态 |
+| --- | --- | --- |
+| 新错题首次到期 | `wrong_questions.py` 与 `test_learning_recommendations.py`，无其他业务改动 | `43a0345`，隔离测试 8 项通过 |
+| 有证据的章节进度记忆 | digest 的进度识别 / 替代代码块、声明服务、remember 说明及两份相关测试 | `89152c7`，隔离测试 49 项通过 |
+| 更新记录与后续流程 | 本日志、维护说明、模板，以及导航 / 进度的本轮增量 | 随本日志独立归档；SHA 以该路径的 Git 历史为准 |
+| 其余聊天体验集成及前端提醒调整 | 依赖未提交的聊天重构、阅读器、图片组件、协议及执行基础 | 保留工作区，待确认历史基线范围 |
+
+隔离进度记忆提交时，特意不包含 `conversation_digest_service.py` 中已有的摘要调度、模型调用事务和批处理预算改造。导航及进度文档也只提交本轮新增段落，不夹带 11 月已有的文档变更。
+
+无法可靠整块提交的原因：
+
+- `Composer.tsx` 相对旧 HEAD 为 695 行新增 / 48 行删除，`useChatController.ts` 为 1149 / 152，`chat.py` 为 580 / 864，不能把这些差异全归为今天。
+- `LiquidSlider.tsx`、`ImageLightbox.tsx`、`SourceReaderPanel.tsx`、`chat_stream_pump.py` 等今日修改文件本来就尚未跟踪，缺少今天修改前的完整文件快照。
+- `git diff` 能证明它们与旧 HEAD 不同，不能还原每行改动的日期；把完整文件暂存会同时纳入历史基线。
+
+继续整理其余模块前，需明确允许纳入哪些历史依赖，再建立可构建基线并分模块归档。未获得确认时，不进行整仓提交或伪造八个可独立构建的今日提交。
+
+## 部署、数据与发布状态
+
+- **Docker 部署**：今日功能已分批部署，最后一次仅重建前端用于拖拽优化；此前检查首页 HTTP 200、`/health` 返回 `{"status":"ok"}`。本轮整理不再次部署，也不把此前探测当成此刻的新健康检查。
+- **Git**：本地业务提交为 `43a0345`、`89152c7`，文档单列归档；未 push，未创建或合并 PR，未打 tag / GitHub Release。现网仍包含未进入 Git 的历史代码，不声称能仅由这些局部提交完整重建。
+- **数据库**：本轮不新增错题回填或生产数据迁移；截断接口只在用户执行相应聊天操作时处理该对话历史。
+- **隐私**：文字草稿保存在本地浏览器；后台流按账号 / 会话隔离。运行日志、隔离数据库、备份和真实密钥不提交。
+- **回滚**：未实际执行。代码反向变更应在整理好的候选分支核验；当前脏工作区不执行批量恢复、重置或覆盖。部署回滚还需核对上一镜像及数据兼容，不能用旧 `af590c4` 冒充当前版本。
+
+## 可供后续发布说明提炼的短版
+
+教练对话恢复五档思考强度选择，输出更平滑，站内切页时可保留正在生成的回复；原文对照、面板拖拽和图片大图查看更顺手，未发送文字支持本地草稿。重新生成与编辑重发留在当前对话内，显式分支仍可保留另一条路径。新错题创建满一天后再进入到期复习，明确的日常章节进度减少重复确认。
+
+对外使用前仍需说明供应商档位映射、页内后台流和本地草稿边界，并完成候选提交、远程同步与发布验收；这段文案不是已经公开发布的声明。

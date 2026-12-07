@@ -56,6 +56,7 @@
 
 ## 持续记录
 
+- [2026-12-07 聊天体验与学习提醒优化](updates/2026/2026-12-07_chat-experience-and-learning-policy.md)：八个模块的实际改动、验证、部署与本地提交边界；历史工作区依赖单列。
 - [更新记录模板](updates/_template.md)
 - [2026-09-28 SQLite 与 PostgreSQL 统一迁移与方言收拢](updates/2026/2026-09-28_sqlite-postgres-unified-schema.md)
 - [2026-09-28 向量重置、关键词检索与数据归属修复](updates/2026/2026-09-28_retrieval-reset-keyword-owner-hardening.md)
