@@ -1,4 +1,5 @@
 """认证工具：密码哈希、JWT 生成与验证、FastAPI 依赖"""
+from app.utils.utc import utc_now_db
 from datetime import datetime, timedelta
 import os
 from typing import Optional
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_db
 from app.models.user import User
+from app.models.revoked_session_token import RevokedSessionToken
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
@@ -48,7 +50,7 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
-    expire = datetime.utcnow() + (expires_delta or timedelta(hours=settings.ACCESS_TOKEN_EXPIRE_HOURS))
+    expire = utc_now_db() + (expires_delta or timedelta(hours=settings.ACCESS_TOKEN_EXPIRE_HOURS))
     token_version = int(to_encode.pop("token_version", 0))
     to_encode.update({"exp": expire, "jti": uuid4().hex, "tv": token_version})
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm="HS256")
@@ -83,6 +85,13 @@ async def get_user_from_token(token: str, db: AsyncSession) -> User:
         raise credentials_exception
     if token_version != int(getattr(user, "token_version", 0) or 0):
         raise credentials_exception
+    jti = payload.get("jti")
+    if jti:
+        revoked = await db.execute(select(RevokedSessionToken.id).where(
+            RevokedSessionToken.user_id == user.id, RevokedSessionToken.jti == str(jti)
+        ))
+        if revoked.scalar_one_or_none() is not None:
+            raise credentials_exception
     return user
 
 

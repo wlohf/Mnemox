@@ -13,6 +13,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+from pathlib import Path
 import random
 import sqlite3
 from dataclasses import dataclass
@@ -20,7 +22,7 @@ from datetime import date, datetime, timedelta
 
 import bcrypt
 
-DB_PATH = "E:/xyleisure/StudyAssitant/data/study.db"
+DB_PATH = os.environ.get("MNEMOX_SEED_DB_PATH", str(Path(__file__).resolve().parent.parent / "data" / "study.db"))
 
 
 @dataclass

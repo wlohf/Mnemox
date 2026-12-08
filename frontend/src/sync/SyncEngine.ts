@@ -1,7 +1,17 @@
 import { db as activeDb, type ModuleName, type QueuedOperation } from '../db/studyDb'
 import { isNetworkOnline } from '../services/apiClient'
-import { claimOperation, deleteLocalGoalChildren } from './enqueueOperation'
-import { acknowledgeOperation, serverMeta, serverVersion, type PushResult, type ServerEntity } from './syncProtocol'
+import { claimOperation, DeferredDependencyError, deleteLocalGoalChildren } from './enqueueOperation'
+import { LOCAL_SYNC_NEEDED } from './syncEvents'
+import { notifyTaskCompleted } from '../services/dailyFeedbackApi'
+import { invalidateToday } from '../app/queryClient'
+import {
+  acknowledgeOperation,
+  clearSyncCapabilitiesCache,
+  serverMeta,
+  serverVersion,
+  type PushResult,
+  type ServerEntity,
+} from './syncProtocol'
 
 // ── Adapter interface ──
 
@@ -41,8 +51,13 @@ export class SyncEngine {
   private listeners = new Set<Listener>()
   private state: SyncState = { status: 'idle', online: navigator.onLine, failedCount: 0, conflictCount: 0 }
   private intervalId: ReturnType<typeof setInterval> | null = null
+  private localSyncTimerId: ReturnType<typeof setTimeout> | null = null
+  private started = false
+  private readonly syncIntervalMs = 5 * 60_000
+  private readonly localSyncDebounceMs = 150
   private currentSyncPromise: Promise<void> | null = null
   private followUpRequested = false
+  private followUpOptions: SyncOptions = {}
   private authenticated = false
   private generation = 0
   private stopController = new AbortController()
@@ -59,54 +74,106 @@ export class SyncEngine {
 
   // ── Lifecycle ──
 
+  private startTimer() {
+    if (!this.authenticated || document.visibilityState === 'hidden' || this.intervalId) return
+    this.intervalId = window.setInterval(() => {
+      void this.syncAll()
+    }, this.syncIntervalMs)
+  }
+
+  private stopTimer() {
+    if (this.intervalId) {
+      window.clearInterval(this.intervalId)
+      this.intervalId = null
+    }
+  }
+
+  private handleVisibility = () => {
+    if (!this.authenticated) return
+    if (document.visibilityState === 'hidden') {
+      this.stopTimer()
+    } else {
+      this.startTimer()
+      void this.syncAll()
+    }
+  }
+
+  private handleFocus = () => {
+    if (this.authenticated && document.visibilityState !== 'hidden') void this.syncAll()
+  }
+
+  private clearLocalSyncTimer() {
+    if (this.localSyncTimerId !== null) {
+      window.clearTimeout(this.localSyncTimerId)
+      this.localSyncTimerId = null
+    }
+  }
+
+  private handleLocalSyncNeeded = () => {
+    if (!this.authenticated) return
+    this.clearLocalSyncTimer()
+    this.localSyncTimerId = window.setTimeout(() => {
+      this.localSyncTimerId = null
+      if (this.authenticated) void this.syncAll()
+    }, this.localSyncDebounceMs)
+  }
+
   start(isAuthenticated = true) {
     this.authenticated = isAuthenticated
     if (!this.authenticated) {
       this.stop()
       return
     }
-    if (this.intervalId) return
+    if (this.started) return
+    this.started = true
     this.stopController = new AbortController()
     window.addEventListener('online', this.handleOnline)
     window.addEventListener('offline', this.handleOffline)
+    window.addEventListener('focus', this.handleFocus)
+    window.addEventListener(LOCAL_SYNC_NEEDED, this.handleLocalSyncNeeded)
+    document.addEventListener('visibilitychange', this.handleVisibility)
     this.state.online = navigator.onLine
     if (!navigator.onLine) this.setState({ status: 'offline', online: false })
-
-    if (this.intervalId) {
-      return
-    }
-
-    // Periodic sync every 30 seconds
-    this.intervalId = setInterval(() => {
-      void this.syncAll()
-    }, 30_000)
-
-    // Initial sync
-    void this.syncAll()
+    this.startTimer()
+    if (document.visibilityState !== 'hidden') void this.syncAll()
   }
 
   stop() {
     this.authenticated = false
+    this.started = false
     ++this.generation
     this.followUpRequested = false
+    this.followUpOptions = {}
+    this.clearLocalSyncTimer()
+    clearSyncCapabilitiesCache()
     this.stopController.abort()
     window.removeEventListener('online', this.handleOnline)
     window.removeEventListener('offline', this.handleOffline)
-    if (this.intervalId) {
-      clearInterval(this.intervalId)
-      this.intervalId = null
-    }
+    window.removeEventListener('focus', this.handleFocus)
+    window.removeEventListener(LOCAL_SYNC_NEEDED, this.handleLocalSyncNeeded)
+    document.removeEventListener('visibilitychange', this.handleVisibility)
+    this.stopTimer()
     this.setState({ status: 'idle', online: navigator.onLine, failedCount: 0, conflictCount: 0, lastError: undefined })
   }
 
   // ── Public API ──
 
+  private mergeSyncOptions(base: SyncOptions, incoming: SyncOptions): SyncOptions {
+    return {
+      retryFailed: Boolean(base.retryFailed || incoming.retryFailed),
+    }
+  }
+
   async syncAll(options: SyncOptions = {}) {
-    this.followUpRequested = true
+    this.clearLocalSyncTimer()
     if (this.currentSyncPromise) {
+      this.followUpRequested = true
+      this.followUpOptions = this.mergeSyncOptions(this.followUpOptions, options)
       await this.currentSyncPromise
       return
     }
+    this.followUpRequested = false
+    this.followUpOptions = {}
     const syncPromise = this.drainSyncRequests(options)
     this.currentSyncPromise = syncPromise
     try {
@@ -120,11 +187,13 @@ export class SyncEngine {
 
   private async drainSyncRequests(options: SyncOptions) {
     let nextOptions = options
-    do {
-      this.followUpRequested = false
+    while (true) {
       await this.runSync(nextOptions)
-      nextOptions = {}
-    } while (this.followUpRequested)
+      if (!this.followUpRequested) break
+      this.followUpRequested = false
+      nextOptions = this.followUpOptions
+      this.followUpOptions = {}
+    }
   }
 
   private async runSync(options: SyncOptions = {}) {
@@ -151,6 +220,8 @@ export class SyncEngine {
         try {
           await adapter.pullAll()
         } catch (e) {
+          const status = e && typeof e === 'object' ? (e as { status?: number }).status : undefined
+          if (status === 401 || status === 403) throw e
           pullFailed = true
           console.warn(`[SyncEngine] pullAll failed for module=${adapter.module}`, e)
         }
@@ -181,6 +252,11 @@ export class SyncEngine {
       }
     } catch (e) {
       if (!this.isActive(generation)) return
+      const status = e && typeof e === 'object' ? (e as { status?: number }).status : undefined
+      if (status === 401 || status === 403) {
+        this.followUpRequested = false
+        this.followUpOptions = {}
+      }
       const message = this.formatError(e)
       if (!isNetworkOnline()) {
         this.setState({ status: 'offline', online: false, lastError: message })
@@ -299,10 +375,20 @@ export class SyncEngine {
           else result = await adapter.pushDelete(op)
           if (!this.isActive(generation)) return 0
           await acknowledgeOperation(op, result, adapter.mapServer, db)
+          if (op.module === 'goalTasks' && result?.server.status === 'completed') {
+            void invalidateToday()
+            notifyTaskCompleted()
+          }
           break
         } catch (error) {
           if (!this.isActive(generation)) return 0
-          const { status, code } = error as { status?: number; code?: string }
+          if (error instanceof DeferredDependencyError || (error && typeof error === 'object' && (error as { deferred?: boolean }).deferred === true)) {
+            break
+          }
+          const { status, code } = (error && typeof error === 'object' ? error : {}) as { status?: number; code?: string }
+          if (status === 401 || status === 403) {
+            throw error
+          }
           if (code === 'SYNC_CONFLICT' || status === 412 || (status === 404 && ['update', 'review'].includes(op.opType))) {
             // Keep the immutable operation and all later intent until the user
             // explicitly chooses. A failed preview fetch must not discard either.
@@ -313,11 +399,19 @@ export class SyncEngine {
               await this.markOperationConflicted(op, remote)
             } catch (previewError) {
               if (!this.isActive(generation)) return 0
+              const previewStatus = previewError && typeof previewError === 'object' ? (previewError as { status?: number }).status : undefined
+              if (previewStatus === 401 || previewStatus === 403) throw previewError
               await this.markOperationFailed(op, this.formatError(previewError), attempt)
             }
             break
           }
           if (!isNetworkOnline()) throw error
+          if (status === 429 && attempt === 5) {
+            // Keep the operation queued, not permanently failed. The periodic
+            // sync loop will retry after the server rate window passes.
+            await this.waitForRetry(60_000)
+            break
+          }
           if (attempt === 5 || (status !== undefined && status >= 400 && status < 500 && status !== 429)) {
             await this.markOperationFailed(op, this.formatError(error), attempt)
             break

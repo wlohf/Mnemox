@@ -65,11 +65,12 @@ class LearningReliabilityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_evaluation_outages_and_missing_scores_do_not_change_learning_state(self):
         actor = SimpleNamespace(id=self.user.id)
+        review_id = self.review.id
         for reply in (ConnectionError("provider unavailable"), "{}", "not json", '{"score":120,"feedback":"invalid"}'):
             provider = SimpleNamespace(chat=AsyncMock(side_effect=reply) if isinstance(reply, Exception) else AsyncMock(return_value=reply))
             with patch("app.ai.factory.AIProviderFactory.create_provider", new=AsyncMock(return_value=provider)):
                 with self.assertRaises(HTTPException) as error:
-                    await submit_review_answers(self.review.id, ReviewSubmitRequest(attempt_id=uuid.uuid4(), answers=[{"question":"q", "answer":"I do not know"}]), self.db, actor)
+                    await submit_review_answers(review_id, ReviewSubmitRequest(attempt_id=uuid.uuid4(), answers=[{"question":"q", "answer":"I do not know"}]), self.db, actor)
                 self.assertEqual(error.exception.status_code, 503)
                 await self.db.refresh(self.user)
                 await self.db.refresh(self.tasks[0])
@@ -77,11 +78,13 @@ class LearningReliabilityTests(unittest.IsolatedAsyncioTestCase):
                 await self.db.refresh(self.chapter)
                 with self.assertRaises(HTTPException):
                     await evaluate_output(OutputEvaluateRequest(task_id=self.tasks[0].id, output_text="long answer " * 300, mark_task_completed=True), self.db, self.user)
+        for entity in (self.review, self.chapter, self.tasks[0]):
+            await self.db.refresh(entity)
         self.assertEqual((self.review.repetitions, self.review.stability, self.chapter.mastery_level), (5, 12, 42))
         self.assertEqual(self.tasks[0].status, "pending")
         self.assertEqual(await self.db.scalar(select(func.count()).select_from(OutputEvaluation)), 0)
 
-    async def test_web_search_uses_scalar_user_id_after_real_orm_rollback(self):
+    async def test_web_search_does_not_eagerly_run_before_real_orm_rollback(self):
         async def stream(**kwargs):
             yield "answer"
         provider = SimpleNamespace(chat_stream=stream, supports_web_search=lambda: False)
@@ -89,15 +92,16 @@ class LearningReliabilityTests(unittest.IsolatedAsyncioTestCase):
         uid = self.user.id
         with (
             patch("app.routers.chat._resolve_materials_and_build_prompt", new=AsyncMock(return_value=("", [], []))),
-            patch("app.routers.chat.get_relevant_memories", new=AsyncMock(return_value=[])),
+            patch("app.services.memory_service.get_relevant_memories", new=AsyncMock(side_effect=AssertionError("duplicate recall"))),
             patch("app.routers.chat.AIProviderFactory.create_provider", new=AsyncMock(return_value=provider)),
             patch("app.routers.chat.get_search_settings_dict", new=AsyncMock(return_value={})),
-            patch("app.routers.chat._build_external_web_search_prompt", new=search),
+            patch("app.services.web_search.search_web", new=search),
             patch("app.routers.chat.detect_progress_feedback", new=AsyncMock(return_value=None)),
             patch("app.routers.chat._persist_streamed_chat_turn", new=AsyncMock()),
         ):
             response = await chat_send(ChatRequest(message="search", web_search_enabled=True, web_search_mode="app_search"), self.db, self.user)
             chunks = [chunk async for chunk in response.body_iterator]
-        search.assert_awaited_once()
-        self.assertEqual(search.await_args.kwargs["user_id"], uid)
+        # Web access is now model-initiated; no fallback search without a tool call.
+        search.assert_not_awaited()
+        self.assertGreater(uid, 0)
         self.assertTrue(any("answer" in chunk for chunk in chunks))

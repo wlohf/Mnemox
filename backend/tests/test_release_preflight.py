@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -24,7 +25,8 @@ def test_application_release_versions_are_synchronized():
 
 
 def test_release_metadata_matches_current_public_version():
-    version, _ = release_preflight.validate_application_version(None)
+    # Web candidate metadata must not invent an already-published desktop release.
+    version = json.loads((ROOT / "release-manifest/latest.json").read_text())["latest_version"]
     metadata = release_preflight.validate_release_metadata(version)
 
     assert metadata["manifest"] == "release-manifest/latest.json"
@@ -32,25 +34,25 @@ def test_release_metadata_matches_current_public_version():
 
 
 def test_artifact_preflight_verifies_electron_builder_sha512(tmp_path: Path):
-    installer = tmp_path / "Mnemox-Setup-1.3.0.exe"
+    installer = tmp_path / "Mnemox-Setup-2.2.0.exe"
     installer.write_bytes(b"synthetic-installer")
-    (tmp_path / "Mnemox-Setup-1.3.0.exe.blockmap").write_bytes(b"blockmap")
+    (tmp_path / "Mnemox-Setup-2.2.0.exe.blockmap").write_bytes(b"blockmap")
     digest = base64.b64encode(hashlib.sha512(installer.read_bytes()).digest()).decode("ascii")
     (tmp_path / "latest.yml").write_text(
-        "version: 1.3.0\n"
-        "path: Mnemox-Setup-1.3.0.exe\n"
+        "version: 2.2.0\n"
+        "path: Mnemox-Setup-2.2.0.exe\n"
         f"sha512: {digest}\n",
         encoding="utf-8",
     )
 
-    result = release_preflight.validate_artifacts("1.3.0", tmp_path)
+    result = release_preflight.validate_artifacts("2.2.0", tmp_path)
 
     assert result["installer_bytes"] == len(b"synthetic-installer")
 
     installer.write_bytes(b"tampered")
     with pytest.raises(release_preflight.PreflightError, match="SHA-512"):
-        release_preflight.validate_artifacts("1.3.0", tmp_path)
+        release_preflight.validate_artifacts("2.2.0", tmp_path)
 
-    (tmp_path / "Mnemox-Setup-1.3.0.exe.blockmap").write_bytes(b"")
+    (tmp_path / "Mnemox-Setup-2.2.0.exe.blockmap").write_bytes(b"")
     with pytest.raises(release_preflight.PreflightError, match="empty release artifact"):
-        release_preflight.validate_artifacts("1.3.0", tmp_path)
+        release_preflight.validate_artifacts("2.2.0", tmp_path)

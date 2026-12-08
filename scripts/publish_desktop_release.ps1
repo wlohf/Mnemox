@@ -1,6 +1,6 @@
 param(
     [string]$Version = "",
-    [string]$Repo = "wlohf/Mnemox",
+    [string]$Repo = "wlohf/Maieutor",
     [string]$ReleaseNotesPath = "",
     [string]$Python = "python",
     [switch]$Draft

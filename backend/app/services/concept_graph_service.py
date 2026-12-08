@@ -1,12 +1,14 @@
 """Canonical SQL concept identity, review, provenance and prerequisite gaps."""
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any
 
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.utils.utc import to_utc_iso
 from app.models.concept import (
     Concept,
     ConceptAlias,
@@ -25,6 +27,8 @@ from app.services.concept_service import (
     MAX_NAME_LENGTH,
     REVIEW_STATUSES,
     add_edge,
+    creates_prerequisite_cycle,
+    edge_pair_clause,
     get_concept_neighborhood,
     link_concept,
     normalize_concept_name,
@@ -375,7 +379,7 @@ async def sync_material_concepts(db: AsyncSession, user_id: int, material: Mater
     if source_rows:
         await forget_material_concepts(db, user_id, int(material.id))
 
-    candidates, aliases, relations = _extract_candidates(str(material.content or ""))
+    candidates, aliases, relations = await asyncio.to_thread(_extract_candidates, str(material.content or ""))
     by_name: dict[str, Concept] = {}
     for name, excerpt in candidates:
         concept = await upsert_concept(
@@ -516,7 +520,7 @@ async def get_concept_detail(db: AsyncSession, user_id: int, concept_id: int) ->
                 "source_id": int(row.source_id), "source_version": int(row.source_version),
                 "excerpt": row.excerpt, "confidence": float(row.confidence),
                 "review_status": row.review_status,
-                "created_at": row.created_at.isoformat() if row.created_at else None,
+                "created_at": to_utc_iso(row.created_at) if row.created_at else None,
             }
             for row in source_evidence
         ],
@@ -597,26 +601,55 @@ async def create_concept_relation(
 ) -> dict[str, Any]:
     await _owned_concept(db, user_id, from_concept_id)
     await _owned_concept(db, user_id, to_concept_id)
-    created = await add_edge(
-        db, user_id, from_concept_id, to_concept_id, edge_type,
-        confidence=confidence, source="manual", review_status="confirmed",
-    )
-    if not created:
-        raise ValueError("关系已存在、类型无效，或者会造成先修循环")
     canonical_type = "prerequisite_of" if edge_type == "prerequisite" else edge_type
-    edge = await db.scalar(
-        select(ConceptEdge).where(
-            ConceptEdge.user_id == int(user_id), ConceptEdge.from_concept_id == int(from_concept_id),
-            ConceptEdge.to_concept_id == int(to_concept_id), ConceptEdge.edge_type == canonical_type,
+
+    def same_edge():
+        return select(ConceptEdge).where(
+            ConceptEdge.user_id == int(user_id), ConceptEdge.edge_type == canonical_type,
+            edge_pair_clause(int(from_concept_id), int(to_concept_id), canonical_type),
+        ).order_by(ConceptEdge.id.asc()).limit(1)
+
+    # A relation the user once rejected is restored in place (keeping its
+    # provenance) rather than reported as a duplicate.
+    restored = False
+    edge = await db.scalar(same_edge().where(ConceptEdge.review_status == "rejected"))
+    if edge is not None:
+        if canonical_type == "prerequisite_of" and await creates_prerequisite_cycle(
+            db, user_id, int(from_concept_id), int(to_concept_id)
+        ):
+            raise ValueError("关系已存在、类型无效，或者会造成先修循环")
+        edge.review_status = "confirmed"
+        edge.source = "manual"
+        edge.confidence = max(0.0, min(1.0, float(confidence)))
+        for row in (
+            await db.execute(select(ConceptSourceEvidence).where(ConceptSourceEvidence.edge_id == int(edge.id)))
+        ).scalars().all():
+            row.review_status = "confirmed"
+        await db.flush()
+        if settings.KNOWLEDGE_V2_ENABLED:
+            from app.services.knowledge_projection_service import enqueue_neo4j_user_rebuild
+
+            await enqueue_neo4j_user_rebuild(db, user_id=int(user_id), force=True)
+        restored = True
+    else:
+        created = await add_edge(
+            db, user_id, from_concept_id, to_concept_id, edge_type,
+            confidence=confidence, source="manual", review_status="confirmed",
         )
-    )
+        if not created:
+            raise ValueError("关系已存在、类型无效，或者会造成先修循环")
+        edge = await db.scalar(same_edge())
     await _audit(
         db, user_id, int(to_concept_id), "relation_added",
-        payload={"edge_id": int(edge.id), "from_concept_id": int(from_concept_id), "edge_type": canonical_type},
+        payload={
+            "edge_id": int(edge.id), "from_concept_id": int(from_concept_id), "edge_type": canonical_type,
+            "restored": restored,
+        },
     )
     return {
-        "id": int(edge.id), "from_concept_id": int(from_concept_id), "to_concept_id": int(to_concept_id),
+        "id": int(edge.id), "from_concept_id": int(edge.from_concept_id), "to_concept_id": int(edge.to_concept_id),
         "edge_type": canonical_type, "confidence": float(edge.confidence), "review_status": edge.review_status,
+        "restored": restored,
     }
 
 
@@ -974,7 +1007,7 @@ async def list_concept_audit(
     return [
         {
             "id": int(row.id), "operation": row.operation, "actor": row.actor,
-            "payload": row.payload or {}, "created_at": row.created_at.isoformat() if row.created_at else None,
+            "payload": row.payload or {}, "created_at": to_utc_iso(row.created_at) if row.created_at else None,
         }
         for row in rows
     ]

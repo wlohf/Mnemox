@@ -1,5 +1,36 @@
 import { apiFetch } from './apiClient'
 
+export interface PublicSystemConfig {
+  app_name: string
+  source_code_url: string
+  license: string
+  ai_setup_guide_url?: string
+  ai_setup_guide_name?: string
+  ai_setup_guide_base_url?: string
+  community_group_text?: string
+  mcp_public_url?: string
+  registration_mode?: 'open' | 'invite' | 'closed'
+  first_user?: boolean
+  email_enabled?: boolean
+  email_reset_minutes?: number
+}
+
+export interface DemoPrefillCredentials {
+  username: string
+  password: string
+}
+
+export async function getPublicSystemConfig(): Promise<PublicSystemConfig> {
+  return await apiFetch<PublicSystemConfig>('/api/system/public-config')
+}
+
+export async function fetchDemoPrefill(code: string): Promise<DemoPrefillCredentials> {
+  return await apiFetch<DemoPrefillCredentials>('/api/system/demo-prefill', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  })
+}
+
 export interface SystemVersionInfo {
   app_name: string
   current_version: string

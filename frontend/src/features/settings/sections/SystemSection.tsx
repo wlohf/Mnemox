@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Download, RefreshCw, RotateCw } from 'lucide-react'
+import { Download, ExternalLink, RefreshCw, RotateCw } from 'lucide-react'
 import { Badge, Button, Input, KeyValue, Notice, SwitchField, toast } from '../../../ui'
 import { checkSystemUpdate, getSystemVersion, type SystemUpdateInfo } from '../../../services/systemApi'
 import {
@@ -20,6 +20,9 @@ import {
   hasDownloadableUpdate,
 } from '../../../services/updateDisplay'
 import { getApiErrorMessage } from '../../../services/apiClient'
+import { formatStamp } from '../../../lib/dates'
+import { useSourceCodeUrl } from '../../../app/useSourceCodeUrl'
+import { tr } from '../../../i18n'
 import { Group, Row, Rows, settingsStyles as s } from '../SettingsDialog'
 
 const LAST_KEY = 'sys_update_last'
@@ -34,6 +37,7 @@ function readLast(): SystemUpdateInfo | null {
 }
 
 export function SystemSection() {
+  const sourceCodeUrl = useSourceCodeUrl()
   const version = useQuery({ queryKey: ['system', 'version'], queryFn: getSystemVersion, staleTime: Infinity })
   const desktop = isDesktopUpdaterAvailable()
   const [info, setInfo] = useState<SystemUpdateInfo | null>(readLast)
@@ -57,7 +61,7 @@ export function SystemSection() {
       setInfo(sys)
       if (d) setDesk(d)
       localStorage.setItem(LAST_KEY, JSON.stringify(sys))
-      if (!hasDownloadableUpdate(sys, d)) toast.success('已经是最新版本')
+      if (sys.latest_version && !hasDownloadableUpdate(sys, d)) toast.success('已经是最新版本')
     } catch (e) {
       toast.error(getApiErrorMessage(e, '检查更新失败'))
     } finally {
@@ -85,11 +89,18 @@ export function SystemSection() {
     <>
       <Group title="版本">
         <Rows>
-          <Row label={`Mnemox v${version.data?.current_version ?? '…'}`} hint="学习数据保存在你自己的设备与服务里。">
+          <Row label={<>{tr('启问')} v{version.data?.current_version ?? '…'}</>} hint="不替你学，教你会学。">
             <Button size="sm" icon={<RefreshCw />} loading={checking} onClick={() => void check()}>
               检查更新
             </Button>
           </Row>
+          {sourceCodeUrl && (
+            <Row label="源代码" hint="以 MIT 许可证开源。">
+              <Button size="sm" icon={<ExternalLink />} onClick={() => window.open(sourceCodeUrl, '_blank', 'noopener,noreferrer')}>
+                查看
+              </Button>
+            </Row>
+          )}
         </Rows>
         {canDownload && (
           <Notice tone="ink" title={`有新版本 v${latest}`} className={s.testResult} role="status" actions={
@@ -120,7 +131,7 @@ export function SystemSection() {
           <div style={{ marginTop: 12 }}>
             <KeyValue
               items={[
-                ['上次检查', new Date(info.checked_at).toLocaleString('zh-CN', { hour12: false })],
+                ['上次检查', formatStamp(info.checked_at)],
                 ['最新版本', latest ? <Badge tone={canDownload ? 'ink' : 'success'}>v{latest}</Badge> : '未配置更新源'],
                 ...(desk ? ([['桌面更新', desk.message || desk.phase]] as Array<[string, string]>) : []),
               ]}
@@ -129,6 +140,11 @@ export function SystemSection() {
         )}
       </Group>
 
+      <Group title="隐私与数据">
+        <Rows>
+          <Row label="隐私说明" hint="了解账号、学习数据及外部 AI 供应商的数据处理。"><a href="/privacy" target="_blank" rel="noopener noreferrer">查看隐私说明</a></Row>
+        </Rows>
+      </Group>
       <Group title="自动检查与通知">
         <Rows>
           <div className={s.row}>

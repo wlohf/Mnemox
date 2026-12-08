@@ -5,6 +5,9 @@ from typing import List, Dict, Any, AsyncIterator, Optional
 import httpx
 from app.utils.outbound_transport import create_claude_http_client
 from app.ai.base import AIProvider
+from app.ai.protocols import MESSAGES
+from app.utils.ai_errors import AIProviderResponseError
+from app.ai.request_params import is_thinking_model, request_with_parameter_retry, stream_with_parameter_retry
 
 
 class ClaudeProvider(AIProvider):
@@ -47,19 +50,29 @@ class ClaudeProvider(AIProvider):
         }
 
     def _http_client(self) -> httpx.AsyncClient:
-        return create_claude_http_client(timeout=120.0)
+        return create_claude_http_client(timeout=300.0 if is_thinking_model(self.model) else 120.0)
+
+    async def aclose(self) -> None:
+        # Every HTTP call owns an async-with client; there is no retained pool.
+        await super().aclose()
 
     def _supports_image_input(self) -> bool:
         model_name = (self.model or "").lower()
         return "claude" in model_name or "vision" in model_name
 
     def _convert_messages(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Convert OpenAI-format image_url blocks to Claude's image format."""
+        """Convert OpenAI-format image_url blocks to Claude's image format.
+
+        Anthropic rejects empty text content and a conversation that does not
+        open with a user turn, so failed (empty) replies and leading non-user
+        turns are dropped instead of failing every later request.
+        """
         converted = []
         for msg in messages:
             content = msg.get("content")
             if not isinstance(content, list):
-                converted.append(msg)
+                if str(content or "").strip():
+                    converted.append(msg)
                 continue
             if not self._supports_image_input():
                 text_parts = [
@@ -96,34 +109,36 @@ class ClaudeProvider(AIProvider):
                 else:
                     new_parts.append(part)
             converted.append({**msg, "content": new_parts})
-        return converted
+        start = next((index for index, msg in enumerate(converted) if msg.get("role") == "user"), len(converted))
+        return converted[start:]
 
     async def chat(
         self,
         messages: List[Dict[str, Any]],
         system_prompt: Optional[str] = None,
-        temperature: float = 0.7
+        temperature: float = 0.7,
+        reasoning_effort: str | None = None,
     ) -> str:
         """同步对话"""
         self.clear_last_usage()
         converted_messages = self._convert_messages(messages)
-        payload: Dict[str, Any] = {
-            "model": self.model,
-            "max_tokens": self.max_output_tokens,
-            "temperature": temperature,
-            "messages": converted_messages,
-        }
+        payload: Dict[str, Any] = {"model": self.model, "messages": converted_messages}
         if system_prompt:
             payload["system"] = system_prompt
 
-        async with self._http_client() as client:
-            response = await client.post(
-                self._messages_url(),
-                headers=self._headers(),
-                json=payload,
-            )
-            response.raise_for_status()
-            data = response.json()
+        async def _send(params: Dict[str, Any]):
+            async with self._http_client() as client:
+                response = await client.post(
+                    self._messages_url(), headers=self._headers(), json={**payload, **params},
+                )
+                response.raise_for_status()
+                return response.json()
+
+        data = await request_with_parameter_retry(
+            MESSAGES, self.model, self.base_url, temperature, self.max_output_tokens, _send, on_error=self.observe_request_error,
+            reasoning_effort=reasoning_effort,
+        )
+        self.last_response_truncated = data.get("stop_reason") == "max_tokens"
 
         content = data.get("content") or []
         texts = [
@@ -143,44 +158,48 @@ class ClaudeProvider(AIProvider):
         self,
         messages: List[Dict[str, Any]],
         system_prompt: Optional[str] = None,
-        temperature: float = 0.7
+        temperature: float = 0.7,
+        reasoning_effort: str | None = None,
     ) -> AsyncIterator[str]:
         """流式对话"""
+        self.last_response_truncated = False
         converted_messages = self._convert_messages(messages)
         payload: Dict[str, Any] = {
-            "model": self.model,
-            "max_tokens": self.max_output_tokens,
-            "temperature": temperature,
-            "messages": converted_messages,
-            "stream": True,
+            "model": self.model, "messages": converted_messages, "stream": True,
         }
         if system_prompt:
             payload["system"] = system_prompt
 
-        async with self._http_client() as client:
-            async with client.stream(
-                "POST",
-                self._messages_url(),
-                headers=self._headers(),
-                json=payload,
-            ) as response:
-                response.raise_for_status()
-                async for line in response.aiter_lines():
-                    if not line or not line.startswith("data:"):
-                        continue
+        async def _events(params: Dict[str, Any]) -> AsyncIterator[Dict[str, Any]]:
+            async with self._http_client() as client:
+                async with client.stream(
+                    "POST", self._messages_url(), headers=self._headers(), json={**payload, **params},
+                ) as response:
+                    if response.status_code >= 400:
+                        await response.aread()  # httpx streaming bodies must be read before raise_for_status
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        raw_data = line[len("data:"):].strip()
+                        if not raw_data:
+                            continue
+                        try:
+                            yield json.loads(raw_data)
+                        except (ValueError, TypeError):
+                            continue
 
-                    raw_data = line[len("data:"):].strip()
-                    if not raw_data:
-                        continue
-
-                    try:
-                        event = json.loads(raw_data)
-                    except Exception:
-                        continue
-
-                    if event.get("type") == "content_block_delta":
-                        delta = event.get("delta") or {}
-                        if delta.get("type") == "text_delta":
-                            text = delta.get("text", "")
-                            if text:
-                                yield text
+        async for event in stream_with_parameter_retry(
+            MESSAGES, self.model, self.base_url, temperature, self.max_output_tokens, _events, on_error=self.observe_request_error,
+            reasoning_effort=reasoning_effort,
+        ):
+            if event.get("type") == "error":
+                raise AIProviderResponseError(event.get("error"))
+            if event.get("type") == "message_delta":
+                self.last_response_truncated = (event.get("delta") or {}).get("stop_reason") == "max_tokens"
+            if event.get("type") == "content_block_delta":
+                delta = event.get("delta") or {}
+                if delta.get("type") == "text_delta":
+                    text = delta.get("text", "")
+                    if text:
+                        yield text

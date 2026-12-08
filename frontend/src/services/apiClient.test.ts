@@ -1,13 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('antd', () => ({
-  message: {
-    error: vi.fn(),
-    warning: vi.fn(),
-  },
-}))
-
-import { apiFetch, getApiErrorMessage } from './apiClient'
+import { apiFetch, getApiErrorMessage, loginUrlFor } from './apiClient'
+import { getMe } from './authApi'
+import { setApiSessionUser, SESSION_INVALIDATED_EVENT } from './sessionScope'
+import { setNotifySink } from './notify'
+import { useLocaleStore } from '../i18n'
 import { getDashboard } from './learningApi'
 import { getAllProviders, retryRetrievalProjection } from './aiSettingsApi'
 import { startPomodoro } from './pomodoroApi'
@@ -31,8 +28,55 @@ function mockFetchResponse(status: number, body: unknown) {
 
 describe('apiFetch error handling', () => {
   beforeEach(() => {
+    setApiSessionUser(null)
+    setNotifySink(null)
+    window.history.replaceState(null, '', '/')
     localStorage.clear()
+    useLocaleStore.getState().setLocale('zh-CN')
     vi.restoreAllMocks()
+  })
+
+  it('does not show expired session or reload for a first-time guest', async () => {
+    const notifications = vi.fn()
+    setNotifySink(notifications)
+    mockFetchResponse(401, { detail: '未提供访问令牌' })
+    const result = await getMe()
+    expect(result).toBeNull()
+    expect(window.location.pathname).toBe('/')
+    expect(notifications).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/auth/me',
+      expect.objectContaining({ credentials: 'same-origin' }),
+    )
+  })
+
+  it('public pages never show session expired even for a stale known session', async () => {
+    const notifications = vi.fn()
+    setNotifySink(notifications)
+    setApiSessionUser(13)
+    window.history.replaceState(null, '', '/privacy')
+    mockFetchResponse(401, { detail: '登录状态已失效' })
+    await expect(apiFetch('/api/private')).rejects.toMatchObject({ status: 401 })
+    expect(notifications).not.toHaveBeenCalled()
+    expect(window.location.pathname).toBe('/privacy')
+    setApiSessionUser(null)
+  })
+
+  it('invalidates the active API session on an authenticated 401 response', async () => {
+    const notifications = vi.fn()
+    const invalidated = vi.fn()
+    setNotifySink(notifications)
+    setApiSessionUser(13)
+    window.history.replaceState(null, '', '/notes')
+    window.addEventListener(SESSION_INVALIDATED_EVENT, invalidated)
+    mockFetchResponse(401, { detail: '登录状态已失效' })
+    try {
+      await expect(apiFetch('/api/private')).rejects.toMatchObject({ status: 401 })
+      expect(invalidated).toHaveBeenCalledOnce()
+    } finally {
+      window.removeEventListener(SESSION_INVALIDATED_EVENT, invalidated)
+      setApiSessionUser(null)
+    }
   })
 
   it('throws a readable API error parsed from detail.message', async () => {
@@ -154,6 +198,19 @@ describe('apiFetch error handling', () => {
     })
   })
 
+  it('localizes Chinese backend system errors without translating response data', async () => {
+    useLocaleStore.getState().setLocale('en-US')
+    // Escapes prevent the UI transform from translating the simulated raw server payload.
+    const rawDetail = String.fromCodePoint(0x8d44, 0x6599, 0x4e0d, 0x5b58, 0x5728)
+    mockFetchResponse(404, { detail: rawDetail })
+
+    await expect(apiFetch('/api/materials/404')).rejects.toMatchObject({
+      status: 404,
+      message: 'Material not found.',
+      detail: rawDetail,
+    })
+  })
+
   it('formats unknown errors with a fallback message', () => {
     expect(getApiErrorMessage(null, '加载失败')).toBe('加载失败')
   })
@@ -165,7 +222,32 @@ describe('apiFetch error handling', () => {
 
     await expect(apiFetch('/api/fail')).rejects.toMatchObject({
       code: 'NETWORK_ERROR',
-      message: '后端服务不可用，请确认 Mnemox 后端已启动',
+      message: '暂时连不上服务器，请稍后重试',
     })
+  })
+
+  it('summarizes HTML gateway 502 error pages cleanly instead of exposing raw HTML', async () => {
+    const notifications = vi.fn()
+    setNotifySink(notifications)
+    const nginxHtml = '<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center><hr><center>nginx</center></body></html><!-- a padding to disable MSIE and Chrome friendly error page -->'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(nginxHtml, { status: 502, headers: { 'Content-Type': 'text/html' } })),
+    )
+
+    await expect(apiFetch('/api/dashboard')).rejects.toMatchObject({
+      status: 502,
+      message: '网关响应异常，请稍后重试',
+    })
+    expect(notifications).toHaveBeenCalledWith('error', '网关响应异常，请稍后重试 (502)')
+    expect(getApiErrorMessage(nginxHtml, '加载失败')).toBe('网关响应异常，请稍后重试')
+  })
+})
+
+describe('loginUrlFor', () => {
+  it('sends a lost session to the login page and remembers the page to come back to', () => {
+    expect(loginUrlFor({ pathname: '/oauth/consent', search: '?request=abc' })).toBe('/login?next=%2Foauth%2Fconsent%3Frequest%3Dabc')
+    expect(loginUrlFor({ pathname: '/conversations/7', search: '' })).toBe('/login?next=%2Fconversations%2F7')
+    expect(loginUrlFor({ pathname: '/', search: '' })).toBe('/login')
   })
 })

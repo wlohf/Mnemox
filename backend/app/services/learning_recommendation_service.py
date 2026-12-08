@@ -1,5 +1,6 @@
 """Explainable, read-only learning decisions from canonical SQL evidence."""
 from __future__ import annotations
+from app.utils.utc import to_utc_iso, utc_now_db
 
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -9,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.concept import Concept, ConceptEdge, ConceptLink
+from app.i18n import t, user_locale
 from app.models.goal import Goal
 from app.models.learner_model import LearnerEvidence, UserConceptState
 from app.models.material import Chapter
@@ -19,8 +21,91 @@ from app.services.concept_graph_service import get_prerequisite_gaps
 RECOMMENDATION_MODEL_VERSION = "explainable-learning-rules-v1"
 
 
+async def compute_active_focus(db: AsyncSession, user_id: int, now: datetime, *,
+                               hours: int = 72) -> dict[str, set[int]]:
+    """Tenant-scoped SQL activity graph; never invokes semantic retrieval."""
+    from sqlalchemy import or_
+    from app.models.session import StudySession
+    from app.models.pomodoro import Pomodoro
+    from app.models.progress import OutputEvaluation
+    from app.models.chapter_quiz import ChapterQuizAttempt
+    from app.models.chat import ChatConversation, ChatProject, ChatProjectMaterial
+    from app.models.goal import Task
+    from app.models.material import Material
+    start = now - timedelta(hours=hours)
+    focus = {"goal_ids": set(), "material_ids": set(), "concept_ids": set()}
+    chapters, tasks, conversations, projects = set(), set(), set(), set()
+    for model, stamp in ((StudySession, StudySession.started_at), (Pomodoro, Pomodoro.started_at),
+                         (OutputEvaluation, OutputEvaluation.created_at),
+                         (ChapterQuizAttempt, ChapterQuizAttempt.submitted_at),
+                         (ChatConversation, ChatConversation.updated_at)):
+        activity = (stamp >= start) & (stamp <= now)
+        for name in ("last_active_at", "ended_at"):
+            column = getattr(model, name, None)
+            if column is not None:
+                activity = or_(activity, (column >= start) & (column <= now))
+        rows = (await db.scalars(select(model).where(
+            model.user_id == user_id, activity))).all()
+        for row in rows:
+            for attr, target in (("chapter_id", chapters), ("task_id", tasks),
+                                 ("material_id", focus["material_ids"]),
+                                 ("goal_id", focus["goal_ids"])):
+                value = getattr(row, attr, None)
+                if value:
+                    target.add(int(value))
+            if model is ChatConversation:
+                conversations.add(row.id)
+                if row.project_id:
+                    projects.add(row.project_id)
+            if model is OutputEvaluation:
+                raw = row.concept_results or []
+                entries = raw.values() if isinstance(raw, dict) else raw if isinstance(raw, list) else []
+                for item in entries:
+                    if isinstance(item, dict) and str(item.get("concept_id", "")).isdigit():
+                        focus["concept_ids"].add(int(item["concept_id"]))
+            if model is ChapterQuizAttempt:
+                grade = row.grade_json or {}
+                for item in grade.get("items", []) if isinstance(grade, dict) else []:
+                    if isinstance(item, dict) and str(item.get("concept_id", "")).isdigit():
+                        focus["concept_ids"].add(int(item["concept_id"]))
+    focus["concept_ids"].update((await db.scalars(select(LearnerEvidence.concept_id).where(
+        LearnerEvidence.user_id == user_id, LearnerEvidence.observed_at >= start,
+        LearnerEvidence.observed_at <= now, LearnerEvidence.concept_id.is_not(None)))).all())
+    focus["goal_ids"].update((await db.scalars(select(Task.goal_id).join(Goal, Goal.id == Task.goal_id)
+        .where(Goal.user_id == user_id, Task.id.in_(tasks)))).all())
+    owned_chapters = (await db.scalars(select(Chapter).join(
+        Material, Material.id == Chapter.material_id).where(
+        Material.user_id == user_id, Chapter.id.in_(chapters)))).all()
+    chapters = {c.id for c in owned_chapters}
+    focus["material_ids"].update(c.material_id for c in owned_chapters)
+    focus["material_ids"].update((await db.scalars(select(ChatProjectMaterial.material_id)
+        .join(ChatProject, ChatProject.id == ChatProjectMaterial.project_id)
+        .join(Material, Material.id == ChatProjectMaterial.material_id)
+        .where(ChatProject.user_id == user_id, Material.user_id == user_id,
+               ChatProject.id.in_(projects)))).all())
+    focus["material_ids"] = set((await db.scalars(select(Material.id).where(
+        Material.user_id == user_id, Material.id.in_(focus["material_ids"])))).all())
+    goals = (await db.scalars(select(Goal).where(Goal.user_id == user_id,
+        or_(Goal.id.in_(focus["goal_ids"]), Goal.material_id.in_(focus["material_ids"]))))).all()
+    for goal in goals:
+        focus["goal_ids"].add(goal.id)
+        if goal.material_id:
+            focus["material_ids"].add(goal.material_id)
+    chapters.update((await db.scalars(select(Chapter.id).join(Material, Material.id == Chapter.material_id)
+        .where(Material.user_id == user_id, Chapter.material_id.in_(focus["material_ids"])))).all())
+    focus["concept_ids"].update((await db.scalars(select(ConceptLink.concept_id).where(
+        ConceptLink.user_id == user_id, or_(
+            (ConceptLink.target_type == "chapter") & ConceptLink.target_id.in_(chapters),
+            (ConceptLink.target_type == "material") & ConceptLink.target_id.in_(focus["material_ids"]),
+            (ConceptLink.target_type == "conversation") & ConceptLink.target_id.in_(conversations),
+        )))).all())
+    focus["concept_ids"] = set((await db.scalars(select(Concept.id).where(
+        Concept.user_id == user_id, Concept.id.in_(focus["concept_ids"])))).all())
+    return focus
+
+
 def _local_now(value: datetime | None = None) -> datetime:
-    value = value or datetime.now()
+    value = value or utc_now_db()
     return value.astimezone().replace(tzinfo=None) if value.tzinfo else value
 
 
@@ -62,6 +147,8 @@ async def list_learning_recommendations(
 ) -> dict[str, Any]:
     """Rank confirmed concepts without modifying goals, plans, or user state."""
     now = _local_now(as_of)
+    focus = await compute_active_focus(db, user_id, now)
+    locale = await user_locale(db,user_id)
     concept_rows = (
         await db.execute(
             select(Concept, UserConceptState)
@@ -75,7 +162,7 @@ async def list_learning_recommendations(
     ).all()
     if not concept_rows:
         return {
-            "items": [], "total": 0, "generated_at": now.isoformat(),
+            "items": [], "total": 0, "generated_at": to_utc_iso(now),
             "model_version": RECOMMENDATION_MODEL_VERSION,
         }
 
@@ -96,8 +183,10 @@ async def list_learning_recommendations(
     chapter_ids = {int(row.target_id) for row in links if row.target_type == "chapter"}
     chapters: dict[int, Chapter] = {}
     if chapter_ids:
+        from app.models.material import Material
         chapter_rows = (
-            await db.execute(select(Chapter).where(Chapter.id.in_(chapter_ids)))
+            await db.execute(select(Chapter).join(Material, Material.id == Chapter.material_id).where(
+                Material.user_id == user_id, Chapter.id.in_(chapter_ids)))
         ).scalars().all()
         chapters = {int(row.id): row for row in chapter_rows}
 
@@ -166,6 +255,9 @@ async def list_learning_recommendations(
             prerequisite_blockage=blockage, error_frequency=errors,
             urgency=urgency, recent_fatigue=fatigue,
         )
+        if concept_id in focus["concept_ids"] or (goal and goal.id in focus["goal_ids"]):
+            components["active_focus"] = 0.18
+            score = round(min(1.0, max(0.0, score + 0.18)), 4)
         key = (task_type, int(concept_id), blocked_concept_id)
         candidate = {
             "task_type": task_type,
@@ -198,7 +290,9 @@ async def list_learning_recommendations(
 
     for concept_id, concept in concepts.items():
         state = states.get(concept_id)
-        risk = float(state.forgetting_risk) if state is not None else 0.85
+        risk = float(state.forgetting_risk) if state is not None else 0.0
+        if state is not None and not state.attempt_count and state.last_evidence_at is None:
+            risk = 0.0
         mastery = float(state.mastery_estimate) if state is not None else 0.0
         confidence = float(state.confidence) if state is not None else 0.0
         attempt_count = int(state.attempt_count or 0) if state is not None else 0
@@ -210,7 +304,7 @@ async def list_learning_recommendations(
         error_frequency = max(recent_errors / 3.0, (attempt_count - correct_count) / max(attempt_count, 1))
 
         concept_goals: list[Goal] = []
-        concept_review: ReviewSchedule | None = None
+        concept_review: ReviewSchedule | None = review_by_target.get(("concept", concept_id))
         for link in links_by_concept.get(concept_id, []):
             if link.target_type == "material":
                 concept_goals.extend(goals_by_material.get(int(link.target_id), []))
@@ -236,12 +330,12 @@ async def list_learning_recommendations(
         due = bool(due_at and _local_now(due_at) <= now + timedelta(hours=24))
         if due or risk >= 0.68:
             reason = (
-                f"“{concept.name}”的复习已到期，当前遗忘风险为 {risk * 100:.0f}%。"
-                if due else f"“{concept.name}”的遗忘风险已达到 {risk * 100:.0f}%，建议先进行无提示回忆。"
+                t("“{name}”的复习已到期，当前遗忘风险为 {risk}%。",locale,name=concept.name,risk=f"{risk * 100:.0f}")
+                if due else t("“{name}”的遗忘风险已达到 {risk}%，建议先进行无提示回忆。",locale,name=concept.name,risk=f"{risk * 100:.0f}")
             )
             add_candidate(
                 task_type="review_due", concept_id=concept_id, reason=reason,
-                action=f"用 3 到 5 分钟不看资料复述“{concept.name}”。", goal=goal,
+                action=t("用 3 到 5 分钟不看资料复述“{name}”。",locale,name=concept.name), goal=goal,
                 risk=risk, errors=error_frequency, extra_urgency=1.0 if due else 0.2,
                 review=concept_review,
             )
@@ -250,14 +344,11 @@ async def list_learning_recommendations(
         for gap in gaps:
             prerequisite_id = int(gap["concept_id"])
             prerequisite_state = states.get(prerequisite_id)
-            prerequisite_risk = float(prerequisite_state.forgetting_risk) if prerequisite_state is not None else 0.85
+            prerequisite_risk = float(prerequisite_state.forgetting_risk) if prerequisite_state is not None else 0.0
             add_candidate(
                 task_type="prerequisite_gap", concept_id=prerequisite_id,
-                reason=(
-                    f"学习“{concept.name}”前，需要先补齐“{gap['name']}”："
-                    f"其掌握度仅 {gap['mastery_estimate']:.0f}%，置信度为 {gap['confidence'] * 100:.0f}%。"
-                ),
-                action=f"先用一个例子解释“{gap['name']}”，再回到“{concept.name}”。",
+                reason=t("学习“{name}”前，需要先补齐“{prerequisite}”：其掌握度仅 {mastery}%，置信度为 {confidence}%。",locale,name=concept.name,prerequisite=gap["name"],mastery=f"{gap['mastery_estimate']:.0f}",confidence=f"{gap['confidence'] * 100:.0f}"),
+                action=t("先用一个例子解释“{prerequisite}”，再回到“{name}”。",locale,prerequisite=gap["name"],name=concept.name),
                 goal=goal, risk=prerequisite_risk,
                 blockage=max(0.4, 1.0 - float(gap["mastery_estimate"]) / 100.0),
                 errors=error_frequency, blocked_concept_id=concept_id,
@@ -266,31 +357,25 @@ async def list_learning_recommendations(
         if mastery >= 40 and confidence < 0.65:
             add_candidate(
                 task_type="retrieval_practice", concept_id=concept_id,
-                reason=(
-                    f"“{concept.name}”目前显示掌握度 {mastery:.0f}%，"
-                    f"但直接证据置信度只有 {confidence * 100:.0f}%，尚不能证明真正掌握。"
-                ),
-                action=f"合上资料，用自己的话完整解释“{concept.name}”。",
+                reason=t("“{name}”目前显示掌握度 {mastery}%，但直接证据置信度只有 {confidence}%，尚不能证明真正掌握。",locale,name=concept.name,mastery=f"{mastery:.0f}",confidence=f"{confidence * 100:.0f}"),
+                action=t("合上资料，用自己的话完整解释“{name}”。",locale,name=concept.name),
                 goal=goal, risk=risk, errors=error_frequency,
             )
 
         if recent_errors >= 1 or (state is not None and state.common_error_type):
-            error_label = str(state.common_error_type or "近期反复出错") if state is not None else "近期反复出错"
+            error_label = str(state.common_error_type or t("近期反复出错",locale)) if state is not None else t("近期反复出错",locale)
             add_candidate(
                 task_type="targeted_practice", concept_id=concept_id,
-                reason=(
-                    f"过去 7 天内，“{concept.name}”出现 {recent_errors} 次低分证据，"
-                    f"主要问题为“{error_label}”。"
-                ),
-                action=f"针对“{error_label}”完成一道“{concept.name}”的变式题。",
+                reason=t("过去 7 天内，“{name}”出现 {errors} 次低分证据，主要问题为“{label}”。",locale,name=concept.name,errors=recent_errors,label=error_label),
+                action=t("针对“{label}”完成一道“{name}”的变式题。",locale,label=error_label,name=concept.name),
                 goal=goal, risk=risk, errors=error_frequency,
             )
 
         if goal is not None and mastery < 85 and not gaps:
             add_candidate(
                 task_type="continue_goal", concept_id=concept_id,
-                reason=f"“{concept.name}”属于当前目标“{goal.title}”，掌握度 {mastery:.0f}%，适合继续推进。",
-                action=f"围绕“{concept.name}”完成当前学习目标的下一段练习。",
+                reason=t("“{name}”属于当前目标“{goal}”，掌握度 {mastery}%，适合继续推进。",locale,name=concept.name,goal=goal.title,mastery=f"{mastery:.0f}"),
+                action=t("围绕“{name}”完成当前学习目标的下一段练习。",locale,name=concept.name),
                 goal=goal, risk=risk, errors=error_frequency,
             )
 
@@ -302,7 +387,7 @@ async def list_learning_recommendations(
     return {
         "items": bounded,
         "total": len(ordered),
-        "generated_at": now.isoformat(),
+        "generated_at": to_utc_iso(now),
         "model_version": RECOMMENDATION_MODEL_VERSION,
         "decision_rule": (
             "0.28*forgetting_risk + 0.20*goal_relevance + 0.24*prerequisite_blockage "

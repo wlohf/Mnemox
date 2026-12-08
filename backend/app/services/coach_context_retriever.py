@@ -11,12 +11,7 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.memory import UserMemory
 from app.models.note import Note
-from app.utils.prompt_safety import wrap_untrusted_context
-from app.utils.utc import utc_now_db
-
-CONFIRMED_REVIEW_STATUS = "confirmed"
 
 def _terms_from_text(value: Any) -> list[str]:
     text = str(value or "").strip().lower()
@@ -103,15 +98,16 @@ async def retrieve_coach_context(
 ) -> dict[str, Any]:
     terms = _query_terms(event, snapshot)
     sources: list[dict[str, Any]] = []
-    wrapped_blocks: list[str] = []
+    from app.services.context_builder import ContextBuilder, add_personal_context
+    from app.services.context_policy import request_for_user
+
+    builder = ContextBuilder(token_budget=7000)
 
     if terms:
         note_filters = []
-        memory_filters = []
         for term in terms[:6]:
             like = f"%{term}%"
             note_filters.append(or_(Note.title.ilike(like), Note.content.ilike(like), Note.tags.ilike(like)))
-            memory_filters.append(or_(UserMemory.memory_key.ilike(like), UserMemory.memory_value.ilike(like), UserMemory.category.ilike(like)))
 
         note_result = await db.execute(
             select(Note)
@@ -130,49 +126,30 @@ async def retrieve_coach_context(
                 "snippet": _compact(note.content, 160),
             }
             sources.append(source)
-            wrapped_blocks.append(
-                wrap_untrusted_context(
-                    f"Coach 检索笔记：{source['title']}",
-                    f"标题：{note.title or '无标题'}\n标签：{note.tags or '[]'}\n正文：{note.content or ''}",
-                    source=f"note:{note.id}",
-                    max_chars=1800,
-                )
-            )
+            builder.add(f"note:{note.id}", "note", {"title": note.title,
+                "text": (note.content or "")[:1800], "truncated": len(note.content or "") > 1800},
+                version=str(note.updated_at), priority=80)
 
-        memory_result = await db.execute(
-            select(UserMemory)
-            .where(
-                UserMemory.user_id == user_id,
-                UserMemory.status == "active",
-                UserMemory.review_status == CONFIRMED_REVIEW_STATUS,
-                or_(UserMemory.expires_at.is_(None), UserMemory.expires_at > utc_now_db()),
-                or_(*memory_filters),
-            )
-            .order_by(UserMemory.last_seen_at.desc(), UserMemory.updated_at.desc(), UserMemory.id.desc())
-            .limit(max_memories * 4)
-        )
-        memory_candidates = memory_result.scalars().all()
-        memory_candidates.sort(key=lambda m: _score_text(terms, m.memory_key, m.memory_value, m.category), reverse=True)
-        for memory in memory_candidates[:max_memories]:
-            source = {
-                "type": "memory",
-                "id": memory.id,
-                "title": memory.memory_key,
-                "category": memory.category,
-                "snippet": _compact(memory.memory_value, 160),
-            }
-            sources.append(source)
-            wrapped_blocks.append(
-                wrap_untrusted_context(
-                    f"Coach 检索记忆：{memory.memory_key}",
-                    f"类别：{memory.category}\n内容：{memory.memory_value}",
-                    source=f"memory:{memory.id}",
-                    max_chars=1000,
-                )
-            )
+    payload = event.get("payload") or {}
+    query = str(payload.get("text") or payload.get("message") or payload.get("task_name") or " ".join(terms))
+    request = await request_for_user(db, user_id, query,
+        target_scope={"task_type": payload["task_type"]} if payload.get("task_type") else None)
+    await add_personal_context(builder, db, user_id, request, memory_limit=max_memories)
+    bundle = builder.build()
+    selected = {item.source for item in bundle.items}
+    sources = [source for source in sources if f"note:{source['id']}" in selected]
+    for item in bundle.items:
+        if item.kind == "memory":
+            memory = item.content
+            sources.append({"type": "memory", "id": memory["id"], "title": memory["key"],
+                "category": memory["category"], "snippet": _compact(memory["value"], 160)})
+        elif item.kind in {"hypothesis", "correction", "experience"}:
+            sources.append({"type": item.kind, "id": item.source.split(":", 1)[1],
+                "version": item.version, "title": "阶段性理解与连续经历"})
 
     return {
         "query_terms": terms,
         "sources": sources,
-        "wrapped_context": "\n".join(wrapped_blocks),
+        "wrapped_context": bundle.render(),
+        "context_manifest": bundle.diagnostics,
     }

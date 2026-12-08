@@ -463,6 +463,43 @@ class VaultSyncTests(unittest.IsolatedAsyncioTestCase):
         finally:
             obsidian_sync_service.settings.ENVIRONMENT = original
 
+    async def test_remote_request_requires_configured_root(self):
+        from app.services import obsidian_sync_service
+
+        original = obsidian_sync_service.settings.OBSIDIAN_VAULT_ROOT
+        try:
+            obsidian_sync_service.settings.OBSIDIAN_VAULT_ROOT = ""
+            with self.assertRaises(VaultPathError):
+                validate_vault_path(str(self.vault), local_request=False)
+            self.assertEqual(validate_vault_path(str(self.vault)), self.vault.resolve())
+
+            obsidian_sync_service.settings.OBSIDIAN_VAULT_ROOT = self.tmpdir.name
+            self.assertEqual(validate_vault_path(str(self.vault), local_request=False), self.vault.resolve())
+        finally:
+            obsidian_sync_service.settings.OBSIDIAN_VAULT_ROOT = original
+
+
+class LocalRequestTests(unittest.TestCase):
+    def _request(self, host, headers=()):
+        from starlette.requests import Request
+
+        return Request({
+            "type": "http", "method": "POST", "path": "/", "query_string": b"",
+            "client": (host, 50000) if host else None,
+            "headers": [(name.encode(), value.encode()) for name, value in headers],
+        })
+
+    def test_only_unforwarded_loopback_requests_are_local(self):
+        from app.middleware.security import is_local_request
+
+        self.assertTrue(is_local_request(self._request("127.0.0.1")))
+        self.assertTrue(is_local_request(self._request("::1")))
+        self.assertFalse(is_local_request(self._request("192.168.1.20")))
+        self.assertFalse(is_local_request(self._request(None)))
+        # A tunnel or reverse proxy on the same host connects from loopback.
+        self.assertFalse(is_local_request(self._request("127.0.0.1", [("x-forwarded-for", "203.0.113.9")])))
+        self.assertFalse(is_local_request(self._request("127.0.0.1", [("cf-connecting-ip", "203.0.113.9")])))
+
 
 if __name__ == "__main__":
     unittest.main()

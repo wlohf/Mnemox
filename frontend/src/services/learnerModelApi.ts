@@ -67,6 +67,52 @@ export interface EvidencePage {
   limit: number
 }
 
+export type LearnerEvidenceType =
+  | 'answer'
+  | 'recall'
+  | 'explanation'
+  | 'application'
+  | 'hint_count'
+  | 'review_result'
+  | 'study_duration'
+  | 'study_frequency'
+  | 'repeated_question'
+  | 'interruption'
+  | 'recovery'
+
+export interface AddConceptEvidenceRequest {
+  evidence_type: LearnerEvidenceType
+  score: number
+  reliability?: number
+  dimension?: string
+  source_type?: string
+  source_id?: string
+  dedupe_key?: string
+  observed_at?: string
+  payload?: Record<string, unknown>
+  coach_action_attempt_id?: string
+}
+
+export interface AddConceptEvidenceResponse {
+  mastery_scope?: 'concept'
+  mastery_before?: number | null
+  mastery_after?: number | null
+  mastery_model_version?: string | null
+  mastery_reason?: string | null
+  mastery_confidence?: number | null
+  mastery_observed_at?: string | null
+  assessment_source?: string | null
+  evidence: LearnerEvidence
+  state: ConceptState
+  coach_attribution?: {
+    ok?: boolean
+    reason?: string
+    idempotent?: boolean
+    attempt?: { id?: string; status?: string; linked_event_id?: number | null; linked_event_type?: string | null }
+    nudge?: { id?: string; status?: string }
+  } | null
+}
+
 export interface PrerequisiteGap {
   concept_id: number
   name: string
@@ -198,6 +244,16 @@ export async function getConceptEvidence(
   query.set('limit', String(options.limit ?? 20))
   if (options.evidenceCategory) query.set('evidence_category', options.evidenceCategory)
   return apiFetch<EvidencePage>(`/api/learner-model/concepts/${conceptId}/evidence?${query.toString()}`)
+}
+
+export async function addConceptEvidence(
+  conceptId: number,
+  body: AddConceptEvidenceRequest,
+): Promise<AddConceptEvidenceResponse> {
+  return apiFetch<AddConceptEvidenceResponse>(`/api/learner-model/concepts/${conceptId}/evidence`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
 }
 
 export async function applyConceptOverride(

@@ -1,4 +1,5 @@
 """笔记系统路由（MVP）"""
+from app.utils.utc import utc_now_db
 import asyncio
 import json
 import logging
@@ -16,6 +17,7 @@ from sqlalchemy.sql import Select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.i18n import language_instruction, user_locale
 from app.config import settings
 from app.utils.dialect import dialect_name
 from app.models.chat import ChatConversation
@@ -23,10 +25,12 @@ from app.models.goal import Goal, Task
 from app.models.note import Note, NoteLink
 from app.models.question import ReviewSchedule, WrongQuestion
 from app.models.material import Chapter, Material
+from app.models.session import StudySession
 from app.ai.factory import AIProviderFactory
 from app.auth import get_current_user
 from app.models.user import User
 from app.services.learning_event_service import record_learning_event
+from app.services.account_data_graph import NOTE_LINK_PARENT_TABLES
 from app.services.knowledge_source_service import delete_source, register_note_source
 from app.utils.error_safety import safe_exception_summary
 from app.utils.prompt_safety import wrap_untrusted_context
@@ -324,20 +328,11 @@ async def _ensure_owned_note_links(
     user_id: int,
     links: list[NoteLinkIn] | None,
 ) -> None:
-    allowed = {
-        "goal",
-        "task",
-        "material",
-        "chapter",
-        "wrong_question",
-        "conversation",
-        "pomodoro",
-        "review_schedule",
-    }
+    allowed = NOTE_LINK_PARENT_TABLES
     for link in links or []:
         link_type = str(link.link_type or "").strip()
         if link_type not in allowed:
-            raise HTTPException(status_code=400, detail=f"不支持的笔记关联类型：{link_type}")
+            raise HTTPException(status_code=400, detail="不支持的笔记关联类型")
         if link_type == "goal":
             result = await db.execute(select(Goal.id).where(Goal.id == link.link_id, Goal.user_id == user_id))
         elif link_type == "task":
@@ -364,10 +359,13 @@ async def _ensure_owned_note_links(
             result = await db.execute(select(Pomodoro.id).where(Pomodoro.id == link.link_id, Pomodoro.user_id == user_id))
         elif link_type == "review_schedule":
             result = await db.execute(select(ReviewSchedule.id).where(ReviewSchedule.id == link.link_id, ReviewSchedule.user_id == user_id))
+        elif link_type == "session":
+            result = await db.execute(select(StudySession.id).where(
+                StudySession.id == link.link_id, StudySession.user_id == user_id))
         else:
             result = None
         if result is None or not result.scalar_one_or_none():
-            raise HTTPException(status_code=404, detail=f"关联对象不存在或无权访问：{link_type}")
+            raise HTTPException(status_code=404, detail="关联对象不存在或无权访问")
 
 
 async def _get_note_for_response(db: AsyncSession, note_id: int, user_id: int) -> Note | None:
@@ -598,7 +596,7 @@ async def _update_note_locked(
         material_id=note.material_id,
         chapter_id=note.chapter_id,
         note_id=int(note.id),
-        dedupe_key=f"note.updated:{note.id}:{datetime.now().strftime('%Y%m%d%H%M%S')}",
+        dedupe_key=f"note.updated:{note.id}:{utc_now_db().strftime('%Y%m%d%H%M%S')}",
     )
     saved = await _get_note_for_response(db, note.id, current_user.id)
     if not saved:
@@ -658,13 +656,13 @@ async def assist_note_with_ai(
         )
         suggestion = await provider.chat(
             messages=[{"role": "user", "content": user_prompt}],
-            system_prompt=system_prompt,
+            system_prompt=system_prompt + '\n' + language_instruction(await user_locale(db,user_id)),
             temperature=0.35 if action in {"review", "restructure", "summarize"} else 0.55,
         )
     except HTTPException:
         raise
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=f"AI 笔记辅助不可用：{e}") from e
+        raise HTTPException(status_code=400, detail="AI 笔记辅助不可用，请检查模型设置") from e
     except Exception as e:
         logger.warning(
             "AI 笔记辅助失败，note_id=%s, action=%s, err=%s",
@@ -755,7 +753,7 @@ async def _delete_note_locked(
         material_id=note.material_id,
         chapter_id=note.chapter_id,
         note_id=int(note.id),
-        dedupe_key=f"note.deleted:{note.id}:{datetime.now().strftime('%Y%m%d%H%M%S')}",
+        dedupe_key=f"note.deleted:{note.id}:{utc_now_db().strftime('%Y%m%d%H%M%S')}",
     )
     if settings.KNOWLEDGE_V2_ENABLED:
         await delete_source(
@@ -818,7 +816,7 @@ async def suggest_note_metadata(
         )
         raw = await provider.chat(
             messages=[{"role": "user", "content": prompt}],
-            system_prompt="你是笔记整理助手，只输出 JSON。",
+            system_prompt="你是笔记整理助手，只输出 JSON。\n" + language_instruction(await user_locale(db,int(current_user.id))),
             temperature=0.2,
         )
         import json

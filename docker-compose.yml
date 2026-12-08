@@ -1,6 +1,12 @@
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       POSTGRES_DB: study_assistant
       POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
@@ -12,11 +18,43 @@ services:
       timeout: 5s
       retries: 5
 
+  # Runs with elevated rights for the narrowly scoped volume ownership
+  # migration, then exits. The application itself always runs as UID 10001.
+  # Existing named volumes are chowned only when Compose applies this change.
+  backend-volume-init:
+    image: alpine:3.21
+    user: "0:0"
+    restart: "no"
+    volumes:
+      - runtime_data:/mnt/runtime
+      - uploads:/mnt/uploads
+      - chromadb:/mnt/chromadb
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        for path in /mnt/runtime /mnt/uploads /mnt/chromadb; do
+          test -d "$$path"
+          test ! -L "$$path"
+          chown -R 10001:10001 "$$path"
+        done
+
   backend:
-    build: ./backend
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    build:
+      context: ./backend
+      args:
+        MNEMOX_REVISION: ${MNEMOX_REVISION:-unknown}
     depends_on:
       db:
         condition: service_healthy
+      backend-volume-init:
+        condition: service_completed_successfully
     environment:
       DATABASE_URL: postgresql+asyncpg://postgres:${DB_PASSWORD:?set DB_PASSWORD in .env}@db:5432/study_assistant
       MNEMOX_DATA_DIR: /app/data
@@ -33,7 +71,23 @@ services:
       MAX_REQUEST_BODY_MB: ${MAX_REQUEST_BODY_MB:-20}
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
       RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-120}
+      USER_RATE_LIMIT_PER_MINUTE: ${USER_RATE_LIMIT_PER_MINUTE:-600}
       AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-10}
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-open}
+      ADMIN_RESET_LINK_HOURS: ${ADMIN_RESET_LINK_HOURS:-24}
+      ADMIN_SETUP_LINK_DAYS: ${ADMIN_SETUP_LINK_DAYS:-7}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_SECURITY: ${SMTP_SECURITY:-starttls}
+      SMTP_TIMEOUT_SECONDS: ${SMTP_TIMEOUT_SECONDS:-15}
+      EMAIL_RESET_TOKEN_MINUTES: ${EMAIL_RESET_TOKEN_MINUTES:-30}
+      EMAIL_VERIFY_TOKEN_HOURS: ${EMAIL_VERIFY_TOKEN_HOURS:-48}
+      ACCOUNT_EXPORT_RETENTION_HOURS: ${ACCOUNT_EXPORT_RETENTION_HOURS:-24}
+      ACCOUNT_EXPORT_MAX_BYTES: ${ACCOUNT_EXPORT_MAX_BYTES:-524288000}
+      ACCOUNT_EXPORT_MAX_SECONDS: ${ACCOUNT_EXPORT_MAX_SECONDS:-300}
       COACH_INTERVENTION_EXPERIMENT_ENABLED: ${COACH_INTERVENTION_EXPERIMENT_ENABLED:-false}
       COACH_INTERVENTION_EXPERIMENT_ID: ${COACH_INTERVENTION_EXPERIMENT_ID:-coach_intervention_aa_v1}
       COACH_INTERVENTION_EXPERIMENT_SPLIT_PERCENT: ${COACH_INTERVENTION_EXPERIMENT_SPLIT_PERCENT:-50}
@@ -85,13 +139,25 @@ services:
       AGENT_KERNEL_MAX_ESTIMATED_TOKENS: ${AGENT_KERNEL_MAX_ESTIMATED_TOKENS:-32000}
       AGENT_KERNEL_DAILY_MODEL_CALLS_PER_USER: ${AGENT_KERNEL_DAILY_MODEL_CALLS_PER_USER:-30}
       AGENT_KERNEL_DAILY_ESTIMATED_TOKENS_PER_USER: ${AGENT_KERNEL_DAILY_ESTIMATED_TOKENS_PER_USER:-128000}
+      # MCP endpoint for ChatGPT and other clients; OAuth turns on once PUBLIC_BASE_URL is set.
+      MCP_ENABLED: ${MCP_ENABLED:-false}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
     volumes:
       - runtime_data:/app/data
       - uploads:/app/data/uploads
       - chromadb:/app/data/chromadb
 
   frontend:
-    build: ./frontend
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    build:
+      context: ./frontend
+      args:
+        MNEMOX_REVISION: ${MNEMOX_REVISION:-unknown}
     depends_on:
       - backend
 

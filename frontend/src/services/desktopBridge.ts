@@ -10,6 +10,7 @@ export interface PomodoroReminderPayload {
   taskName: string
   dueAt: number
   mode: 'focus' | 'break'
+  silent?: boolean
 }
 
 export interface CoachNotificationPayload {

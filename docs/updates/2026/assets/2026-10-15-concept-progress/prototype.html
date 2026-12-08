@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>知识点点亮 · 动效原型</title>
+<!--
+  Design prototype for docs/updates/2026/2026-10-15_concept-progress-ui-design.md.
+  Not product code: every frame is a pure function of time (render(t)) so the
+  GIFs in this folder can be captured deterministically. The real component uses
+  CSS keyframes with the same timings (see the design doc, section 4).
+-->
+<style>
+  :root {
+    --mx-canvas: oklch(0.977 0.004 262); --mx-surface: oklch(0.995 0.0015 262); --mx-raised: oklch(1 0 0);
+    --mx-border: oklch(0.905 0.008 262); --mx-border-strong: oklch(0.845 0.011 262);
+    --mx-text: oklch(0.235 0.022 264); --mx-text-2: oklch(0.405 0.02 264); --mx-text-3: oklch(0.5 0.016 264);
+    --mx-ink: oklch(0.43 0.105 258); --mx-ink-soft: oklch(0.953 0.019 258); --mx-ink-line: oklch(0.865 0.045 258);
+    --mx-on-ink: oklch(0.99 0.004 258);
+    --mx-evidence: oklch(0.525 0.115 62); --mx-evidence-soft: oklch(0.967 0.033 84);
+    --mx-m1: oklch(0.94 0.012 170); --mx-m3: oklch(0.79 0.07 166); --mx-m4: oklch(0.66 0.09 164); --mx-m5: oklch(0.52 0.09 164);
+    --mx-success: oklch(0.5 0.095 160);
+    --mx-shadow-lg: 0 2px 4px oklch(0.235 0.022 264 / 0.04), 0 18px 44px -14px oklch(0.235 0.022 264 / 0.22);
+    --font: 'Inter', -apple-system, 'PingFang SC', 'Microsoft YaHei', 'WenQuanYi Zen Hei', 'Droid Sans Fallback', sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--mx-canvas); color: var(--mx-text); font: 14px/1.5 var(--font); }
+  main { display: flex; flex-wrap: wrap; gap: 28px; padding: 28px; align-items: flex-start; }
+  .scene { background: var(--mx-raised); border: 1px solid var(--mx-border); border-radius: 16px; box-shadow: var(--mx-shadow-lg); padding: 20px; }
+  #sceneA { width: 400px; } #sceneB { width: 480px; } #sceneC { width: 400px; }
+  h2 { font-size: 18px; margin: 0 0 12px; font-weight: 600; }
+  .result { font-size: 15px; margin: 0 0 14px; }
+  .card { border: 1px solid var(--mx-border); border-radius: 12px; padding: 14px; background: var(--mx-surface); }
+  .row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .chapter { font-weight: 600; }
+  .meta { color: var(--mx-text-2); font-size: 13px; }
+  .num { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--mx-text); display: inline-block; min-width: 1ch; text-align: right; }
+  svg { display: block; overflow: visible; }
+  .ways { display: flex; gap: 6px; margin-top: 12px; flex-wrap: wrap; }
+  .way { position: relative; font-size: 12px; padding: 2px 10px 2px 8px; border-radius: 999px; border: 1px dashed var(--mx-border-strong); color: var(--mx-text-3); overflow: hidden; }
+  .way.lit { border-style: solid; border-color: var(--mx-ink-line); color: var(--mx-ink); }
+  .way .bg { position: absolute; inset: 0; background: var(--mx-ink-soft); transform-origin: left; z-index: 0; }
+  .way span { position: relative; z-index: 1; }
+  .summary { margin: 12px 0 0; font-size: 13px; color: var(--mx-text-2); }
+  .summary b { color: var(--mx-text); font-weight: 600; }
+  .summary .attn { color: var(--mx-evidence); }
+  .next { margin-top: 16px; display: flex; gap: 8px; }
+  .btn { font: inherit; font-size: 14px; border-radius: 7px; padding: 7px 14px; border: 1px solid var(--mx-border-strong); background: var(--mx-raised); color: var(--mx-text); }
+  .btn.primary { background: var(--mx-ink); border-color: var(--mx-ink); color: var(--mx-on-ink); }
+  .headline { font-size: 22px; font-weight: 600; text-align: center; margin: 6px 0 2px; }
+  .sub { text-align: center; color: var(--mx-text-2); font-size: 13px; }
+  .streak { display: inline-block; font-size: 12px; padding: 2px 10px; border-radius: 999px; background: var(--mx-evidence-soft); color: var(--mx-evidence); }
+  .list { display: grid; gap: 2px; }
+  .li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; padding: 10px 8px; border-radius: 10px; }
+  .li + .li { border-top: 1px solid var(--mx-border); border-radius: 0; }
+  .li .t { font-size: 14px; }
+  .li .d { font-size: 12px; color: var(--mx-text-3); margin-top: 2px; }
+  .link { color: var(--mx-ink); font-size: 12px; }
+  .newtag { font-size: 11px; color: var(--mx-ink); background: var(--mx-ink-soft); border-radius: 4px; padding: 0 5px; margin-left: 6px; }
+  .controls { width: 100%; display: flex; gap: 8px; }
+  .controls button { font: inherit; padding: 6px 12px; border-radius: 7px; border: 1px solid var(--mx-border-strong); background: var(--mx-raised); cursor: pointer; }
+  body.capture .controls { display: none; }
+  body.capture main { padding: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="controls">
+    <button data-replay="A">重播 A：小测结果</button>
+    <button data-replay="B">重播 B：今天全部完成</button>
+    <button data-replay="C">重播 C：章节列表</button>
+  </div>
+
+  <!-- A: chapter quiz result (dialog "change" block) -->
+  <section class="scene" id="sceneA" aria-label="A">
+    <h2>章节小测 · 第 2 章 向量运算</h2>
+    <p class="result" data-feedback="result">✅ 2 题正确　🟡 1 题部分正确</p>
+    <div class="card" data-feedback="change">
+      <div class="row">
+        <span class="meta">知识点</span>
+        <span class="meta">已练过 <span class="num" id="aCount">3</span> / 8 个</span>
+      </div>
+      <svg id="aDots" width="360" height="34"></svg>
+      <div class="ways" id="aWays"></div>
+      <p class="summary" id="aSummary">这次新练到 <b>数乘</b>、<b>向量加法</b> · <span class="attn">1 个要再看看：点积</span></p>
+    </div>
+    <div class="next" data-feedback="next">
+      <button class="btn primary">把错的加入错题本</button>
+      <button class="btn">返回资料</button>
+    </div>
+  </section>
+
+  <!-- B: day complete constellation -->
+  <section class="scene" id="sceneB" aria-label="B">
+    <h2>今天的 3 件事都完成了</h2>
+    <svg id="bSky" width="440" height="168"></svg>
+    <p class="headline" id="bHead">今天点亮了 <span class="num" id="bCount">0</span> 个知识点</p>
+    <p class="sub"><span class="streak" id="bStreak">连续学习 4 天</span></p>
+    <div class="next" data-feedback="next" style="justify-content:center">
+      <button class="btn primary">复习 2 项（约 3 分钟）</button>
+      <button class="btn">先休息，晚点提醒我</button>
+    </div>
+  </section>
+
+  <!-- C: passive chapter list with "since last visit" glow -->
+  <section class="scene" id="sceneC" aria-label="C">
+    <h2>线性代数入门 · 章节</h2>
+    <div class="list">
+      <div class="li"><div><div class="t">第 1 章 向量基础</div><div class="d">已练过 6 / 6 · 讲解 小测 复习</div></div><svg id="c1" width="96" height="16"></svg></div>
+      <div class="li"><div><div class="t">第 2 章 向量运算<span class="newtag" id="cNew">新点亮 2</span></div><div class="d">已练过 5 / 8 · 讲解 小测</div></div><svg id="c2" width="120" height="16"></svg></div>
+      <div class="li"><div><div class="t">第 3 章 矩阵</div><div class="d">还没练过 · 先讲讲你学到了什么</div></div><svg id="c3" width="84" height="16"></svg></div>
+      <div class="li"><div><div class="t">第 4 章 线性变换</div><div class="d">还没拆出知识点</div></div><span class="link">拆出知识点</span></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const NS = 'http://www.w3.org/2000/svg'
+const C = {
+  border: 'oklch(0.845 0.011 262)', m1: 'oklch(0.94 0.012 170)', m3: 'oklch(0.79 0.07 166)',
+  m4: 'oklch(0.66 0.09 164)', m5: 'oklch(0.52 0.09 164)', evidence: 'oklch(0.525 0.115 62)',
+  ink: 'oklch(0.43 0.105 258)', glow: 'oklch(0.79 0.07 166 / 0.55)', star: 'oklch(0.66 0.09 164)',
+}
+const LEVEL = [C.m1, C.m3, C.m4, C.m5]          // 0 = not practised, 1/2/3+ = practice ways used
+const clamp = x => Math.min(1, Math.max(0, x))
+const seg = (t, start, dur) => clamp((t - start) / dur)
+const out = p => 1 - Math.pow(1 - p, 3)
+const spring = p => { const c1 = 1.70158, c3 = c1 + 1; return p <= 0 ? 0 : 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2) }
+const el = (name, attrs = {}) => { const n = document.createElementNS(NS, name); for (const k in attrs) n.setAttribute(k, attrs[k]); return n }
+
+/** One concept dot: before/after level, optional attention ring, as a pure function of progress values. */
+function drawDot(svg, cx, cy, r, d, f) {
+  const id = svg.id + '_' + Math.round(cx)
+  const clip = el('clipPath', { id }); clip.appendChild(el('circle', { cx, cy, r })); svg.appendChild(clip)
+  svg.appendChild(el('circle', { cx, cy, r, fill: d.before ? LEVEL[d.before] : 'none', stroke: d.before ? 'none' : C.border, 'stroke-width': 1.5 }))
+  if (d.after > d.before && d.before === 0) {           // newly practised: pop + ripple
+    const p = f.pop ?? 0
+    if (p > 0) {
+      svg.appendChild(el('circle', { cx, cy, r: r * (1 + 0.9 * out(p)), fill: 'none', stroke: LEVEL[d.after], 'stroke-width': 2, opacity: 0.55 * (1 - p) }))
+      svg.appendChild(el('circle', { cx, cy, r: Math.max(0, r * spring(p)), fill: LEVEL[d.after] }))
+    }
+  } else if (d.after > d.before) {                      // more practice ways: fill rises from the bottom
+    const p = out(f.rise ?? 0)
+    svg.appendChild(el('rect', { x: cx - r, y: cy + r - 2 * r * p, width: 2 * r, height: 2 * r * p, fill: LEVEL[d.after], 'clip-path': `url(#${id})` }))
+  } else if (d.after < d.before) {                      // undo: fill drains
+    const p = out(f.rise ?? 0)
+    svg.appendChild(el('circle', { cx, cy, r, fill: C.m1 }))
+    svg.appendChild(el('rect', { x: cx - r, y: cy - r + 2 * r * p, width: 2 * r, height: 2 * r * (1 - p), fill: LEVEL[d.before], 'clip-path': `url(#${id})` }))
+  }
+  if (d.attention) {                                     // needs another look: amber ring draws itself
+    const rr = r + 3.5, circ = 2 * Math.PI * rr, p = out(f.ring ?? 0)
+    if (p > 0) svg.appendChild(el('circle', { cx, cy, r: rr, fill: 'none', stroke: C.evidence, 'stroke-width': 1.6,
+      'stroke-dasharray': circ, 'stroke-dashoffset': circ * (1 - p), transform: `rotate(-90 ${cx} ${cy})`, 'stroke-linecap': 'round' }))
+  }
+  if (f.glow) svg.appendChild(el('circle', { cx, cy, r: r + 5 * f.glow, fill: C.glow, opacity: 0.6 * f.glow }))
+}
+
+// ---------- Scene A ----------
+const A_DOTS = [
+  { before: 2, after: 2 }, { before: 1, after: 2 }, { before: 1, after: 1 },
+  { before: 0, after: 1 }, { before: 0, after: 1, attention: true }, { before: 0, after: 0 },
+  { before: 0, after: 0 }, { before: 0, after: 0 },
+]
+const A_WAYS = [['讲解', true, false], ['小测', false, true], ['复习', false, false], ['应用', false, false]]
+function renderA(t) {
+  const svg = document.getElementById('aDots'); svg.innerHTML = ''
+  const changed = []; A_DOTS.forEach((d, i) => { if (d.after !== d.before) changed.push(i) })
+  A_DOTS.forEach((d, i) => {
+    const k = changed.indexOf(i), start = 250 + Math.max(0, k) * 70
+    drawDot(svg, 14 + i * 32, 18, 9, d, { pop: seg(t, start, 320), rise: seg(t, start, 360), ring: seg(t, 700, 420) })
+  })
+  const n = Math.round(3 + 2 * out(seg(t, 650, 450)))
+  const num = document.getElementById('aCount'); num.textContent = n
+  const pulse = seg(t, 650, 450); num.style.color = pulse > 0 && pulse < 1 ? C.ink : ''
+  const ways = document.getElementById('aWays'); ways.innerHTML = ''
+  A_WAYS.forEach(([label, litBefore, litNow]) => {
+    const p = litNow ? out(seg(t, 460, 300)) : 0
+    const w = document.createElement('span'); w.className = 'way' + (litBefore || p > 0 ? ' lit' : '')
+    const bg = document.createElement('i'); bg.className = 'bg'; bg.style.transform = `scaleX(${litBefore ? 1 : p})`
+    const tx = document.createElement('span'); tx.textContent = (litBefore || p >= 1 ? '✓ ' : '') + label
+    w.append(bg, tx); ways.appendChild(w)
+  })
+  const s = out(seg(t, 1150, 240)), sum = document.getElementById('aSummary')
+  sum.style.opacity = s; sum.style.transform = `translateY(${6 * (1 - s)}px)`
+}
+
+// ---------- Scene B ----------
+const B_STARS = [
+  { x: 60, y: 92, c: 0 }, { x: 104, y: 52, c: 0 }, { x: 150, y: 86, c: 0 }, { x: 128, y: 128, c: 0 }, { x: 196, y: 58, c: 0 },
+  { x: 300, y: 70, c: 1 }, { x: 352, y: 108, c: 1 },
+]
+const B_LINES = [[0, 1], [1, 2], [2, 3], [2, 4], [5, 6]]
+const B_LABELS = [{ x: 128, y: 160, text: '向量运算 · 5 个' }, { x: 326, y: 160, text: '矩阵乘法 · 2 个' }]
+function renderB(t) {
+  const svg = document.getElementById('bSky'); svg.innerHTML = ''
+  B_LINES.forEach(([a, b], i) => {
+    const p = out(seg(t, 1000 + i * 90, 400)); if (p <= 0) return
+    const A = B_STARS[a], B = B_STARS[b]
+    svg.appendChild(el('line', { x1: A.x, y1: A.y, x2: A.x + (B.x - A.x) * p, y2: A.y + (B.y - A.y) * p, stroke: C.m3, 'stroke-width': 1.4, 'stroke-linecap': 'round' }))
+  })
+  B_STARS.forEach((s, i) => {
+    const p = seg(t, 200 + i * 110, 380); if (p <= 0) return
+    const tw = Math.sin(clamp((t - 200 - i * 110) / 900) * Math.PI)
+    svg.appendChild(el('circle', { cx: s.x, cy: s.y, r: 7 + 7 * tw, fill: C.glow, opacity: 0.45 * tw }))
+    svg.appendChild(el('circle', { cx: s.x, cy: s.y, r: Math.max(0, 7 * spring(p)), fill: C.star }))
+    svg.appendChild(el('circle', { cx: s.x - 2, cy: s.y - 2, r: Math.max(0, 2 * p), fill: 'white', opacity: 0.7 }))
+  })
+  B_LABELS.forEach((l, i) => {
+    const p = out(seg(t, 1300 + i * 80, 260)); if (p <= 0) return
+    const tx = el('text', { x: l.x, y: l.y, 'text-anchor': 'middle', 'font-size': 12, fill: 'oklch(0.405 0.02 264)', opacity: p })
+    tx.textContent = l.text; svg.appendChild(tx)
+  })
+  // once: a fan of amber leaves (the logo's leaf) rises from the count into the sky
+  const bp = seg(t, 1550, 900)
+  if (bp > 0 && bp < 1) for (let i = 0; i < 8; i++) {
+    const a = (-150 + (i * 120) / 7) * Math.PI / 180, dist = 24 + 96 * out(bp)
+    const x = 220 + Math.cos(a) * dist, y = 150 + Math.sin(a) * dist
+    svg.appendChild(el('ellipse', { cx: x, cy: y, rx: 4.5, ry: 2.2, fill: C.evidence, opacity: 0.85 * Math.pow(1 - bp, 0.8),
+      transform: `rotate(${(a * 180) / Math.PI + 90 * bp} ${x} ${y})` }))
+  }
+  document.getElementById('bCount').textContent = Math.round(7 * out(seg(t, 1250, 500)))
+  const sp = seg(t, 1850, 300), st = document.getElementById('bStreak')
+  st.style.opacity = sp; st.style.transform = `scale(${0.6 + 0.4 * spring(sp)})`
+}
+
+// ---------- Scene C ----------
+function renderC(t) {
+  const rows = [
+    ['c1', [2, 3, 3, 2, 3, 2].map(l => ({ before: l, after: l })), []],
+    ['c2', [2, 2, 1, 1, 1, 0, 0, 0].map(l => ({ before: l, after: l })), [3, 4]],
+    ['c3', [0, 0, 0, 0, 0].map(l => ({ before: l, after: l })), []],
+  ]
+  const g = Math.sin(clamp((t - 300) / 1400) * Math.PI * 2 - Math.PI / 2) * 0.5 + 0.5
+  rows.forEach(([id, dots, glowing]) => {
+    const svg = document.getElementById(id); svg.innerHTML = ''
+    dots.forEach((d, i) => drawDot(svg, 6 + i * 15, 8, 5, d, { glow: glowing.includes(i) && t > 300 && t < 1700 ? g : 0 }))
+  })
+  const n = out(seg(t, 300, 300)), tag = document.getElementById('cNew'); tag.style.opacity = n
+}
+
+const SCENES = { A: [renderA, 2600], B: [renderB, 3200], C: [renderC, 2400] }
+window.render = (scene, t) => SCENES[scene][0](t)
+window.DURATIONS = Object.fromEntries(Object.entries(SCENES).map(([k, v]) => [k, v[1]]))
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+function play(scene) {
+  const [fn, dur] = SCENES[scene]
+  if (reduce) return fn(dur)
+  const t0 = performance.now()
+  const tick = now => { const t = now - t0; fn(Math.min(t, dur)); if (t < dur) requestAnimationFrame(tick) }
+  requestAnimationFrame(tick)
+}
+document.querySelectorAll('[data-replay]').forEach(b => b.onclick = () => play(b.dataset.replay))
+if (new URLSearchParams(location.search).has('capture')) document.body.classList.add('capture')
+else { play('A'); play('B'); play('C') }
+Object.keys(SCENES).forEach(k => SCENES[k][0](0))
+</script>
+</body>
+</html>

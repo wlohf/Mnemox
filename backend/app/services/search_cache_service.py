@@ -1,5 +1,6 @@
 """Search cache helpers for app-layer web search."""
 from __future__ import annotations
+from app.utils.utc import utc_now_db
 
 from dataclasses import asdict, fields
 from datetime import datetime, timedelta
@@ -65,13 +66,21 @@ def _settings_quality_key(settings: SearchProviderSettings | dict | None, limit:
     if isinstance(settings, dict):
         allowed = SearchProviderSettings.__dataclass_fields__
         settings = SearchProviderSettings(**{key: value for key, value in settings.items() if key in allowed})
-    provider = getattr(settings, "provider", None) or "auto"
+    provider = (getattr(settings, "provider", None) or "auto").strip().lower() or "auto"
+    fallback = int(bool(getattr(settings, "fallback_enabled", True)))
+    uses_paid_tavily = (
+        bool(getattr(settings, "enabled", False) and getattr(settings, "tavily_api_key", ""))
+        or provider == "tavily"
+    )
+    if not uses_paid_tavily:
+        quality_key = f"limit={limit}|provider={provider}|fallback={fallback}"
+        return "keyless", provider, quality_key
+
     depth = getattr(settings, "tavily_search_depth", None) or "advanced"
     max_results = getattr(settings, "tavily_max_results", None) or limit
     chunks = getattr(settings, "tavily_chunks_per_source", None) or 3
     include_answer = int(bool(getattr(settings, "tavily_include_answer", False)))
     include_raw = int(bool(getattr(settings, "tavily_include_raw_content", False)))
-    fallback = int(bool(getattr(settings, "fallback_enabled", True)))
     quality_key = (
         f"limit={limit}|mode={mode}|provider={provider}|depth={depth}|"
         f"max={max_results}|chunks={chunks}|answer={include_answer}|raw={include_raw}|fallback={fallback}"
@@ -134,7 +143,7 @@ async def get_cached_search_results(
             .where(
                 WebSearchCache.user_id == user_id,
                 WebSearchCache.query_hash == query_hash,
-                WebSearchCache.expires_at > datetime.now(),
+                WebSearchCache.expires_at > utc_now_db(),
             )
             .order_by(WebSearchCache.created_at.desc(), WebSearchCache.id.desc())
             .limit(1)
@@ -160,7 +169,7 @@ async def store_search_results(
     if not results:
         return
     try:
-        now = datetime.now()
+        now = utc_now_db()
         query_hash = build_search_cache_hash(query, mode=mode, provider=provider, quality_key=quality_key)
         normalized_query = normalize_search_query(query)
         existing = await db.execute(

@@ -34,6 +34,7 @@ import {
   toast,
 } from '../../ui'
 import {
+  beginWrongQuestionReview,
   createWrongQuestion,
   deleteWrongQuestion,
   listWrongQuestions,
@@ -64,6 +65,7 @@ import {
   type StatusFilter,
 } from './wrongModel'
 import s from './wrong.module.css'
+import { useRecallHotkeys } from '../../hooks/useRecallHotkeys'
 
 /*
  * The wrong-question list is fetched once in full (the API pages at 200) and
@@ -110,17 +112,12 @@ export function WrongQuestionsPage() {
   usePageChrome({ title: '错题本' })
 
   // "/" focuses search, like the rest of the app's lists.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement
-      if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !t.isContentEditable) {
-        e.preventDefault()
-        searchRef.current?.focus()
-      }
+  useRecallHotkeys(e => {
+    if (e.key === '/') {
+      e.preventDefault()
+      searchRef.current?.focus()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  })
 
   const refresh = async () => {
     await qc.invalidateQueries({ queryKey: qk.wrongQuestions })
@@ -222,7 +219,7 @@ export function WrongQuestionsPage() {
         </div>
       ) : list.isError ? (
         <Notice tone="danger" title="错题没能加载" actions={<Button size="sm" onClick={() => void list.refetch()}>重试</Button>}>
-          确认本地学习服务已经启动。
+          暂时连不上服务器，请稍后重试。
         </Notice>
       ) : total === 0 ? (
         <div className={s.empty}>
@@ -411,7 +408,7 @@ function WrongItem({
           front: item.content,
           back: cardBack(item),
           tags: ['错题', item.knowledge_point ?? ''].filter(Boolean).join(','),
-          note: item.chapter_title && item.chapter_title !== '未分类' ? item.chapter_title : undefined,
+          note: item.chapter_title && !['未分类', 'Uncategorized'].includes(item.chapter_title) ? item.chapter_title : undefined,
         })
         if (card) toast.success('已做成记忆卡', { actions: [{ label: '去看看', onClick: () => navigate('/anki') }] })
         else toast.error('没能创建记忆卡')
@@ -440,7 +437,7 @@ function WrongItem({
               </span>
               <span>{questionTypeLabel(item.question_type)}</span>
               {item.knowledge_point && <span className={s.kp}>#{item.knowledge_point}</span>}
-              {item.chapter_title && item.chapter_title !== '未分类' && item.chapter_title !== item.knowledge_point && (
+              {item.chapter_title && !['未分类', 'Uncategorized'].includes(item.chapter_title) && item.chapter_title !== item.knowledge_point && (
                 <span>{item.chapter_title}</span>
               )}
               {item.review_count > 0 && <span>复习 {item.review_count} 次</span>}
@@ -499,20 +496,34 @@ function Practice({
   const [graded, setGraded] = useState<{ quality: number; next: WrongQuestionItem } | null>(null)
   const [statusBusy, setStatusBusy] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const grading = useRef(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false; grading.current = false }
+  }, [])
   const st = statusOf(item)
 
+  useEffect(() => beginWrongQuestionReview(item.id), [item.id])
+
   const grade = async (quality: number) => {
+    if (grading.current || graded || !mounted.current) return
+    grading.current = true
     setSaving(true)
+    let recorded = false
     try {
       const next = await reviewWrongQuestion(item.id, quality, recallDifficulty(quality))
       if (!next) throw new Error('复习记录没有保存成功')
+      if (!mounted.current) return
+      recorded = true
       setGraded({ quality, next })
       onUpdated(next)
       onAfterGrade()
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : '保存失败，请重试')
+      if (mounted.current) toast.error(e instanceof Error ? e.message : '保存失败，请重试')
     } finally {
-      setSaving(false)
+      if (!recorded) grading.current = false
+      if (mounted.current) setSaving(false)
     }
   }
 
@@ -532,32 +543,18 @@ function Practice({
   }
 
   // Space reveals, 1–4 grade — only while focus is inside this card.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const root = rootRef.current
-      if (!root || !root.contains(document.activeElement)) return
-      const t = e.target as HTMLElement
-      if (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT') {
-        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !revealed) {
-          e.preventDefault()
-          setRevealed(true)
-        }
-        return
-      }
-      if (!revealed && e.key === ' ' && t.tagName !== 'BUTTON') {
+  useRecallHotkeys(e => {
+    if (!revealed && e.key === ' ') {
+      e.preventDefault()
+      setRevealed(true)
+    } else if (revealed && !saving && !graded) {
+      const g = gradeForKey(e.key)
+      if (g) {
         e.preventDefault()
-        setRevealed(true)
-      } else if (revealed && !saving && !graded) {
-        const g = gradeForKey(e.key)
-        if (g) {
-          e.preventDefault()
-          void grade(g.quality)
-        }
+        void grade(g.quality)
       }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  })
+  }, rootRef)
 
   const gradeInfo = graded ? RECALL_GRADES.find(g => g.quality === graded.quality) : undefined
   const nextDue = graded ? dueLabel(graded.next.next_review_at) : null
@@ -583,8 +580,7 @@ function Practice({
             </Button>
             <span className={s.spacer} />
             <span className={s.keyHint}>
-              <Kbd>Ctrl</Kbd>
-              <Kbd>Enter</Kbd> 对答案
+              <Kbd>空格</Kbd> 对答案
             </span>
           </div>
         </>
@@ -615,6 +611,8 @@ function Practice({
                 size="sm"
                 icon={<RotateCcw />}
                 onClick={() => {
+                  beginWrongQuestionReview(item.id)
+                  grading.current = false
                   setGraded(null)
                   setRevealed(false)
                   setAttempt('')

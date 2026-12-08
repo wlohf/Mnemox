@@ -1,20 +1,22 @@
-"""Coach nudge feedback and learned preference memory."""
+"""Coach nudge feedback and learned intervention signals.
+
+Raw feedback is event data, not long-term memory. Stable preferences are learned
+from repeated events/statistics before they are promoted into UserMemory.
+"""
 from __future__ import annotations
 
-import json
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.coach import CoachNudge
-from app.models.memory import UserMemory
+from app.models.learning_event import LearningEvent
 from app.services.coach_learning_service import record_skill_feedback
 from app.services.learning_event_service import CanonicalEventType, record_coach_nudge_event
+from app.utils.mutation_lock import lock_user_mutation
 from app.utils.utc import to_utc_iso, utc_now_db
-
-CONFIRMED_REVIEW_STATUS = "confirmed"
 
 
 COACH_FEEDBACK_OUTCOMES = {
@@ -37,6 +39,15 @@ SNOOZE_DURATIONS = {
     "snoozed": timedelta(hours=4),
 }
 IDEMPOTENT_FEEDBACK_OUTCOMES = {"accepted", "helpful", "started", "completed", "abandoned"}
+FEEDBACK_EVENT_TYPES = {
+    CanonicalEventType.COACH_NUDGE_ACCEPTED,
+    CanonicalEventType.COACH_NUDGE_STARTED,
+    CanonicalEventType.COACH_NUDGE_COMPLETED,
+    CanonicalEventType.COACH_NUDGE_ABANDONED,
+    CanonicalEventType.COACH_NUDGE_SNOOZED,
+    CanonicalEventType.COACH_NUDGE_DISMISSED,
+    CanonicalEventType.COACH_NUDGE_FEEDBACK,
+}
 
 
 def _feedback_status(outcome: str) -> str:
@@ -83,6 +94,27 @@ async def record_coach_feedback(
     if outcome not in COACH_FEEDBACK_OUTCOMES:
         raise ValueError("不支持的反馈类型")
 
+    # Match start_action's lock order before touching a nudge or its stats.
+    # The event ledger dedupes every outcome, including snoozes and ratings.
+    await lock_user_mutation(db, user_id)
+    event_type = _feedback_event_type(outcome)
+    existing_event = await db.scalar(select(LearningEvent).where(
+        LearningEvent.user_id == user_id,
+        LearningEvent.source == "coach",
+        LearningEvent.event_type == event_type,
+        LearningEvent.dedupe_key == f"{event_type}:{nudge_id}:{outcome}",
+    ))
+    if existing_event is not None:
+        nudge = await db.scalar(select(CoachNudge).where(
+            CoachNudge.id == nudge_id, CoachNudge.user_id == user_id))
+        if nudge is None:
+            raise ValueError("Coach nudge 不存在或无权访问")
+        return {
+            "ok": True, "nudge_id": nudge.id, "status": nudge.status,
+            "idempotent": True, "learning_stats": None,
+            "understanding_reassessment": (existing_event.event_data or {}).get("understanding_reassessment"),
+        }
+
     now = utc_now_db()
     target_status = _feedback_status(outcome)
     if outcome in IDEMPOTENT_FEEDBACK_OUTCOMES:
@@ -127,41 +159,11 @@ async def record_coach_feedback(
         nudge.status = target_status
         nudge.updated_at = now
 
-    payload = {
-        "nudge_id": nudge.id,
-        "event_id": nudge.event_id,
-        "skill_id": nudge.skill_id,
-        "channel": nudge.channel,
-        "priority": nudge.priority,
-        "title": nudge.title,
-        "outcome": outcome,
-        "notes": (notes or "")[:500],
-        "recorded_at": to_utc_iso(now),
-    }
-    if attribution:
-        payload["attribution"] = {
-            key: value
-            for key, value in attribution.items()
-            if key in {"method", "attempt_id", "action_type", "linked_event_id", "linked_event_type", "reason"}
-            and value is not None
-        }
-    if outcome in SNOOZE_DURATIONS:
-        payload["snooze_until"] = to_utc_iso(now + SNOOZE_DURATIONS[outcome])
-    memory = UserMemory(
-        user_id=user_id,
-        memory_key=f"coach_feedback_{now.strftime('%Y%m%d_%H%M%S%f')}_{nudge.skill_id}"[:100],
-        memory_value=json.dumps(payload, ensure_ascii=False),
-        category="coach_feedback",
-        confidence=0.8,
-        status="active",
-        review_status=CONFIRMED_REVIEW_STATUS,
-        is_locked=0,
-        memory_type="episodic",
-        last_seen_at=now,
-    )
-    db.add(memory)
+    # One click/transition is an event. Do not duplicate the raw payload into
+    # UserMemory: that would make a transient "later"/"dismissed" action look
+    # like a durable fact about the learner.
     learning_stats = await record_skill_feedback(db, user_id, nudge, outcome)
-    await record_coach_nudge_event(
+    feedback_event = await record_coach_nudge_event(
         db,
         user_id,
         nudge,
@@ -195,37 +197,47 @@ async def record_coach_feedback(
             attribution=attribution,
         )
     await db.flush()
+    reassessment = None
+    if outcome not in {"accepted", "started", "later", "snoozed"}:
+        from app.services.coach_understanding_service import reassess_coach_feedback
+
+        reassessment = await reassess_coach_feedback(
+            db, user_id, nudge, int(feedback_event["id"]), outcome, attribution)
     return {
+        "understanding_reassessment": reassessment,
         "ok": True,
         "nudge_id": nudge.id,
         "status": nudge.status,
-        "memory_key": memory.memory_key,
+        "memory_key": None,
         "learning_stats": learning_stats,
         "attempt": attempt,
     }
 
 
 async def list_recent_coach_feedback(db: AsyncSession, user_id: int, limit: int = 30) -> list[dict[str, Any]]:
+    """Return recent raw Coach feedback from the event ledger.
+
+    This is runtime context, not long-term memory. Legacy snooze events did not
+    persist ``snooze_until`` in their payload, so derive it from the event time.
+    """
     result = await db.execute(
-        select(UserMemory)
+        select(LearningEvent)
         .where(
-            UserMemory.user_id == user_id,
-            UserMemory.category == "coach_feedback",
-            UserMemory.status == "active",
-            UserMemory.review_status == CONFIRMED_REVIEW_STATUS,
-            or_(UserMemory.expires_at.is_(None), UserMemory.expires_at > utc_now_db()),
+            LearningEvent.user_id == user_id,
+            LearningEvent.event_type.in_(FEEDBACK_EVENT_TYPES),
         )
-        .order_by(UserMemory.last_seen_at.desc(), UserMemory.updated_at.desc())
+        .order_by(LearningEvent.timestamp.desc(), LearningEvent.id.desc())
         .limit(max(1, min(int(limit or 30), 100)))
     )
     items: list[dict[str, Any]] = []
     for row in result.scalars().all():
-        try:
-            payload = json.loads(row.memory_value or "{}")
-        except Exception:
-            payload = {}
-        if isinstance(payload, dict):
-            payload.setdefault("memory_key", row.memory_key)
-            payload.setdefault("recorded_at", to_utc_iso(row.last_seen_at) if row.last_seen_at else None)
-            items.append(payload)
+        payload = dict(row.event_data or {})
+        outcome = str(payload.get("outcome") or "").strip()
+        if not outcome:
+            continue
+        payload.setdefault("recorded_at", to_utc_iso(row.timestamp) if row.timestamp else None)
+        if outcome in SNOOZE_DURATIONS and not payload.get("snooze_until") and row.timestamp:
+            payload["snooze_until"] = to_utc_iso(row.timestamp + SNOOZE_DURATIONS[outcome])
+        payload.setdefault("learning_event_id", row.id)
+        items.append(payload)
     return items

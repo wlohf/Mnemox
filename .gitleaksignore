@@ -1,0 +1,31 @@
+# Audited false positives, scoped to exact historical findings.
+# Do not add real or unverified credentials here.
+
+# Audited live-baseline additions: mocked provider input and SQLAlchemy field
+# names (the UUID lease variable is not a literal API credential).
+bf95d23a21f4a39e2ef43fdb71b5c8bdfa8f2dab:backend/tests/test_jev_router_and_model_limits.py:generic-api-key:101
+eeb88726a3e07548f8dd4bb4b5730f566188222a:backend/app/services/obsidian_schedule_service.py:generic-api-key:231
+
+# Mock onboarding provider input; no network provider is contacted by this test.
+eb12924245dd1953a602e5a1664ea1edd255d0ea:frontend/src/features/onboarding/ConnectAIPanel.test.tsx:generic-api-key:68
+eb12924245dd1953a602e5a1664ea1edd255d0ea:frontend/src/features/onboarding/ConnectAIPanel.test.tsx:generic-api-key:76
+
+# A 64-character SHA-256 source-file digest, not an API credential.
+e7b73c082f8ccd1367a832635bed6c34fcdb7513:docs/updates/2026/2026-11-11_proactivity-step9-verification.json:generic-api-key:78
+
+# Local test-user password used only by the isolated notification API fixture.
+dcd567f957d25b65a6fd17789f476e801655dd92:backend/tests/test_notifications.py:generic-api-key:56
+
+# Deliberate redaction-test input, not a working provider credential.
+be5c008de611a53b4add9c31031090fd155ea6bf:backend/tests/test_mcp_bridge.py:generic-api-key:269
+
+# Explicit fake provider configuration in the graph shadow test fixture.
+e2fe47b40ac829cd5ccb770bf50977e3234b402a:backend/tests/test_graph_shadow_stage6.py:generic-api-key:296
+
+# Known exposure in already-public history; NOT a false positive.
+# Owner confirmed revocation/rotation on 2026-12-07. The file is absent at HEAD.
+# See docs/security.md. Keep this limited to the four exact historical findings.
+de74f57e28b4f80b9623e43a5c2f032b266cad78:快速配置说明.txt:generic-api-key:6
+de74f57e28b4f80b9623e43a5c2f032b266cad78:快速配置说明.txt:generic-api-key:33
+de74f57e28b4f80b9623e43a5c2f032b266cad78:快速配置说明.txt:generic-api-key:52
+de74f57e28b4f80b9623e43a5c2f032b266cad78:快速配置说明.txt:generic-api-key:62

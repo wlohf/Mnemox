@@ -61,7 +61,7 @@ test('backend environment uses stable user data and localhost-only port', () => 
   assert.equal(env.APP_VERSION, '1.3.0')
   assert.equal(
     env.APP_UPDATE_MANIFEST_URL,
-    'https://raw.githubusercontent.com/wlohf/Mnemox/main/release-manifest/latest.json',
+    'https://raw.githubusercontent.com/wlohf/Maieutor/main/release-manifest/latest.json',
   )
 })
 

@@ -15,6 +15,7 @@ export interface FocusEvidenceSummary {
   assessment: 'descriptive_only'
   time_zone: string
   time_zone_source: string
+  window?: { days: number; first_local_date: string; last_local_date: string }
   metrics: FocusEvidenceMetrics
   coverage: {
     included_record_count: number

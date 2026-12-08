@@ -12,8 +12,8 @@ import s from './charts.module.css'
    ========================================================================== */
 export interface DayPoint {
   date: string
-  minutes: number
-  mean: number
+  minutes: number | null
+  mean: number | null
   sessions: number
 }
 
@@ -25,7 +25,7 @@ export function TrendChart({ points, label }: { points: DayPoint[]; label: strin
   const [active, setActive] = useState<number | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
   const n = points.length
-  const max = Math.max(1, ...points.map(p => Math.max(p.minutes, p.mean)))
+  const max = Math.max(1, ...points.map(p => Math.max(p.minutes ?? 0, p.mean ?? 0)))
   const ticks = niceTicks(max)
   const top = ticks[ticks.length - 1]
   const innerW = W - PAD.left - PAD.right
@@ -39,7 +39,7 @@ export function TrendChart({ points, label }: { points: DayPoint[]; label: strin
   const linePath = useMemo(
     () =>
       points
-        .map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)},${y(p.mean).toFixed(1)}`)
+        .map((p, i) => p.mean == null ? '' : `${i === 0 || points[i - 1].mean == null ? 'M' : 'L'}${x(i).toFixed(1)},${y(p.mean).toFixed(1)}`)
         .join(' '),
     [points, top],
   )
@@ -72,9 +72,9 @@ export function TrendChart({ points, label }: { points: DayPoint[]; label: strin
           <i className={s.key} style={{ '--k': 'var(--v2)' } as CSSProperties} />
           每日学习分钟
         </li>
-        <li>
+        {points.some(p => p.mean != null) && <li>
           <i className={s.key} data-shape="line" style={{ '--k': 'var(--v5)' } as CSSProperties} />7 日平均
-        </li>
+        </li>}
       </ul>
       <svg ref={svgRef} className={s.svg} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label}>
         {ticks.map(t => (
@@ -86,6 +86,7 @@ export function TrendChart({ points, label }: { points: DayPoint[]; label: strin
           </g>
         ))}
         {points.map((p, i) => {
+          if (p.minutes == null) return null
           const h = Math.max(0, y(0) - y(p.minutes))
           const bx = x(i) - barW / 2
           const r = Math.min(4, barW / 2, h)
@@ -111,7 +112,7 @@ export function TrendChart({ points, label }: { points: DayPoint[]; label: strin
         {a && active != null && (
           <>
             <line className={s.crosshair} x1={x(active)} x2={x(active)} y1={PAD.top} y2={y(0)} />
-            <circle className={s.meanDot} cx={x(active)} cy={y(a.mean)} r={4} />
+            {a.mean != null && <circle className={s.meanDot} cx={x(active)} cy={y(a.mean)} r={4} />}
           </>
         )}
         <rect
@@ -130,7 +131,7 @@ export function TrendChart({ points, label }: { points: DayPoint[]; label: strin
         />
       </svg>
       {a && active != null && (
-        <div className={s.tip} style={{ left: `${(x(active) / W) * 100}%`, top: `${(Math.min(y(a.minutes), y(a.mean)) / H) * 100}%` }} role="status">
+        <div className={s.tip} style={{ left: `${(x(active) / W) * 100}%`, top: `${(Math.min(y(a.minutes ?? 0), y(a.mean ?? 0)) / H) * 100}%` }} role="status">
           <div className={s.tipTitle}>{shortMD(a.date)}</div>
           <div className={s.tipRow}>
             <i className={s.tipKey} data-shape="rect" style={{ '--k': 'var(--v2)' } as CSSProperties} />
@@ -183,7 +184,7 @@ export function HeatmapChart({ grid, bestHours }: { grid: HeatGrid; bestHours: S
                 role="gridcell"
                 className={s.cell}
                 data-l={heatLevel(v, grid.max)}
-                aria-label={`${wd} ${h}:00，${v > 0 ? formatMinutes(v) : '没有学习'}`}
+                aria-label={`${wd} ${h}:00，${formatMinutes(v)}`}
                 onPointerEnter={e => show(d, h, e.currentTarget)}
                 onFocus={e => show(d, h, e.currentTarget)}
                 onBlur={() => setTip(null)}
@@ -207,7 +208,7 @@ export function HeatmapChart({ grid, bestHours }: { grid: HeatGrid; bestHours: S
           </div>
           <div className={s.tipRow}>
             <i className={s.tipKey} data-shape="rect" style={{ '--k': `var(--v${Math.max(1, heatLevel(grid.cells[tip.d][tip.h], grid.max))})` } as CSSProperties} />
-            <b>{grid.cells[tip.d][tip.h] > 0 ? formatMinutes(grid.cells[tip.d][tip.h]) : '没有学习'}</b>
+            <b>{formatMinutes(grid.cells[tip.d][tip.h])}</b>
           </div>
         </div>
       )}
@@ -231,7 +232,7 @@ export function HeatScale({ showWindow }: { showWindow: boolean }) {
           <span style={{ marginLeft: '0.75rem' }}>
             <i style={{ height: 3, background: 'var(--mx-evidence)' }} />
           </span>
-          完成率最高的时段
+          结束记录最多的时段
         </>
       )}
     </div>

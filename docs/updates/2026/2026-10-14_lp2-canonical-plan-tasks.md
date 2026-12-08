@@ -1,0 +1,14 @@
+# 2026-10-14 | LP2 one source of truth for daily plan and Coach writes
+
+Implemented in the working branch only; no live database or deployment changed.
+
+- Confirmed Coach draft add_daily_plan_items now creates genuine Task rows, bound to an explicit owned active goal, an existing active goal, or a newly created localized Daily plan goal. It sets exact planned_date per item, so day-specific Task queries discover the item.
+- Adds a versioned task ID and sync-version Markdown comment reference to each relevant DailyPlan document, preserving the user's existing notes and checkmarks. An unlinked handwritten checkbox with the same title can be linked in place rather than duplicated. Multiple dates are handled independently. A validated user_id/goal join blocks foreign goals; the caller owns a transaction so plan failures roll back newly created tasks.
+- Detects duplicate tasks by (user-owned task, local plan day, normalized title) and ignores repeated confirmations. Records task.created only for new domain rows.
+- Coach task-state collector now counts both total and completed tasks scheduled for the user today. If no pending items remain but today's tasks were all completed, it recommends a brief reflection rather than falsely saying no task planned. This rule has an English user-facing translation.
+- Frontend PlansPage uses useOfflineGoalTasks for the selected day, including tasks absent from Markdown. A versioned document-linked task appears only once; a temporarily unsynced linked task remains accessible through the document and its server CAS version. Manual unlinked Markdown checkboxes are shown as notes, excluded from Task completion statistics.
+- The month calendar and its sidebar entries now show dates having formal tasks even if no Markdown DailyPlan exists. Day completion progress reflects domain Tasks. Toggling a Task uses the existing offline queue/optimistic sync; manual notes continue editing only the Markdown document.
+- After Coach confirms a plan, the UI refreshes the plan query and triggers offline synchronization to import newly created Task rows.
+- New backend tests: multi-date creation and Goal fallback; existing checkboxes preserved; cross-account goal refusal; repeat confirmation dedupe; all-tasks-done Coach action; bilingual fallback. New frontend pure derivation tests: no-Markdown Tasks; linked de-dup and stale statuses; early server marker fallback; handwritten notes excluded.
+- Verification: backend Coach/plan/HTTP + LP1/LP3 subset: 74 passed, 53 subtests passed. Frontend full 74 files / 483 tests passed; tsc, ESLint, bilingual i18n audit, production build passed.
+- Remaining formal Step 7: real browser E2E for Coach confirmation to Today and Plans, offline two-tab state, and targeted Postgres acceptance for this new write path. No Github push.

@@ -9,12 +9,14 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.utils.utc import to_utc_iso
 from app.auth import get_current_user
 from app.config import settings
 from app.database import get_db
 from app.models.concept import Concept
 from app.models.learner_model import LearnerEvidence
 from app.models.user import User
+from app.services.coach_action_attempt_service import bind_coach_attempt_to_domain_event
 from app.services.learner_model_service import (
     apply_manual_override,
     get_concept_state,
@@ -24,6 +26,7 @@ from app.services.learner_model_service import (
 from app.services.learning_event_service import record_learning_event
 from app.services.learning_recommendation_service import list_learning_recommendations
 from app.utils.error_safety import redact_sensitive_text
+from app.utils.mutation_lock import lock_user_mutation
 from app.services.projection_outbox_service import (
     list_dead_letter_tasks,
     process_outbox,
@@ -69,6 +72,7 @@ class LearnerEvidenceRequest(BaseModel):
     dedupe_key: str | None = Field(default=None, max_length=160)
     observed_at: datetime | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
+    coach_action_attempt_id: str | None = Field(default=None, max_length=40)
 
 
 class BatchRecomputeRequest(BaseModel):
@@ -179,7 +183,7 @@ async def concept_evidence(
                 "source_event_id": row.source_event_id,
                 "source_type": row.source_type,
                 "source_id": row.source_id,
-                "observed_at": row.observed_at.isoformat() if row.observed_at else None,
+                "observed_at": to_utc_iso(row.observed_at) if row.observed_at else None,
                 "model_version": row.model_version,
                 "payload_version": row.payload_version,
                 "payload": row.payload or {},
@@ -200,7 +204,9 @@ async def add_concept_evidence(
     current_user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     user_id = int(current_user.id)
+    await lock_user_mutation(db, user_id)
     await _ensure_owned(db, user_id, concept_id)
+    before = await get_concept_state(db, user_id, concept_id)
     event_mapping = {
         "answer": "practice.answer",
         "recall": "practice.recall",
@@ -216,12 +222,15 @@ async def add_concept_evidence(
     }
     payload = dict(body.payload)
     payload.update({"concept_id": concept_id, "score": body.score})
+    if body.coach_action_attempt_id:
+        payload["coach_action_attempt_id"] = body.coach_action_attempt_id
+    event_type = event_mapping[body.evidence_type]
     event = await record_learning_event(
-        db, user_id, event_mapping[body.evidence_type], source=body.source_type,
+        db, user_id, event_type, source=body.source_type,
         payload=payload, dedupe_key=body.dedupe_key, occurred_at=body.observed_at,
     )
     try:
-        return await record_evidence(
+        result = await record_evidence(
             db, user_id, concept_id, body.evidence_type, score=body.score,
             reliability=body.reliability, source_event_id=int(event["id"]),
             source_type=body.source_type, source_id=body.source_id, dimension=body.dimension,
@@ -232,6 +241,40 @@ async def add_concept_evidence(
             status_code=404 if isinstance(exc, LookupError) else 422,
             detail=redact_sensitive_text(exc),
         ) from exc
+
+    after = result["state"]
+    same_model = before.get("model_version") == after.get("model_version")
+    reason = ("already_recorded" if not result.get("created", True) else
+              "model_changed" if not same_model else
+              "no_prior_estimate" if not before.get("confidence") else None)
+    result.update({
+        "mastery_scope": "concept",
+        "mastery_before": before.get("mastery_estimate") if reason is None else None,
+        "mastery_after": after.get("mastery_estimate") if reason is None else None,
+        "mastery_model_version": after.get("model_version"),
+        "mastery_reason": reason,
+        "mastery_confidence": after.get("confidence"),
+        "mastery_observed_at": after.get("last_evidence_at"),
+        "assessment_source": payload.get("assessment_source") or body.source_type,
+    })
+
+    if body.coach_action_attempt_id:
+        try:
+            result["coach_attribution"] = await bind_coach_attempt_to_domain_event(
+                db,
+                user_id,
+                body.coach_action_attempt_id,
+                event_id=int(event["id"]),
+                event_type=event_type,
+                outcome="completed",
+                reason="structured_practice_evidence",
+            )
+        except ValueError:
+            # The learning evidence remains valid even if an old/invalid Coach
+            # token can no longer be attributed. Never let attribution failure
+            # discard the learner's real practice result.
+            result["coach_attribution"] = {"ok": False, "reason": "not_attributed"}
+    return result
 
 
 @router.post("/concepts/{concept_id}/override")

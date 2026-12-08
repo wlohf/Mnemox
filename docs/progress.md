@@ -1,13 +1,72 @@
 # Mnemox 项目进度
 
+> **2026-12-07 增量核查**：思考强度、流式输出、页内后台生成、原文面板、输入草稿、原地重发、图片引用及学习提醒已完成本轮实现并部署。Git 已按必要历史依赖和功能模块分批归档：前端干净候选 149 文件 / 897 项测试及生产构建通过，后端最终提交快照 159 项及 62 子测试通过、1 项已知断言失败。未推送或合并，尚不代表整个现网版本已进入提交历史。详见[本轮模块日志](updates/2026/2026-12-07_chat-experience-and-learning-policy.md)。以下日期段落保留原时点状态，不作为今天的版本与环境快照。
+
 > 状态：维护中
 >
-> 更新日期：2026-09-28
+> 更新日期：2026-10-07
 >
 > 当前发布版本：v1.3.0
-> 当前阶段：正式发布候选验收准备 + Phase 2 受控纵向切片 + **Mnemox V2 Stage 7 工程收口完成**。Stage 6 的 Neo4j / Graphiti 默认 Runtime NO-GO 继续成立；Stage 7 在不改变 PostgreSQL / SQLite Canonical 的前提下完成 Optional Neo4j selector/readiness/fallback/rollout、Knowledge/Learning Path V1、Explainable Multi-hop Association V1 和 Graphiti Temporal/Episodic Slice。最终 Stage 0～7 Knowledge/Temporal 宽回归为 `149 passed, 1 warning`，真实 Neo4j/Graphiti 专项另有 `6 passed` 且显式真机运行，前端 `27 files / 93 tests`、production build 和 lint 全过；默认 Compose 不启动 Neo4j，`--profile graph` 才启用可选图服务。Graphiti 60/300 temporal declarations correctness 均 `1.0` 但显著慢于 SQL，继续 Experimental/default-off。后续按 2026-09-28 动态用户理解方向推进（见下方更新与路线图）；WebUI dogfooding 继续承担真实技术笔记的中文/双语产品人评。
+> 当前阶段：Web 版小范围内测收口。功能已经较完整；当前重点是记忆事务/并发、反馈重评、真实前后端流程及源码与部署一致性。最终验收与部署结果见本页最新记录。
 
 需求范围见 [需求基线](requirements.md)，工程实现见 [技术基线](technical.md)，执行顺序以 [路线图](roadmap.md) 为唯一权威来源。
+
+## 2026-10-07：记忆学习修复、新版本刷新提示
+
+- **记忆学习一直失败**：账号首次加载时两个请求同时写入，把“学习进度检查点”和“核心画像”各写成了两份，之后读取检查点每次都报 `MultipleResultsFound`，记忆学习从未推进（受影响：用户 2 自注册起、`test` 账号）。已备份后清理正式库里的重复行；代码改为读取时取最新一份、写入时自动删掉多余的旧份，以后即使再出现也会自愈。`test` 账号清理后已正常推进。
+- **新版本刷新提示**：打开着的标签页会一直运行打开时的版本。现在页面每 5 分钟（以及回到页面时）不走缓存地检查一次服务器上的版本，发现更新就提示“Mnemox 有新版本 · 刷新”，同一个新版本只提示一次。提示框和其他弹窗都上移到悬浮球上方，不再挡住它。
+- 已部署：后端 `fix-540cd45523f1`，前端 `fix-a01689328777`（提交 `540cd45`、`a016893`）；后端全量 `1079 passed`，前端 78 个文件 / 478 项通过。
+
+## 2026-10-07：教练悬浮球
+
+页面角落新增会眨眼的教练悬浮球：重要的教练建议由它用气泡说出来（可开始、稍后、太打扰、问问教练，排队、不重复、新账号前 7 天不说），点它随时提问，每天的随手问保存在同一段教练对话里、换设备也能接上；“今天”页底部的输入框由它代替；设置里可以关掉。已部署，详见[交付记录](updates/2026/2026-10-07_coach-orb.md)。
+
+## 2026-10-07：降低上手难度——铃铛、“今天”一件事、六个入口
+
+针对“新用户不知道从哪下手”：侧栏从 14 个入口收成 6 个（今天、教练对话、复习、资料、计划、洞察），同类页面在顶栏用标签切换，旧网址不变；“今天”页只给一件当下适用的事（有到期复习才提复习，可“换一件”，专注用用户自己的时长，做完最小一步即算完成）；新增铃铛通知中心，系统主动提醒都保留 30 天，只有高优先级教练建议会弹出且新账号前 7 天不弹。后端新增迁移 `20261007_38`（表 `user_notifications`）。已部署，详见[交付记录](updates/2026/2026-10-07_notification-bell.md)。
+
+## 2026-10-07：最终发布结果
+
+**已部署，可进入小范围 Web 内测。** 以[最终发布记录](updates/2026/2026-10-07_core-beta-release.md)和 `core-beta-20261007` 标签为准：真实浏览器 9 项、前端 386 项、核心后端及两库回归通过，线上源码/资源哈希一致。此后铃铛通知中心后端（迁移 38）在该发布版之上叠加部署，见[通知铃铛记录](updates/2026/2026-10-07_notification-bell.md)；前端部分尚未完成。下方执行记录保留历史时点。
+
+## 2026-10-07：当前状态与内测放行标准
+
+本节是当前状态；下方日期记录描述各次实现时点，不能把历史“未开始/未部署”直接当作今天的状态。详见[核心闭环交付记录](updates/2026/2026-10-07_core-loop-closure.md)。
+
+- **用户已实测**：ChatGPT MCP 短对话可以正常同步；OAuth 确认页与已连接应用入口已经存在。长对话补齐、真实 checkpoint 及上下文完整性仍需客户端实测。
+- **本轮实现**：设置页可选记忆来源并展示 checkpoint 来源；SQL 建议依据→行动→反馈→重评→回放；反馈全类型去重与锁顺序；独立记忆事务、声明一致性；UTC 上下文；RAG 评测隔离；镜像版本与前后端文件哈希核对。后端核心/两库回归及前端 70 文件 386 项测试已通过；浏览器额外发现并修复首次引导抢焦点和番茄钟后台任务提交顺序问题，正式构建及真实浏览器 9 项验收已通过；线上部署事实按交付记录中的固定版本验收标签核对。
+- **内测门槛**：基础真实流程可用、数据隔离/幂等/冲突保护可验证、出错可重试。长期帮助程度、假设是否贴合个人和真实模型回答质量，随用户使用持续观察；不要求作者独自提前证明。
+- **暂不纳入本轮完成声明**：DI-2 真实 Graphiti 模型与费用验收、DI-3 全部 Neo4j 补弱/重测路径、DI-4 长期效果、Windows 桌面完整验收。图实验开关仍默认关闭。
+
+此前知识底座验收摘要（历史记录）：
+
+正式发布候选验收准备 + Phase 2 受控纵向切片 + **Mnemox V2 Stage 7 工程收口完成**。Stage 6 的 Neo4j / Graphiti 默认 Runtime NO-GO 继续成立；Stage 7 在不改变 PostgreSQL / SQLite Canonical 的前提下完成 Optional Neo4j selector/readiness/fallback/rollout、Knowledge/Learning Path V1、Explainable Multi-hop Association V1 和 Graphiti Temporal/Episodic Slice。最终 Stage 0～7 Knowledge/Temporal 宽回归为 `149 passed, 1 warning`，真实 Neo4j/Graphiti 专项另有 `6 passed` 且显式真机运行，前端 `27 files / 93 tests`、production build 和 lint 全过；默认 Compose 不启动 Neo4j，`--profile graph` 才启用可选图服务。Graphiti 60/300 temporal declarations correctness 均 `1.0` 但显著慢于 SQL，继续 Experimental/default-off。后续按 2026-09-28 动态用户理解方向推进（见下方更新与路线图）；WebUI dogfooding 继续承担真实技术笔记的中文/双语产品人评。
+
+## 2026-10-04：ChatGPT MCP 的 OAuth 与用户隔离（M2，仅后端）
+
+此前的 MCP 桥与 M1 已在本地提交 `be5c008`（未推送）。M2 让每个 Mnemox 用户在 ChatGPT 里用自己的账号授权：Mnemox 后端同时充当授权服务器和资源服务器，配置 `PUBLIC_BASE_URL` 后开启。客户端只接受白名单内的 Client ID Metadata Document（默认只有 ChatGPT，以后可加 Claude、Gemini），不开放动态注册；授权走 PKCE S256，所有跳回都带 `iss`，令牌绑定本 MCP 地址，库里只存哈希。访问令牌 1 小时；刷新令牌每次使用都换新，旧的被重用就整条连接作废。连接不用即失效的时长由用户选 7、30 或 90 天。确认请求只能在发起它的浏览器里查看和同意，同一 ChatGPT 会话 id 在不同用户之间互不影响。scope 分为 `mnemox.read` 和 `mnemox.sync`，不够时工具返回 ChatGPT 能识别的重新授权提示。新增迁移 `20261004_37`、`/.well-known/oauth-*` 发现文档（`frontend/nginx.conf` 已加转发）、确认接口和“已连接应用”接口。
+
+按“开发阶段先简单”的决定，`/api/mcp` 仍接受 Mnemox 登录 JWT 和开发免登录模式，令牌端点也不校验 ChatGPT 的客户端签名（`private_key_jwt`），正式开放前要收紧。**确认页和“已连接应用”的前端还没做，所以真实 ChatGPT 暂时走不完连接**，要等前端阶段单独设计、确认后再做。验证：OAuth 专项 45 个测试（含用官方 MCP SDK 客户端走完发现→授权→调用→刷新的全流程）、后端全量回归 `1039 passed`、对 PoC 库副本的 19 项真实进程演练（取 chatgpt.com 上真实的客户端文档）、39 处安全检查的变异检查（38 处被测试发现，剩 1 处为双重保护的等价改动）；临时 PoC 已迁移到 37（OAuth 仍关闭）；未提交、未部署。详情见[规格书](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md) 11.1 和 [PoC 指南](evaluation/chatgpt-mcp-poc.md)。
+
+同日补上前端：独立的确认页 `/oauth/consent`（谁在申请、哪个账号、哪些权限、保持连接多久，允许或拒绝）和“设置 → 已连接应用”（列出连接、改时长、断开）。顺带修了一个旧问题：以前任何 401 都整页跳到 `/login`，丢掉原来的页面，现在登录后会回到原页面（`/login?next=`，只接受站内路径）。前端 68 个测试文件、364 个测试，以及类型检查、lint、构建全部通过；真实浏览器演练 17 项全过（登录后回到原请求、允许后带 `code` 和 `iss` 回到 ChatGPT、换令牌、调用工具、改时长、断开后令牌立即失效、换个浏览器打开同一链接只显示“已失效”、拒绝时返回 `access_denied`）。临时 PoC 的 Web 入口已开启 OAuth，等真机连接测试；2026-10-06 本地提交（未推送），未部署到正式环境。
+
+## 2026-10-03：ChatGPT MCP 记忆来源与 checkpoint（M1，仅后端）
+
+同步来的聊天不再只是存原文：每个用户二选一决定谁来做二次记忆。默认 `internal`，由 Mnemox 里配置的 AI 提炼（每次同步后台至多 1 次抽取 + 至多 1 次反思，合并排队；没配置 AI 提供方时走规则兜底，不花钱；单次受限但没有每日上限）。可选 `mcp`：ChatGPT 在 `sync_conversation` 里附带结构化 `checkpoint`，Mnemox 侧 0 次模型调用、0 次向量计算；引用必须在已保存的聊天里逐字出现，否则丢弃并告诉模型原因；通过的内容只生成待确认记忆，误解变成一条待确认记忆加一个明天到期的复习项，**不自动生成错题**，同一份 checkpoint 重发是空操作。新增迁移 `20260930_36`（设置表、checkpoint 台账、`checkpointed_turns` 列）和 `GET/PUT /api/external-chat/settings`；工具仍是 3 个。顺带把误解记忆的键改为稳定的 sha256，已忽略的误解不再被重新排期（旧的 Python 哈希键不匹配，可能一次性多出重复项）。
+
+边界：**未验证真实 ChatGPT 会不会按要求附带 checkpoint、引用是否逐字、长对话是否被截断、`anyOf [Checkpoint, null]` 参数能否正确填写**；`mcp` 来源下 ChatGPT 不带 checkpoint 就没有记忆产出且不回退。目前切换来源只能走接口或改库，没有网页开关，`chatgpt_checkpoint` 来源也还没有前端标签（均需另行设计确认）。验证：后端全量回归 `993 passed`（仅排除另一个会话正在修改的事务归属架构测试）、对 PoC 库副本的 26 项真实 HTTP 进程检查、临时 PoC 已迁移到 36；2026-10-04 本地提交 `be5c008`（未推送），未部署到正式环境。步骤见[真机实验二](evaluation/chatgpt-mcp-live-poc.md)，验收明细见[PoC 指南](evaluation/chatgpt-mcp-poc.md)，设计见[规格书](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md)第 9 节。
+
+## 2026-10-02：ChatGPT MCP 聊天同步改为“接触时补齐”
+
+诊断：ChatGPT 只在 @Mnemox 的那条消息里调用 Mnemox，没有 @ 的追问一次请求都没有，所以“每轮自动 commit_turn”在普通聊天里无法成立。MCP 桥改为 3 个工具（`search_context`、`get_learning_state`、`sync_conversation`），每个工具的返回都带已保存轮数和锚点，一次 @ 即可补齐之前缺的聊天；合并对“从锚点起发”“只发新增”“整段历史”“文字轻微改写”都宽容，已保存文字不被覆盖；每次调用写一行不含聊天内容的审计日志。服务端与自动化测试已通过。**尚未在真实 ChatGPT 上验证“收尾 @ 一次”是否真的补齐，也未部署到正式环境**；该实验不通过时，改走官方数据导出导入或浏览器扩展（后者与规格书“不依赖浏览器脚本”的决定冲突，需另行确认）。操作与判定标准见[真机实验](evaluation/chatgpt-mcp-live-poc.md)，验证说明见[PoC 指南](evaluation/chatgpt-mcp-poc.md)，方案见[规格书](superpowers/specs/2026-09-29-chatgpt-mcp-learning-bridge.md)。
+
+## 2026-09-30：AI 初评与人工抽检
+
+RAG 评测增加独立 AI 评审、逐字证据校验、实际输入上下文快照、风险筛查与正常结果随机抽样。离线 HTML 页面可查看依据、记录同意/分歧并导出；人工检查绑定具体答案和初评，不把 AI 评分计为人工评分。附带 6 题项目资料 AI 草稿，标注与题目来源分别记录。当前仅工作区实现及受控测试，无真实付费模型调用，未部署，DI-2 最终验收状态不变。操作见[验收指南](evaluation/context-rag-acceptance.md)，边界与验证见[交付记录](updates/2026/2026-09-30_ai-assisted-evaluation.md)。
+
+## 2026-09-29：上下文、派生记忆与评测入口
+
+工作区新增统一上下文预算与来源清单、按问题情境检索假设、共享已确认记忆筛选、读取时重算的派生推断视图、工具 schema 验证和续跑来源重读。真实资料/回答评测使用临时 SQL/向量索引，工程演练与真实质量结论分开记录。具体实现及验证见[本轮记录](updates/2026/2026-09-29_context-memory-quality.md)；用户后续验收见[操作指南](evaluation/context-rag-acceptance.md)。未部署，DI-2 真实模型质量与费用验收仍待完成。
 
 ## 2026-09-28：DI-2 连续记忆功能补齐
 

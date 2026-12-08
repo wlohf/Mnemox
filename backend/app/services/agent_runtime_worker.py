@@ -1,7 +1,7 @@
 """Low-frequency, opt-in AgentRuntime worker.
 
-This is intentionally smaller than a general task scheduler.  It runs one
-well-defined scenario (review debt), uses the existing Coach policy as its
+This is intentionally smaller than a general task scheduler. It runs one
+bounded proactive-learning scan, uses the existing Coach policy as its
 governor, and persists a bounded per-user schedule and replayable result.
 """
 from __future__ import annotations
@@ -17,12 +17,16 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.agents.base import new_job_id
 from app.models.agent import AgentExecutionLog, AgentJob
 from app.models.coach import CoachPreference
-from app.services.coach_runtime_service import run_proactive_review_debt_cycle
+from app.services.coach_runtime_service import run_proactive_learning_cycle
 from app.services.coach_time_service import quiet_hours_end_utc
 from app.utils.error_safety import safe_error_diagnostic, safe_exception_summary
 from app.utils.utc import to_db_utc, to_utc_iso, utc_now_db
+from app.services.worker_cleanup import stop_worker_tasks
 
 logger = logging.getLogger(__name__)
+
+PROACTIVE_RUNTIME_TASK = "proactive_learning"
+PROACTIVE_RUNTIME_SCENARIO = "proactive_learning_v1"
 
 
 class AgentRuntimeWorker:
@@ -67,6 +71,7 @@ class AgentRuntimeWorker:
         self._failed_users = 0
         self._timed_out_users = 0
         self._quiet_hours_deferred = 0
+        self._last_review_reminder_at: datetime | None = None
 
     def snapshot(self) -> dict[str, Any]:
         diagnostic = (
@@ -110,10 +115,10 @@ class AgentRuntimeWorker:
         self._started_at = utc_now_db()
         self._task = asyncio.create_task(self._run(), name="agent-runtime-worker")
 
-    async def stop(self) -> None:
+    async def stop(self, *, grace_seconds: float = 5.0, cancel_seconds: float = 2.0) -> None:
         self._stop_event.set()
-        if self._task is not None and self._task is not asyncio.current_task():
-            await self._task
+        await stop_worker_tasks(
+            [self._task], grace_seconds=grace_seconds, cancel_seconds=cancel_seconds)
         self._task = None
         self._running = False
 
@@ -121,6 +126,20 @@ class AgentRuntimeWorker:
         observed_now = to_db_utc(now) if now is not None else utc_now_db()
         observed_now = observed_now.replace(microsecond=0)
         self._last_run_at = observed_now
+        from app.services.study_brief_prep_service import run_due_study_brief_prep_cycle
+        try:
+            await run_due_study_brief_prep_cycle(self._session_factory, now=observed_now)
+        except Exception as exc:
+            logger.warning("Study brief prep cycle failed: %s", safe_exception_summary(exc))
+        # F11 is independent of proactive-Coach opt-in and never calls a model.
+        if (self._last_review_reminder_at is None or
+                (observed_now - self._last_review_reminder_at).total_seconds() >= 300):
+            from app.services.review_reminders import run_review_reminder_cycle
+            try:
+                await run_review_reminder_cycle(self._session_factory, now=observed_now)
+                self._last_review_reminder_at = observed_now
+            except Exception as exc:
+                logger.warning('Review reminder cycle failed: %s', safe_exception_summary(exc))
         async with self._session_factory() as session:
             result = await session.execute(
                 select(CoachPreference.user_id)
@@ -187,17 +206,37 @@ class AgentRuntimeWorker:
         return totals
 
     async def _run_user(self, user_id: int, now: datetime) -> dict[str, Any]:
-        """Claim and evaluate one user under the preference-row lock."""
+        """Claim and evaluate one user under the preference-row lock.
 
+        Model judgement, when eligible, happens in a separate short reservation
+        transaction followed by a lock-free provider request. The final worker
+        transaction rechecks the window, quiet setting, evidence and policy.
+        """
+
+        from app.services.coach_proactive_judgement import prepare_proactive_judgement
+        p2_prepared = await prepare_proactive_judgement(self._session_factory, user_id, now)
         async with self._session_factory() as session:
+            # All preference writers follow User -> CoachPreference lock order.
+            # This must precede SELECT FOR UPDATE (including skip_locked).
+            from app.utils.mutation_lock import lock_user_mutation
+            await lock_user_mutation(session, user_id)
             preference = await session.scalar(
                 select(CoachPreference)
                 .where(CoachPreference.user_id == user_id)
                 .with_for_update(skip_locked=True)
+                .execution_options(populate_existing=True)
             )
             if preference is None or not preference.enabled or not preference.proactive_enabled:
                 return {"claimed": False, "nudge_created": False}
             if preference.proactive_next_evaluate_at and preference.proactive_next_evaluate_at > now:
+                return {"claimed": False, "nudge_created": False}
+
+            from app.services.coach_proactivity_service import schedule_context
+            from app.services.coach_preference_service import coach_preferences_to_dict
+            schedule = await schedule_context(session, user_id, coach_preferences_to_dict(preference), now)
+            if schedule["current"] is None:
+                preference.proactive_next_evaluate_at = schedule["next"] or now + timedelta(days=1)
+                await session.commit()
                 return {"claimed": False, "nudge_created": False}
 
             quiet_until = quiet_hours_end_utc(
@@ -207,7 +246,7 @@ class AgentRuntimeWorker:
                 end=preference.quiet_hours_end,
             )
             if quiet_until is not None:
-                preference.proactive_next_evaluate_at = quiet_until
+                preference.proactive_next_evaluate_at = schedule["next"] or now + timedelta(days=1)
                 await session.commit()
                 return {
                     "claimed": False,
@@ -216,46 +255,69 @@ class AgentRuntimeWorker:
                     "quiet_until": quiet_until,
                 }
 
-            utc_timestamp = int(now.replace(tzinfo=timezone.utc).timestamp())
-            bucket = utc_timestamp // self._user_interval_seconds
+            from app.services.coach_proactivity_service import window_already_evaluated
+            if await window_already_evaluated(session, user_id, schedule["current"]):
+                preference.proactive_next_evaluate_at = schedule["next"] or now + timedelta(days=1)
+                await session.commit()
+                return {"claimed": False, "nudge_created": False}
+
+            # Atomic compare-and-set protects SQLite too, whose FOR UPDATE is a no-op.
+            from sqlalchemy import update
+            previous_next = preference.proactive_next_evaluate_at
+            claim = await session.execute(update(CoachPreference).where(
+                CoachPreference.user_id == user_id,
+                CoachPreference.proactive_next_evaluate_at == previous_next,
+            ).values(proactive_next_evaluate_at=schedule["next"]))
+            if claim.rowcount != 1:
+                return {"claimed": False, "nudge_created": False}
+            bucket = schedule["current"]["id"]
             job_id = new_job_id()
             job = AgentJob(
                 id=job_id,
                 user_id=user_id,
                 agent="runtime",
-                task="review_debt_rescue",
+                task=PROACTIVE_RUNTIME_TASK,
                 status="running",
-                scenario="review_debt_rescue_v1",
-                run_key=f"review-debt:{bucket}",
+                scenario=PROACTIVE_RUNTIME_SCENARIO,
+                run_key=f"proactive-learning:{bucket}",
                 attempt_count=int(preference.proactive_failure_count or 0) + 1,
                 scheduled_for=now,
                 started_at=now,
-                payload={"automatic_write": False},
+                payload={"automatic_write": False, "window_kinds": list(schedule["current"]["kinds"]),
+                         "window_id": schedule["current"]["id"]},
             )
             session.add(job)
             await session.flush()
 
-            cycle = await run_proactive_review_debt_cycle(session, user_id, now=now)
+            cycle = await run_proactive_learning_cycle(session, user_id, now=now,
+                                                      p2_prepared=p2_prepared)
             nudge = cycle.get("nudge") if isinstance(cycle, dict) else None
             created = isinstance(nudge, dict)
+            silent = created and nudge.get("channel") == "silent_prep"
             reason = str(cycle.get("reason") or "unknown")
             job.status = "completed" if created else "skipped"
             job.finished_at = now
             job.summary = (
-                "已准备一条可确认的复习积压建议"
+                "已准备一条可自行决定是否执行的学习建议"
                 if created
                 else f"本轮未生成建议：{reason}"
             )
+            if silent:
+                job.summary = "已在后台静默备课，不主动打扰"
             job.result = {
-                "scenario": "review_debt_rescue_v1",
+                "scenario": PROACTIVE_RUNTIME_SCENARIO,
                 "due_review_count": cycle.get("due_review_count"),
+                "candidate_type": cycle.get("candidate_type"),
+                "concept_id": cycle.get("concept_id"),
+                "candidate_score": cycle.get("candidate_score"),
                 "nudge_id": nudge.get("id") if created else None,
                 "skill_id": nudge.get("skill_id") if created else None,
                 "policy_reason": reason,
                 "automatic_write": False,
+                "delivery_mode": "silent_prep" if silent else "suggest",
             }
             preference.proactive_last_evaluated_at = now
-            preference.proactive_next_evaluate_at = now + timedelta(seconds=self._user_interval_seconds)
+            preference.proactive_next_evaluate_at = schedule["next"]
             preference.proactive_failure_count = 0
             if created:
                 session.add(
@@ -265,16 +327,19 @@ class AgentRuntimeWorker:
                         job_id=job_id,
                         agent="runtime",
                         status="completed",
-                        message="后台评估已生成一条可自行决定是否执行的复习建议",
+                        message="后台评估已生成一条可自行决定是否执行的学习建议",
                         extra_metadata={
-                            "scenario": "review_debt_rescue_v1",
+                            "scenario": PROACTIVE_RUNTIME_SCENARIO,
                             "due_review_count": cycle.get("due_review_count"),
+                            "candidate_type": cycle.get("candidate_type"),
+                            "concept_id": cycle.get("concept_id"),
+                            "candidate_score": cycle.get("candidate_score"),
                             "automatic_write": False,
                         },
                     )
                 )
             await session.commit()
-            return {"claimed": True, "nudge_created": created}
+            return {"claimed": True, "nudge_created": created and not silent}
 
     async def _record_failure_log(self, user_id: int, now: datetime) -> None:
         """Keep a bounded, user-visible retry notice without leaking errors.
@@ -286,6 +351,8 @@ class AgentRuntimeWorker:
 
         try:
             async with self._session_factory() as session:
+                from app.utils.mutation_lock import lock_user_mutation
+                await lock_user_mutation(session, user_id)
                 preference = await session.scalar(
                     select(CoachPreference)
                     .where(CoachPreference.user_id == user_id)
@@ -298,7 +365,13 @@ class AgentRuntimeWorker:
                 )
                 if preference is not None:
                     preference.proactive_last_evaluated_at = now
-                    preference.proactive_next_evaluate_at = now + timedelta(seconds=retry_seconds)
+                    from app.services.coach_proactivity_service import schedule_context
+                    from app.services.coach_preference_service import coach_preferences_to_dict
+                    schedule = await schedule_context(session, user_id, coach_preferences_to_dict(preference), now)
+                    retry_at = now + timedelta(seconds=retry_seconds)
+                    preference.proactive_next_evaluate_at = (retry_at if schedule["current"] and retry_at < schedule["current"]["end"]
+                                                             else schedule["next"] or now + timedelta(days=1))
+                    retry_seconds = max(1, int((preference.proactive_next_evaluate_at - now).total_seconds()))
                     preference.proactive_failure_count = failure_count
                 job_id = new_job_id()
                 session.add(
@@ -306,11 +379,11 @@ class AgentRuntimeWorker:
                         id=job_id,
                         user_id=user_id,
                         agent="runtime",
-                        task="review_debt_rescue",
+                        task=PROACTIVE_RUNTIME_TASK,
                         status="failed",
-                        scenario="review_debt_rescue_v1",
+                        scenario=PROACTIVE_RUNTIME_SCENARIO,
                         run_key=(
-                            "review-debt-failure:"
+                            "proactive-learning-failure:"
                             f"{int(now.replace(tzinfo=timezone.utc).timestamp())}:{job_id}"
                         ),
                         attempt_count=failure_count,
@@ -331,7 +404,7 @@ class AgentRuntimeWorker:
                         status="retrying",
                         message="后台评估暂未完成，稍后会再次检查；没有修改你的计划或任务。",
                         extra_metadata={
-                            "scenario": "review_debt_rescue_v1",
+                            "scenario": PROACTIVE_RUNTIME_SCENARIO,
                             "automatic_write": False,
                             "retry": "scheduled",
                             "retry_in_seconds": retry_seconds,
@@ -348,6 +421,17 @@ class AgentRuntimeWorker:
 
     async def _run(self) -> None:
         while not self._stop_event.is_set():
+            # A06 maintenance is independent of proactive-Coach opt-in.
+            # No model call is needed to expire abandoned study sessions.
+            try:
+                from app.services.study_session_service import expire_inactive_sessions
+                async with self._session_factory() as db:
+                    await expire_inactive_sessions(db)
+            except Exception as exc:
+                logger.warning(
+                    "Study session timeout cleanup failed: %s",
+                    safe_exception_summary(exc),
+                )
             try:
                 await self.run_once()
             except Exception as exc:

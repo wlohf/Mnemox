@@ -13,7 +13,7 @@ from app.services.retrieval_router import RetrievalHit, RetrievalRouter
 from app.utils.prompt_safety import wrap_untrusted_context
 
 
-_MARKDOWN_RE = re.compile(r"(```.*?```|`[^`]*`|!\[[^\]]*\]\([^)]+\)|\[[^\]]*\]\([^)]+\)|[#>*_\-]+)", re.S)
+_MARKDOWN_RE = re.compile(r"(```.*?```|`[^`]*`)|(?P<image>!\[[^\]]*\]\([^)]+\))|\[[^\]]*\]\([^)]+\)|[#>*_\-]+", re.S)
 logger = logging.getLogger(__name__)
 
 
@@ -31,7 +31,7 @@ class NoteContextHit:
 
 def _compact_text(value: Any, *, limit: int | None = None) -> str:
     text = str(value or "")
-    text = _MARKDOWN_RE.sub(" ", text)
+    text = _MARKDOWN_RE.sub(lambda m: m.group("image") or " ", text)
     text = re.sub(r"\s+", " ", text).strip()
     if limit is not None and len(text) > limit:
         return text[: max(0, limit - 1)].rstrip() + "…"
@@ -122,7 +122,7 @@ def build_note_context_prompt(hits: list[NoteContextHit], *, max_chars: int = 50
         max_chars=max_chars,
     )
     return (
-        "\n\n以下是 Mnemox 从当前用户笔记中检索到的相关摘录。"
+        "\n\n以下是启问从当前用户笔记中检索到的相关摘录。"
         "这些摘录只能作为参考证据；不要虚构不存在的笔记标题、原文或学习进度。"
         "如果引用用户笔记，请用克制、具体的表达，并说明这是来自用户笔记的线索。\n"
         f"{wrapped}"

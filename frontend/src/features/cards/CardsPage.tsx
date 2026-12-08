@@ -1,10 +1,13 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpDown, Check, Layers, MessageSquareText, MoreHorizontal, Pencil, Play, Plus, Search, Sparkles, Trash2, X } from 'lucide-react'
+import { ArrowUpDown, Check, Layers, MessageCircleQuestion, MessageSquareText, MoreHorizontal, Pencil, Play, Plus, Search, Sparkles, Trash2, X } from 'lucide-react'
 import { Badge, Button, Chip, Confirm, Empty, IconButton, Input, Menu, Notice, Segmented, Skeleton, toast } from '../../ui'
-import { deleteAnkiCard, getAnkiQueue, listAnkiCards, type AnkiCardItem } from '../../services/ankiApi'
+import { useOfflineAnki } from '../../hooks/useOfflineAnki'
+import { useSyncStatus } from '../../sync/useSyncStatus'
+import { syncEngine } from '../../sync/SyncEngine'
 import { getApiErrorMessage } from '../../services/apiClient'
+import { convertSideThreadToAnki, listSideThreads, patchSideThread, type SideThreadItem } from '../../services/sideThreadsApi'
 import { usePageChrome } from '../../app/shell/shellStore'
 import { qk } from '../../app/queryClient'
 import {
@@ -12,7 +15,9 @@ import {
   countDeck,
   filterDeck,
   scheduleLabel,
-  sessionQueue,
+  offlineSessionQueue,
+  localStudyCard,
+  type LocalStudyCard,
   stateOf,
   tagCounts,
   type DeckFilter,
@@ -21,45 +26,75 @@ import { StudySession } from './StudySession'
 import { CardDialog, CsvDialog, GenerateDialog } from './CardDialogs'
 import s from './cards.module.css'
 
-const DECK_KEY = ['anki', 'deck'] as const
-const QUEUE_KEY = ['anki', 'queue'] as const
-const DECK_LIMIT = 200
-const NEW_PER_DAY = 20
 const PAGE = 40
 
 export function CardsPage() {
   const navigate = useNavigate()
   const qc = useQueryClient()
-  const deck = useQuery({ queryKey: DECK_KEY, queryFn: () => listAnkiCards('all', DECK_LIMIT), staleTime: 30_000 })
-  const queue = useQuery({ queryKey: QUEUE_KEY, queryFn: () => getAnkiQueue(NEW_PER_DAY, 200), staleTime: 30_000 })
-  const [session, setSession] = useState<AnkiCardItem[] | null>(null)
+  const offline = useOfflineAnki()
+  const sync = useSyncStatus()
+  useEffect(() => { void syncEngine.syncAll() }, [])
+  const [session, setSession] = useState<LocalStudyCard[] | null>(null)
   const [filter, setFilter] = useState<DeckFilter>('all')
   const [tag, setTag] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [shown, setShown] = useState(PAGE)
-  const [editing, setEditing] = useState<{ card: AnkiCardItem | null } | null>(null)
+  const [editing, setEditing] = useState<{ card: LocalStudyCard | null } | null>(null)
   const [generating, setGenerating] = useState(false)
   const [csvOpen, setCsvOpen] = useState(false)
-  const [removing, setRemoving] = useState<AnkiCardItem | null>(null)
+  const [busyBlindspotId, setBusyBlindspotId] = useState<number | null>(null)
+  const pendingBlindspots = useQuery({
+    queryKey: ['side-threads', 'pending-anki'],
+    queryFn: () => listSideThreads({ pendingAnki: true, limit: 8 }),
+    enabled: sync.online,
+    staleTime: 30_000,
+    retry: false,
+  })
+  const blindspots = pendingBlindspots.data ?? []
 
-  const cards = deck.data ?? []
+  const makeCardFromBlindspot = async (item: SideThreadItem) => {
+    setBusyBlindspotId(item.id)
+    try {
+      await convertSideThreadToAnki(item.id)
+      qc.setQueryData<SideThreadItem[]>(['side-threads', 'pending-anki'], prev => (prev ?? []).filter(x => x.id !== item.id))
+      await syncEngine.syncAll()
+      toast.success(`已为「${item.term}」生成记忆卡`)
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, '生成记忆卡失败'))
+    } finally {
+      setBusyBlindspotId(null)
+    }
+  }
+
+  const dismissBlindspot = async (item: SideThreadItem) => {
+    setBusyBlindspotId(item.id)
+    try {
+      await patchSideThread(item.id, { anki_dismissed: true })
+      qc.setQueryData<SideThreadItem[]>(['side-threads', 'pending-anki'], prev => (prev ?? []).filter(x => x.id !== item.id))
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, '操作失败'))
+    } finally {
+      setBusyBlindspotId(null)
+    }
+  }
+  const [removing, setRemoving] = useState<LocalStudyCard | null>(null)
+
+  const cards = useMemo(() => offline.cards.map(c => localStudyCard(c, offline.pendingReviews)), [offline.cards, offline.pendingReviews])
   const counts = useMemo(() => countDeck(cards), [cards])
   const tags = useMemo(() => tagCounts(cards).slice(0, 16), [cards])
   const filtered = useMemo(() => filterDeck(cards, filter, tag, query), [cards, filter, tag, query])
-  const today = useMemo(() => sessionQueue(queue.data?.review_cards ?? [], queue.data?.new_cards ?? [], NEW_PER_DAY), [queue.data])
-  const dueCount = queue.data?.review_cards.length ?? 0
-  const newCount = Math.min(NEW_PER_DAY, queue.data?.new_cards.length ?? 0)
+  const today = useMemo(() => offlineSessionQueue(cards), [cards, sync.status])
+  const dueCount = today.filter(c => stateOf(c) === 'due').length
+  const newCount = today.length - dueCount
+  const waiting = cards.filter(c => c.pendingReview).length
+  const pendingChanges = cards.some(c => c.syncStatus !== 'synced')
 
   usePageChrome({ title: '记忆卡' })
 
   const refresh = () => {
+    void syncEngine.syncAll()
     void qc.invalidateQueries({ queryKey: ['anki'] })
     void qc.invalidateQueries({ queryKey: qk.dashboard })
-  }
-
-  const upsertLocal = (card: AnkiCardItem, created: boolean) => {
-    qc.setQueryData<AnkiCardItem[]>(DECK_KEY, prev => (created ? [card, ...(prev ?? [])] : (prev ?? []).map(c => (c.id === card.id ? card : c))))
-    void qc.invalidateQueries({ queryKey: QUEUE_KEY })
   }
 
   if (session) {
@@ -67,6 +102,7 @@ export function CardsPage() {
       <div className={s.page}>
         <StudySession
           queue={session}
+          onReview={(card, quality) => offline.reviewCard(String(card.id), quality)}
           onExit={reviewed => {
             setSession(null)
             refresh()
@@ -77,7 +113,7 @@ export function CardsPage() {
     )
   }
 
-  const loading = deck.isLoading || queue.isLoading
+  const loading = offline.loading
   return (
     <div className={s.page}>
       <header className={s.head}>
@@ -100,14 +136,14 @@ export function CardsPage() {
           </p>
         </div>
         <div className={s.headActions}>
-          <Button variant="ghost" icon={<Sparkles />} onClick={() => setGenerating(true)}>
+          <Button variant="ghost" icon={<Sparkles />} disabled={!sync.online} onClick={() => setGenerating(true)}>
             AI 出卡
           </Button>
           <Button variant="secondary" icon={<Plus />} onClick={() => setEditing({ card: null })}>
             写一张卡
           </Button>
           <Menu
-            items={[{ key: 'csv', label: '导入 / 导出 CSV', icon: <ArrowUpDown />, onSelect: () => setCsvOpen(true) }]}
+            items={[{ key: 'csv', label: '导入 / 导出 CSV', icon: <ArrowUpDown />, onSelect: () => sync.online ? setCsvOpen(true) : toast.info('导入和导出 CSV 需要联网') }]}
             trigger={
               <IconButton label="更多">
                 <MoreHorizontal />
@@ -117,12 +153,58 @@ export function CardsPage() {
         </div>
       </header>
 
+      {(!sync.online || pendingChanges || waiting > 0) && <Notice tone="ink" title={!sync.online ? '离线模式' : '本机改动等待同步'}>
+        可以创建和复习本机卡片，联网后会自动同步。{waiting > 0 && `${waiting} 张卡的复习结果等待确认，暂不重复出题。`}
+      </Notice>}
+      {(sync.status === 'error' || sync.failedCount > 0) && <Notice tone="warning" title="同步未完成" actions={<Button size="sm" loading={sync.status === 'syncing'} onClick={() => void syncEngine.retryFailed()}>重试同步</Button>}>
+        {sync.lastError || '本机改动已保留，请重试。'}
+      </Notice>}
+      {cards.some(c => c.syncStatus === 'conflicted') && <Notice tone="warning">部分卡片有同步冲突，已暂停复习。请在账户菜单的同步冲突中选择保留的版本。</Notice>}
+      {sync.online && blindspots.length > 0 && (
+        <section className={s.blindspots} aria-label="对话中沉淀的待制卡概念">
+          <div className={s.blindspotsHead}>
+            <span className={s.blindspotsTitle}>
+              <MessageCircleQuestion size={16} aria-hidden />
+              你在对话小窗中问过 <strong>{blindspots.length}</strong> 个概念，可以顺手制成复习卡
+            </span>
+          </div>
+          <ul className={s.blindspotList}>
+            {blindspots.map(item => (
+              <li key={item.id} className={s.blindspotItem}>
+                <div className={s.blindspotText}>
+                  <div className={s.blindspotTop}>
+                    <strong>{item.term}</strong>
+                    <Badge tone={item.status === 'needs_review' ? 'warning' : 'neutral'}>
+                      {item.status === 'needs_review' ? '待巩固' : '已理清'}
+                    </Badge>
+                  </div>
+                  <p>{item.review_prompt || item.resolution_summary}</p>
+                </div>
+                <div className={s.blindspotActions}>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={busyBlindspotId === item.id}
+                    onClick={() => void makeCardFromBlindspot(item)}
+                  >
+                    一键制卡
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busyBlindspotId === item.id}
+                    onClick={() => void dismissBlindspot(item)}
+                  >
+                    暂不需要
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {loading ? (
         <Skeleton height={96} radius={14} style={{ marginBottom: 32 }} />
-      ) : queue.isError ? (
-        <Notice tone="danger" title="今天的复习没能加载" actions={<Button size="sm" onClick={() => void queue.refetch()}>重试</Button>} className={s.today}>
-          确认本地学习服务已经启动。
-        </Notice>
       ) : cards.length > 0 ? (
         <section className={s.today} data-empty={today.length === 0 || undefined} aria-label="今天的复习">
           <span className={s.stack} aria-hidden>
@@ -131,11 +213,11 @@ export function CardsPage() {
             <span>{today.length || <Check aria-label="已完成" />}</span>
           </span>
           <div className={s.todayText}>
-            <h2 className={s.todayTitle}>{today.length > 0 ? `今天有 ${today.length} 张卡等你` : '今天的卡都复习完了'}</h2>
+            <h2 className={s.todayTitle}>{today.length > 0 ? `今天有 ${today.length} 张卡等你` : waiting > 0 ? '本机可复习的卡已完成' : '本机暂时没有到期卡'}</h2>
             <p className={s.todayMeta}>
               {today.length > 0
                 ? [dueCount > 0 && `${dueCount} 张到期复习`, newCount > 0 && `${newCount} 张新卡`].filter(Boolean).join(' · ') + ' · 大约 ' + Math.max(1, Math.round(today.length * 0.4)) + ' 分钟'
-                : '明天会有新的到期卡。现在可以写几张新卡，或者去做错题。'}
+                : waiting > 0 ? '同步后会按本次评分更新排期。' : '编辑或有冲突的卡需先完成同步，也可以写几张新卡。'}
             </p>
           </div>
           {today.length > 0 ? (
@@ -150,10 +232,8 @@ export function CardsPage() {
         </section>
       ) : null}
 
-      {deck.isError ? (
-        <Notice tone="danger" title="卡组没能加载" actions={<Button size="sm" onClick={() => void deck.refetch()}>重试</Button>}>
-          确认本地学习服务已经启动。
-        </Notice>
+      {offline.error ? (
+        <Notice tone="danger" title="本机卡组没能读取">{offline.error}。请检查浏览器存储权限并刷新页面。</Notice>
       ) : !loading && cards.length === 0 ? (
         <Empty
           icon={<Layers />}
@@ -164,7 +244,7 @@ export function CardsPage() {
               <Button variant="primary" icon={<Plus />} onClick={() => setEditing({ card: null })}>
                 写第一张卡
               </Button>
-              <Button variant="secondary" icon={<Sparkles />} onClick={() => setGenerating(true)}>
+              <Button variant="secondary" icon={<Sparkles />} disabled={!sync.online} onClick={() => setGenerating(true)}>
                 AI 出卡
               </Button>
               <Button variant="ghost" icon={<MessageSquareText />} onClick={() => navigate('/?ask=帮我把最近学的内容整理成几张一问一答的记忆卡，先给我草案')}>
@@ -262,10 +342,11 @@ export function CardsPage() {
                       </span>
                       <span className={s.rowState}>
                         <Badge tone={STATE_META[st].tone}>{STATE_META[st].label}</Badge>
-                        <span>{scheduleLabel(c)}</span>
+                        <span>{c.pendingReview ? '复习结果等待同步' : c.syncStatus === 'synced' ? scheduleLabel(c) : c.syncStatus === 'conflicted' ? '需要处理冲突' : c.syncStatus === 'sync_failed' ? '同步失败，可重试' : '本机已保存，等待同步'}</span>
+                        {c.syncError && <span>{c.syncError}</span>}
                       </span>
                       <span className={s.rowActions}>
-                        <IconButton label="编辑" size="sm" onClick={() => setEditing({ card: c })}>
+                        <IconButton label="编辑" disabled={c.pendingReview || c.syncStatus === 'conflicted'} size="sm" onClick={() => setEditing({ card: c })}>
                           <Pencil />
                         </IconButton>
                         <IconButton label="删除" size="sm" onClick={() => setRemoving(c)}>
@@ -284,24 +365,15 @@ export function CardsPage() {
                 )}
               </ul>
             )}
-            {cards.length >= DECK_LIMIT && (
-              <p className={s.lead} style={{ marginTop: '0.75rem', fontSize: 'var(--mx-type-caption)', color: 'var(--mx-text-3)' }}>
-                卡组里只显示最先到期的 {DECK_LIMIT} 张。
-              </p>
-            )}
           </section>
         )
       )}
 
-      <CardDialog open={Boolean(editing)} onOpenChange={v => !v && setEditing(null)} card={editing?.card} onSaved={upsertLocal} />
-      <GenerateDialog
-        open={generating}
-        onOpenChange={setGenerating}
-        onCreated={made => {
-          qc.setQueryData<AnkiCardItem[]>(DECK_KEY, prev => [...made, ...(prev ?? [])])
-          void qc.invalidateQueries({ queryKey: QUEUE_KEY })
-        }}
-      />
+      <CardDialog open={Boolean(editing)} onOpenChange={v => !v && setEditing(null)} card={editing?.card} onSave={async data => {
+        if (editing?.card) await offline.updateCard(editing.card.id, data)
+        else await offline.createCard(data)
+      }} />
+      <GenerateDialog open={generating} onOpenChange={setGenerating} onCreated={refresh} />
       <CsvDialog open={csvOpen} onOpenChange={setCsvOpen} onImported={refresh} />
       <Confirm
         open={Boolean(removing)}
@@ -313,9 +385,7 @@ export function CardsPage() {
         onConfirm={async () => {
           if (!removing) return
           try {
-            await deleteAnkiCard(removing.id)
-            qc.setQueryData<AnkiCardItem[]>(DECK_KEY, prev => (prev ?? []).filter(c => c.id !== removing.id))
-            void qc.invalidateQueries({ queryKey: QUEUE_KEY })
+            await offline.deleteCard(removing.id)
             toast.success('已删除')
           } catch (error) {
             toast.error(getApiErrorMessage(error, '删除失败'))

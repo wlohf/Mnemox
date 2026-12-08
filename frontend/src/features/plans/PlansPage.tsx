@@ -16,33 +16,37 @@ import {
   Sparkles,
   Undo2,
 } from 'lucide-react'
-import { Button, Confirm, Empty, IconButton, Notice, ProgressBar, Skeleton, toast } from '../../ui'
+import { Button, Empty, IconButton, Notice, ProgressBar, Skeleton, Textarea, toast } from '../../ui'
 import { listPlans, type PlanItem } from '../../services/planApi'
 import { generateDailyPlan } from '../../services/learningApi'
 import { generateFeynmanProbe, type FeynmanProbeResult } from '../../services/feynmanProbeApi'
 import { confirmCoachNudgeDraft, getCoachNudgeDraft } from '../../services/coachApi'
 import { getApiErrorMessage } from '../../services/apiClient'
 import { usePageChrome } from '../../app/shell/shellStore'
-import { localDay } from '../../lib/dates'
-import type { MarkdownLiveEditorHandle } from '../../components/MarkdownLiveEditor'
+import { addDays, formatMonth, formatWeekday, fromLocalDay, localDay } from '../../lib/dates'
+import type { MarkdownLiveEditorHandle } from '../../ui/MarkdownLiveEditor'
 import {
   appendTasks,
-  checklistOf,
   dayTitle,
   isPlainDay,
+  mergeGenerated,
   monthGrid,
   monthRange,
   previewOf,
   shiftMonth,
-  statsOf,
   toggleLine,
 } from './planModel'
 import { usePlanDoc } from './usePlanDoc'
+import { dayPlanContents } from './planTaskSource'
+import { useOfflineGoalTasks, type OfflineGoalTaskItem } from '../../hooks/useOfflineGoalTasks'
+import { EvalDialog } from '../learning/EvalDialog'
+import { requiresTaskEvaluation } from '../learning/taskEvaluation'
+import { syncEngine } from '../../sync/SyncEngine'
 import s from './plans.module.css'
 
-const MarkdownLiveEditor = lazy(() => import('../../components/MarkdownLiveEditor').then(m => ({ default: m.MarkdownLiveEditor })))
+const MarkdownLiveEditor = lazy(() => import('../../ui/MarkdownLiveEditor').then(m => ({ default: m.MarkdownLiveEditor })))
 
-const WEEK = ['一', '二', '三', '四', '五', '六', '日']
+const WEEK = Array.from({ length: 7 }, (_, i) => formatWeekday(addDays('2026-10-12', i), 'short'))
 
 export function PlansPage() {
   const navigate = useNavigate()
@@ -56,8 +60,9 @@ export function PlansPage() {
   const [probing, setProbing] = useState(false)
   const [probe, setProbe] = useState<FeynmanProbeResult | null>(null)
   const [newTask, setNewTask] = useState('')
-  const [confirmRegen, setConfirmRegen] = useState(false)
   const editorRef = useRef<MarkdownLiveEditorHandle | null>(null)
+  const activeDay = useRef(day)
+  activeDay.current = day
 
   // Keep the visible month on the selected day.
   useEffect(() => setMonth(day.slice(0, 7)), [day])
@@ -77,10 +82,36 @@ export function PlansPage() {
   const planByDay = useMemo(() => new Map((plans.data ?? []).map(p => [p.date, p])), [plans.data])
   const serverPlan = dayInRange ? planByDay.get(day) : single.data?.[0]
   const loadingDoc = dayInRange ? plans.isLoading : single.isLoading
-  const doc = usePlanDoc(day, loadingDoc ? undefined : serverPlan?.content ?? '', dayInRange ? rangeKey : ['plans', day, day])
+  const docError = dayInRange ? plans.isError : single.isError
+  const doc = usePlanDoc(day, serverPlan, !loadingDoc && !docError, dayInRange ? rangeKey : ['plans', day, day])
 
-  const stats = statsOf(doc.content)
-  const tasks = useMemo(() => checklistOf(doc.content), [doc.content])
+  const { goalTasks: offlineTasks, updateGoalTask } = useOfflineGoalTasks()
+  const [evalTask, setEvalTask] = useState<OfflineGoalTaskItem | null>(null)
+  const refreshEvaluation = () => {
+    for (const queryKey of [['day-progress'], ['learning'], ['goals'], ['agent', 'goal-context'], ['plans']]) {
+      void qc.invalidateQueries({ queryKey })
+    }
+  }
+  const offlineDayTasks = offlineTasks.filter(task => task.planned_date === day)
+  const taskSource = dayPlanContents(doc.content, offlineDayTasks)
+  const taskByDay = useMemo(() => {
+    const grouped = new Map<string, typeof offlineTasks>()
+    for (const task of offlineTasks) {
+      if (!task.planned_date) continue
+      const list = grouped.get(task.planned_date) ?? []
+      list.push(task)
+      grouped.set(task.planned_date, list)
+    }
+    const result = new Map<string, ReturnType<typeof dayPlanContents>>()
+    for (const date of new Set([...planByDay.keys(), ...grouped.keys()])) {
+      result.set(date, dayPlanContents(
+        planByDay.get(date)?.content || '', grouped.get(date) ?? [],
+      ))
+    }
+    return result
+  }, [offlineTasks, planByDay])
+  const { tasks, notes } = taskSource
+  const stats = taskSource
   const title = dayTitle(day, today)
 
   const coachAttempt = params.get('coach_attempt')?.trim() || null
@@ -104,19 +135,34 @@ export function PlansPage() {
     setRailOpen(false)
   }
 
-  const requestGenerate = () => {
-    if (doc.content.trim()) setConfirmRegen(true)
-    else void generate()
+  const setDoc = (next: string) => {
+    doc.setContent(next)
+    editorRef.current?.setMarkdown(next)
   }
 
+  // The server only drafts the plan; it is merged here and saved like any edit,
+  // so the learner's own notes and ticks are never overwritten.
   const generate = async () => {
     setGenerating(true)
     try {
-      await doc.flush()
+      if (!await doc.flush()) return
       const r = await generateDailyPlan(day)
-      doc.replaceFromServer(r.content || '')
-      void qc.invalidateQueries({ queryKey: ['plans'] })
-      toast.success(`已生成 ${r.item_count} 项计划`, { description: '根据你的目标、到期复习和最近的学习情况。' })
+      if (activeDay.current !== day) return
+      const before = doc.current()
+      const { content: next, added } = mergeGenerated(before, r.content || '')
+      if (added === 0) {
+        toast.info('没有新的事项', { description: '生成的事项都已经在这一天的计划里了。' })
+        return
+      }
+      setDoc(next)
+      if (before.trim()) {
+        toast.success(`已补充 ${added} 项`, {
+          description: '加在原有事项后面，你写的内容和勾选都保留着。',
+          actions: [{ label: '撤销', onClick: () => setDoc(before) }],
+        })
+      } else {
+        toast.success(`已生成 ${added} 项计划`, { description: '根据你的目标、到期复习和最近的学习情况。' })
+      }
     } catch (error) {
       toast.error(getApiErrorMessage(error, '生成计划失败'))
     } finally {
@@ -125,13 +171,14 @@ export function PlansPage() {
   }
 
   const runProbe = async () => {
-    if (doc.content.trim().length < 12) {
+    const latest = doc.current()
+    if (latest.trim().length < 12) {
       toast.warning('先写几句今天的复盘', { description: '用自己的话讲讲今天学懂了什么，小白才能追问。' })
       return
     }
     setProbing(true)
     try {
-      const r = await generateFeynmanProbe(day, doc.content, 4)
+      const r = await generateFeynmanProbe(day, latest, 4)
       if (!r) throw new Error('追问没有生成')
       setProbe(r)
     } catch (error) {
@@ -158,23 +205,47 @@ export function PlansPage() {
       `- [ ] ${probe.next_focus}`,
       '',
     ].join('\n')
-    doc.setContent(prev => `${prev.trimEnd()}\n${block}`)
-    editorRef.current?.setMarkdown(`${doc.content.trimEnd()}\n${block}`)
+    const next = `${doc.current().trimEnd()}\n${block}`
+    setDoc(next)
     toast.success('已追加到今天的计划', { description: '最后一条变成了明天要补的任务。' })
   }
 
+  const toggleCanonicalTask = async (
+    entry: (typeof tasks)[number],
+  ) => {
+    if (entry.localId) {
+      const task = offlineTasks.find(task => task._localId === entry.localId)
+      if (!entry.done && task && requiresTaskEvaluation(task)) {
+        setEvalTask(task)
+        return
+      }
+      try {
+        await updateGoalTask(entry.localId, {
+          status: entry.done ? 'pending' : 'completed',
+        })
+        void qc.invalidateQueries({ queryKey: ['agent', 'goal-context'] })
+        void qc.invalidateQueries({ queryKey: ['learning', 'dashboard'] })
+        void qc.invalidateQueries({ queryKey: ['goals'] })
+      } catch (error) {
+        toast.error(getApiErrorMessage(error, '更新任务失败'))
+      }
+    } else if (entry.documentLine !== undefined) {
+      // Do not bypass evaluation before the canonical task/type is available.
+      void syncEngine.syncAll()
+      toast.warning('任务还没同步，请稍后重试')
+    }
+  }
+
   const toggle = (line: number) => {
-    const next = toggleLine(doc.content, line)
-    doc.setContent(next)
-    editorRef.current?.setMarkdown(next)
+    const next = toggleLine(doc.current(), line)
+    setDoc(next)
   }
 
   const addTask = () => {
     const t = newTask.trim()
     if (!t) return
-    const next = appendTasks(doc.content, [t])
-    doc.setContent(next)
-    editorRef.current?.setMarkdown(next)
+    const next = appendTasks(doc.current(), [t])
+    setDoc(next)
     setNewTask('')
   }
 
@@ -187,6 +258,8 @@ export function PlansPage() {
       toast.success(r.result.message || '已加入计划')
       const planDate = String(r.result.created?.plan?.date || draft.data?.draft.date || day)
       void qc.invalidateQueries({ queryKey: ['plans'] })
+      void syncEngine.syncAll()
+      void qc.invalidateQueries({ queryKey: ['agent', 'goal-context'] })
       go(isPlainDay(planDate) ? planDate : day)
     } catch (error) {
       toast.error(getApiErrorMessage(error, '确认失败'))
@@ -197,12 +270,21 @@ export function PlansPage() {
 
   return (
     <div className={s.root} data-rail={railOpen ? 'open' : undefined}>
+      <EvalDialog open={!!evalTask} task={evalTask} onOpenChange={open => { if (!open) setEvalTask(null) }}
+        onEvaluated={refreshEvaluation}
+        onSkip={async () => {
+          if (!evalTask) return
+          await updateGoalTask(evalTask._localId, { status: 'completed' })
+          refreshEvaluation()
+          toast.success('已完成。下次学完讲两句，就能看到自己掌握了多少。')
+        }} />
       <PlanRail
         month={month}
         onMonth={setMonth}
         day={day}
         today={today}
         planByDay={planByDay}
+        taskByDay={taskByDay}
         loading={plans.isLoading}
         onPick={go}
       />
@@ -210,27 +292,41 @@ export function PlansPage() {
       <section className={s.doc} aria-label="当天计划">
         <div className={s.docBar}>
           <span className="mx-show-compact">
-            <IconButton label="选择日期" onClick={() => setRailOpen(true)}>
-              <CalendarDays />
-            </IconButton>
+            <Button size="sm" variant="secondary" icon={<CalendarDays />} onClick={() => setRailOpen(true)}>
+              选择日期
+            </Button>
           </span>
-          <IconButton label="前一天" size="sm" onClick={() => go(localDay(new Date(Date.parse(`${day}T00:00:00`) - 86_400_000)))}>
-            <ChevronLeft />
-          </IconButton>
-          <IconButton label="后一天" size="sm" onClick={() => go(localDay(new Date(Date.parse(`${day}T00:00:00`) + 86_400_000)))}>
-            <ChevronRight />
-          </IconButton>
+          <div className={s.dayNav}>
+            <IconButton label="前一天" size="sm" onClick={() => go(addDays(day, -1))}>
+              <ChevronLeft />
+            </IconButton>
+            <span className={s.dayNavDate}>{day}</span>
+            <IconButton label="后一天" size="sm" onClick={() => go(addDays(day, 1))}>
+              <ChevronRight />
+            </IconButton>
+          </div>
           {day !== today && (
             <Button size="sm" variant="ghost" icon={<Undo2 />} onClick={() => go(today)}>
               回到今天
             </Button>
           )}
           <span className={s.spacer} />
-          <SaveIndicator state={doc.state} error={doc.error} onRetry={() => void doc.flush()} />
+          <SaveIndicator state={doc.state} error={doc.error} onRetry={() => void doc.retry()} />
         </div>
 
         <div className={s.docScroll}>
           <div className={s.page}>
+            {doc.state === 'conflict' && (
+              <Notice tone="warning" title="服务器计划已更新，本机草稿仍保留" className={s.draft}>
+                <p>请先核对两份内容。合并时采用服务器最新的任务关联，本机草稿会完整保留供你整理。</p>
+                {doc.conflict ? <>
+                  <Textarea aria-label="服务器最新计划" readOnly value={doc.conflict.content} rows={5} />
+                  <Button size="sm" onClick={() => { doc.keepBoth(); editorRef.current?.setMarkdown(doc.current()) }}>保留两份并继续编辑</Button>
+                </> : <Button size="sm" onClick={() => void doc.retry()}>重新读取服务器计划</Button>}
+                {doc.error && <p role="alert">{doc.error}</p>}
+              </Notice>
+            )}
+            {doc.restored && doc.state !== 'conflict' && <Notice tone="ink" className={s.draft}>已恢复本机未保存的草稿，请核对后保存。</Notice>}
             {(draft.data || draft.isLoading) && (
               <Notice
                 tone="ink"
@@ -257,8 +353,8 @@ export function PlansPage() {
             </header>
 
             <div className={s.dateActions}>
-              <Button variant={stats.total === 0 ? 'primary' : 'secondary'} icon={<Sparkles />} loading={generating} onClick={requestGenerate}>
-                {stats.total === 0 ? 'AI 排这一天' : '重新生成'}
+              <Button variant={stats.total === 0 ? 'primary' : 'secondary'} icon={<Sparkles />} loading={generating} disabled={loadingDoc || docError || doc.state === 'conflict'} onClick={() => void generate()}>
+                {stats.total === 0 ? 'AI 排这一天' : 'AI 补充事项'}
               </Button>
               <Button variant="ghost" icon={<ScanEye />} loading={probing} onClick={() => void runProbe()}>
                 明镜追问
@@ -268,7 +364,7 @@ export function PlansPage() {
               </Button>
             </div>
 
-            {loadingDoc ? (
+            {docError ? <Notice tone="danger" title="计划没能加载" actions={<Button size="sm" onClick={() => void (dayInRange ? plans.refetch() : single.refetch())}>重试</Button>}>本机草稿仍保留，加载成功后可继续编辑。</Notice> : loadingDoc ? (
               <div className={s.skel} aria-busy="true" aria-label="正在加载计划">
                 <Skeleton height={120} radius={12} />
                 <Skeleton height={16} width="70%" />
@@ -296,8 +392,8 @@ export function PlansPage() {
                   ) : (
                     <ul className={s.tasks}>
                       {tasks.map(t => (
-                        <li key={t.line}>
-                          <button type="button" className={s.task} aria-pressed={t.done} onClick={() => toggle(t.line)}>
+                        <li key={t.key}>
+                          <button type="button" className={s.task} aria-pressed={t.done} onClick={() => void toggleCanonicalTask(t)}>
                             <span className={s.box} aria-hidden>
                               <Check />
                             </span>
@@ -306,6 +402,25 @@ export function PlansPage() {
                         </li>
                       ))}
                     </ul>
+                  )}
+                  {notes.length > 0 && (
+                    <div>
+                      <p className={s.editorLabel}>
+                        <NotebookPen style={{ width: 14, height: 14 }} aria-hidden />
+                        备忘（不计入任务完成数）
+                      </p>
+                      <ul className={s.tasks}>
+                        {notes.map(note => (
+                          <li key={note.line}>
+                            <button type="button" className={s.task} aria-pressed={note.done}
+                              onClick={() => toggle(note.line)}>
+                              <span className={s.box} aria-hidden><Check /></span>
+                              <span className={s.taskText}>{note.title}</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   )}
                   <form
                     className={s.addRow}
@@ -317,8 +432,8 @@ export function PlansPage() {
                     <input
                       className={s.addInput}
                       value={newTask}
-                      placeholder="加一件事，回车确认"
-                      aria-label="新任务"
+                      placeholder="写一条备忘（不计入任务），回车确认"
+                      aria-label="新备忘"
                       onChange={e => setNewTask(e.target.value)}
                     />
                     {newTask.trim() && (
@@ -352,27 +467,19 @@ export function PlansPage() {
           </div>
         </div>
       </section>
-      <Confirm
-        open={confirmRegen}
-        onOpenChange={setConfirmRegen}
-        title="重新生成这一天的计划？"
-        description="AI 会按你现在的目标和复习情况重新排一版，替换当前内容。已勾选的进度不会保留。"
-        confirmLabel="重新生成"
-        onConfirm={generate}
-      />
     </div>
   )
 }
 
 function SaveIndicator({ state, error, onRetry }: { state: string; error: string | null; onRetry: () => void }) {
-  const text = state === 'saving' ? '正在保存' : state === 'dirty' ? '有改动' : state === 'error' ? error || '保存失败' : '已保存'
+  const text = state === 'saving' ? '正在保存' : state === 'dirty' ? '有改动' : state === 'conflict' ? '等待处理冲突' : state === 'error' ? error || '保存失败' : '已保存'
   return (
     <span className={s.save} data-state={state} role="status">
       <i aria-hidden />
       {text}
-      {state === 'error' && (
+      {(state === 'error' || state === 'dirty') && (
         <Button size="sm" variant="ghost" onClick={onRetry}>
-          重试
+          {state === 'dirty' ? '保存' : '重试'}
         </Button>
       )}
     </span>
@@ -388,6 +495,7 @@ function PlanRail({
   day,
   today,
   planByDay,
+  taskByDay,
   loading,
   onPick,
 }: {
@@ -396,21 +504,24 @@ function PlanRail({
   day: string
   today: string
   planByDay: Map<string, PlanItem>
+  taskByDay: Map<string, ReturnType<typeof dayPlanContents>>
   loading: boolean
   onPick: (d: string) => void
 }) {
   const grid = monthGrid(month, today)
-  const [y, m] = month.split('-').map(Number)
-  const inMonth = [...planByDay.values()]
-    .filter(p => p.date.startsWith(month) && p.content.trim())
-    .sort((a, b) => b.date.localeCompare(a.date))
+  const inMonth = Array.from(new Set([
+    ...[...planByDay.values()].filter(p => p.date.startsWith(month)
+      && p.content.trim()).map(p => p.date),
+    ...[...taskByDay.entries()].filter(([date, st]) =>
+      date.startsWith(month) && st.total > 0).map(([date]) => date),
+  ])).sort((a, b) => b.localeCompare(a))
 
   return (
     <aside className={s.rail} aria-label="计划日历">
       <div className={s.railScroll}>
         <div className={s.monthHead}>
           <h2 className={s.monthTitle}>
-            {y}年{m}月
+            {formatMonth(month)}
           </h2>
           <IconButton label="上个月" size="sm" onClick={() => onMonth(shiftMonth(month, -1))}>
             <ChevronLeft />
@@ -424,11 +535,11 @@ function PlanRail({
             <span key={w}>{w}</span>
           ))}
         </div>
-        <div className={s.grid} role="grid" aria-label={`${y}年${m}月`}>
+        <div className={s.grid} role="grid" aria-label={formatMonth(month)}>
           {grid.map(c => {
             const plan = planByDay.get(c.day)
-            const st = plan ? statsOf(plan.content) : null
-            const hasText = Boolean(plan?.content.trim())
+            const st = taskByDay.get(c.day)
+            const hasText = Boolean(plan?.content.trim()) || Boolean(st?.total)
             return (
               <button
                 key={c.day}
@@ -475,21 +586,23 @@ function PlanRail({
             />
           ) : (
             <ul className={s.days}>
-              {inMonth.map(p => {
-                const st = statsOf(p.content)
-                const [, mm, dd] = p.date.split('-').map(Number)
-                const dt = new Date(Date.parse(`${p.date}T00:00:00`))
+              {inMonth.map(date => {
+                const st = taskByDay.get(date)
+                const plan = planByDay.get(date)
+                const [, mm, dd] = date.split('-').map(Number)
+                const dt = fromLocalDay(date)
                 return (
-                  <li key={p.date}>
-                    <button type="button" className={s.day} aria-current={p.date === day || undefined} onClick={() => onPick(p.date)}>
+                  <li key={date}>
+                    <button type="button" className={s.day} aria-current={date === day || undefined} onClick={() => onPick(date)}>
                       <span className={s.dayDate}>
                         <b>
                           {mm}/{dd}
                         </b>
-                        <span>{p.date === today ? '今天' : `周${'日一二三四五六'[dt.getDay()]}`}</span>
+                        <span>{date === today ? '今天' : `周${'日一二三四五六'[dt.getDay()]}`}</span>
                       </span>
-                      <span className={s.dayPreview}>{previewOf(p.content) || '空白计划'}</span>
-                      {st.total > 0 && (
+                      <span className={s.dayPreview}>{previewOf(plan?.content || '')
+                        || st?.tasks[0]?.title || '空白计划'}</span>
+                      {st && st.total > 0 && (
                         <span className={s.dayCount} data-done={st.done === st.total || undefined}>
                           {st.done}/{st.total}
                         </span>
@@ -552,4 +665,3 @@ function ProbePanel({ probe, onAppend, onDismiss }: { probe: FeynmanProbeResult;
     </section>
   )
 }
-

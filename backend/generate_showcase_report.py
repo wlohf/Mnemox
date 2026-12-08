@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import csv
 import json
 import sqlite3
@@ -23,8 +24,8 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
-DB_PATH = "E:/xyleisure/StudyAssitant/data/study.db"
-OUTPUT_DIR = Path("E:/xyleisure/StudyAssitant/backend/demo_outputs")
+DB_PATH = os.environ.get("MNEMOX_DEMO_DB_PATH", str(Path(__file__).resolve().parent.parent / "data" / "study.db"))
+OUTPUT_DIR = Path(os.environ.get("MNEMOX_DEMO_OUTPUT_DIR", str(Path(__file__).resolve().parent / "demo_outputs")))
 
 
 def fetch_synthetic_users(limit: int = 12) -> list[str]:

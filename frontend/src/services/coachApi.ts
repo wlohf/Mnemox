@@ -1,4 +1,186 @@
 import { apiFetch } from './apiClient'
+
+export interface CoachNextActionView {
+  kind: string
+  reason: string
+  label: string
+  route: string
+}
+
+export interface LearningFocusPrimary {
+  kind: string
+  priority_tier: 'P1' | 'P2' | 'P3'
+  title: string
+  reason: string
+  label: string
+  route: string
+  goal_id?: number | null
+  task_id?: number | null
+  retest_id?: number | null
+  commitment_id?: string | null
+  evidence_label?: string
+  handoff_summary?: {
+    stage?: string
+    next_lesson?: string
+    next_step?: string
+    study_date?: string
+    version?: number
+  } | null
+}
+
+export interface LearningFocusFriction {
+  state: 'none' | 'suspected' | 'confirmed'
+  commitment_id?: string | null
+  allow_one_minute_escape: boolean
+  opted_out?: boolean
+  cooldown_until?: string | null
+  reason?: string
+  one_minute_prompt?: string
+  alternate_prompt?: string
+}
+
+export interface LearningFocusHook {
+  hook_id: string
+  role: 'check' | 'explore'
+  badge: string
+  title: string
+  prompt_question: string
+  concept_id?: number | null
+  concept_name?: string | null
+  evidence_label?: string
+  expected_minutes?: number
+  commitment_id?: string | null
+  nudge_id?: string | null
+}
+
+export interface LearningFocusView {
+  focus_version: string
+  generated_at: string
+  scope_status: string
+  goal_summary?: { id: number; title: string; status: string } | null
+  goal_candidates?: Array<{ id: number; title: string; status: string }>
+  more_goals?: boolean
+  due_reviews_count: number
+  primary_focus: LearningFocusPrimary
+  friction: LearningFocusFriction
+  starter_hooks: LearningFocusHook[]
+  calibration_status?: 'insufficient_sample' | 'healthy' | 'false_prosperity_warning'
+}
+
+export interface FrictionActionPayload {
+  commitment_id: string
+  action: 'escape_used' | 'opt_out' | 'confirm_obstacle'
+  goal_id?: number | null
+  mode?: '1min' | 'alt' | null
+  reason?: string | null
+}
+
+export interface FrictionActionResponse {
+  ok: boolean
+  commitment_id: string
+  action: string
+  opted_out?: boolean
+  cooldown_until?: string | null
+  state?: string
+}
+
+export interface ProactiveCalibrationReport {
+  window_days: number
+  generated_at: string
+  proximal_behavior: {
+    probe_answers_total: number
+    probe_answers_check: number
+    probe_answers_explore: number
+    avg_answer_chars: number | null
+    friction_escapes_used: number
+    friction_opt_outs: number
+    shown_ignored: number
+    too_disruptive: number
+  }
+  delayed_transfer: {
+    retest_completed: number
+    retest_passed: number
+    retest_failed: number
+    independent_passed: number
+    delayed_pass_rate: number | null
+    sample_sufficient: boolean
+  }
+  calibration: {
+    status: 'insufficient_sample' | 'healthy' | 'false_prosperity_warning'
+    prefer_check_over_explore: boolean
+    reason: string
+  }
+}
+
+export function getCoachNextAction(goalId?: number): Promise<CoachNextActionView> {
+  const query = goalId === undefined ? '' : `?goal_id=${encodeURIComponent(goalId)}`
+  return apiFetch(`/api/coach/context/next-action${query}`)
+}
+
+export interface OpeningProbeAnswerPayload {
+  hook_id: string
+  conversation_id: number
+  turn_id: string
+  user_answer: string
+  role?: 'check' | 'explore'
+  concept_id?: number | null
+  commitment_id?: string | null
+  nudge_id?: string | null
+  prompt_question?: string | null
+}
+
+export interface OpeningProbeAnswerResponse {
+  ok: boolean
+  idempotent: boolean
+  event_id: number
+  hook_id: string
+  hint_exposure: string
+  external_aid: string
+  commitment_closed: boolean
+}
+
+export async function getLearningFocus(goalId?: number): Promise<LearningFocusView | null> {
+  try {
+    const query = goalId === undefined ? '' : `?goal_id=${encodeURIComponent(goalId)}`
+    return await apiFetch<LearningFocusView>(`/api/coach/focus${query}`)
+  } catch {
+    return null
+  }
+}
+
+export async function recordOpeningProbeAnswer(
+  body: OpeningProbeAnswerPayload,
+): Promise<OpeningProbeAnswerResponse | null> {
+  try {
+    return await apiFetch<OpeningProbeAnswerResponse>('/api/coach/probes/answer', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  } catch {
+    return null
+  }
+}
+
+export async function recordFrictionAction(
+  body: FrictionActionPayload,
+): Promise<FrictionActionResponse | null> {
+  try {
+    return await apiFetch<FrictionActionResponse>('/api/coach/friction/action', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+  } catch {
+    return null
+  }
+}
+
+export async function getProactiveCalibration(days = 30): Promise<ProactiveCalibrationReport | null> {
+  try {
+    return await apiFetch<ProactiveCalibrationReport>(`/api/coach/learning/calibration?days=${encodeURIComponent(days)}`)
+  } catch {
+    return null
+  }
+}
 import type { ConceptAssociation } from './associationApi'
 
 export type CoachEventType =
@@ -9,11 +191,12 @@ export type CoachEventType =
   | 'pomodoro.distracted'
   | 'pomodoro.completed'
   | 'review.debt_high'
+  | 'learning.priority_detected'
   | 'app.inactive_returned'
   | 'app.evaluate'
 
 export type CoachNudgeStatus = 'pending' | 'shown' | 'accepted' | 'started' | 'snoozed' | 'dismissed' | 'completed' | 'abandoned' | 'expired'
-export type CoachChannel = 'chat_inline' | 'in_app_nudge' | 'agent_panel' | 'desktop_notification'
+export type CoachChannel = 'chat_inline' | 'in_app_nudge' | 'agent_panel' | 'desktop_notification' | 'silent_prep'
 
 export type CoachFeedbackOutcome =
   | 'helpful'
@@ -79,6 +262,24 @@ export interface CoachNudge {
   draft?: Record<string, any> | null
   explainability?: {
     reason?: string
+    delivery_mode?: string
+    proactive?: {
+      source?: string
+      origin?: string
+      window_key?: string
+      delivery_mode?: string
+      candidate_kind?: string
+      [key: string]: any
+    }
+    p2_verified_copy?: {
+      message?: string
+      title?: string
+      starter_prompt?: string
+      action_label?: string
+      evidence_ids?: Array<string | number>
+      decision?: string
+      locale?: string
+    }
     signals?: string[]
     sources?: Array<{
       type?: string
@@ -114,7 +315,22 @@ export interface CoachNudgeStartResponse {
   attempt: CoachActionAttempt
 }
 
+export type CoachAssessment = {
+  version: number; status: string; review_status?: string
+  support_groups: number; counter_groups: number; unknown_groups: number
+  reason?: string; verified: false
+}
+export type CoachUnderstanding = {
+  backend: 'sql'; snapshot_at?: string; outcome_known: boolean
+  hypotheses: Array<{ id: string; generated_version: number; redacted: boolean; statement?: string
+    generated?: CoachAssessment; current?: CoachAssessment
+    evidence?: Array<{ id: string; version: string }> }>
+  reassessments: Array<{ event_id: number; at: string; state: string; outcome: string; source: string
+    hypotheses: Array<{ id: string; before: CoachAssessment; after: CoachAssessment; changed: boolean }> }>
+}
+
 export interface CoachNudgeReplay {
+  understanding?: CoachUnderstanding
   nudge: Pick<CoachNudge, 'id' | 'skill_id' | 'status' | 'title' | 'route' | 'suggested_action' | 'requires_confirmation' | 'explainability'>
   trigger_event_id?: string | null
   attempts: CoachActionAttempt[]
@@ -161,11 +377,193 @@ export interface CoachEvaluateResponse {
   event: CoachEvent | Record<string, any>
 }
 
+export type CoachOrbStyle =
+  | 'lantern'
+  | 'bearded_elder'
+  | 'seal'
+  | 'ember_jade'
+  | 'freeform'
+  | 'classic'
+  | 'aurora'
+  | 'amber'
+  | 'mint'
+  | 'obsidian'
+
+export type CoachQuoteScene =
+  | 'low_motivation'
+  | 'frustration'
+  | 'comeback'
+  | 'breakthrough'
+  | 'calm_focus'
+  | 'general'
+
+export interface CoachPersona {
+  id: string
+  name: string
+  source: 'preset' | 'imported' | 'custom'
+  intro: string
+  sample: string
+  greeting: string
+  active: boolean
+  is_default: boolean
+  quote_count?: number
+  template_id?: string | null
+  recommended_orb_style?: CoachOrbStyle | null
+  recommended_orb_name?: string | null
+  user_address?: string
+}
+
+export interface CoachPersonaTemplate {
+  id: string
+  work: string
+  name: string
+  intro: string
+  sample: string
+  greeting: string
+  default_user_address: string
+  recommended_orb_name: string
+  recommended_orb_style: CoachOrbStyle
+  quote_count: number
+  sample_quotes: Array<{ scene: CoachQuoteScene; source: string; content: string }>
+  installed_persona_id?: string | null
+}
+
+export interface CoachPersonaQuote {
+  id: number
+  persona_id: string
+  content: string
+  source: string
+  scene: CoachQuoteScene
+  origin: 'template' | 'custom' | 'web'
+  use_count: number
+  last_used_at?: string | null
+  created_at: string
+}
+
+export interface DiscoveredQuoteCandidate {
+  content: string
+  source: string
+  scene: CoachQuoteScene
+  url?: string
+}
+
+export async function getCoachPersonas(): Promise<CoachPersona[]> {
+  return await apiFetch<CoachPersona[]>('/api/coach/personas')
+}
+
+export const getCoachPersonaTemplates = () =>
+  apiFetch<CoachPersonaTemplate[]>('/api/coach/personas/templates')
+
+export const installCoachPersonaTemplate = (
+  templateId: string,
+  body: { user_address?: string; activate?: boolean; sync_orb?: boolean } = {},
+) =>
+  apiFetch<{
+    id: string
+    name: string
+    template_id: string
+    user_address: string
+    seeded_quotes: number
+    active: boolean
+    orb_style?: CoachOrbStyle | null
+    orb_name?: string | null
+  }>(`/api/coach/personas/templates/${encodeURIComponent(templateId)}/install`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+
+export const listPersonaQuotes = (personaId: string, scene?: string) =>
+  apiFetch<CoachPersonaQuote[]>(
+    `/api/coach/personas/${encodeURIComponent(personaId)}/quotes${scene ? `?scene=${encodeURIComponent(scene)}` : ''}`,
+  )
+
+export const addPersonaQuotes = (
+  personaId: string,
+  items: Array<{ content: string; source?: string; scene?: CoachQuoteScene; origin?: 'custom' | 'web' }>,
+) =>
+  apiFetch<{ added: CoachPersonaQuote[]; skipped: Array<{ content: string; reason: string }> }>(
+    `/api/coach/personas/${encodeURIComponent(personaId)}/quotes`,
+    { method: 'POST', body: JSON.stringify({ items }) },
+  )
+
+export const discoverPersonaQuotes = (personaId: string, query?: string, limit = 6) =>
+  apiFetch<{ query: string; candidates: DiscoveredQuoteCandidate[]; used_ai: boolean }>(
+    `/api/coach/personas/${encodeURIComponent(personaId)}/quotes/discover`,
+    { method: 'POST', body: JSON.stringify({ query: query || undefined, limit }) },
+  )
+
+export const deletePersonaQuote = (personaId: string, quoteId: number) =>
+  apiFetch<{ deleted: boolean }>(
+    `/api/coach/personas/${encodeURIComponent(personaId)}/quotes/${quoteId}`,
+    { method: 'DELETE' },
+  )
+
+export interface PersonaCheck {
+  name: string
+  fields: Record<string, string>
+  removed: Array<{ text: string; reason: 'distress' | 'emotional_pressure' | 'human_impersonation' | 'policy_override'; field: string }>
+  retained_sentences: number
+  character_count: number
+  usable_characters: number
+  valid: boolean
+  first_mes: string
+}
+export interface PersonaPreview {
+  status: 'ready' | 'skipped' | 'rejected'
+  first_mes: string
+  examples: { greeting: string; review: string } | null
+  preview_token: string | null
+}
+export interface PersonaDetail {
+  id: string
+  name: string
+  fields: Record<string, string>
+  check_report: Pick<PersonaCheck, 'removed' | 'retained_sentences'>
+  created_at: string
+}
+export const checkPersonaCard = (name: string, text: string) =>
+  apiFetch<PersonaCheck>('/api/coach/personas/check', { method: 'POST', body: JSON.stringify({ name, text }) })
+export const previewPersonaCard = (name: string, text: string, use_ai: boolean, signal?: AbortSignal) =>
+  apiFetch<PersonaPreview>('/api/coach/personas/preview', { method: 'POST', body: JSON.stringify({ name, text, use_ai }), signal })
+export const savePersonaCard = (name: string, text: string, activate: boolean, preview_token: string | null) =>
+  apiFetch<{ id: string; name: string; active: boolean }>('/api/coach/personas', { method: 'POST', body: JSON.stringify({ name, text, activate, preview_token }) })
+export const getPersonaDetail = (id: string) => apiFetch<PersonaDetail>('/api/coach/personas/' + encodeURIComponent(id))
+export const renamePersona = (id: string, name: string) =>
+  apiFetch('/api/coach/personas/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ name }) })
+export const deletePersona = (id: string) => apiFetch('/api/coach/personas/' + encodeURIComponent(id), { method: 'DELETE' })
+export const regeneratePersona = (id: string) =>
+  apiFetch<PersonaPreview>('/api/coach/personas/' + encodeURIComponent(id) + '/preview', { method: 'POST' })
+
+export const completeProactivityOnboarding = () =>
+  apiFetch<CoachPreferences>('/api/coach/preferences/onboarding-complete', { method: 'POST' })
+
+export const acknowledgeDependencyNotice = () =>
+  apiFetch<{ show: boolean }>('/api/coach/notices/dependency/ack', { method: 'POST' })
+
 export interface CoachPreferences {
+  proactivity_level?: 'quiet' | 'medium' | 'active'
+  ai_judgement_enabled?: boolean
+  sleep_consolidation_enabled?: boolean
+  proactivity_onboarded?: boolean
+  today_nudges_sent?: number
+  today_nudge_cap?: number
+  ai_model_call_cap?: number
+  next_window_at?: string | null
+  windows?: Array<{ id: string; time: string; kinds: string[]; scheduled_at: string }>
+  study_window_time?: string
+  study_window_default?: boolean
+  dependency_notice_due?: boolean
+  persona_id?: string | null
+  orb_name?: string | null
+  orb_avatar_url?: string | null
+  orb_style?: CoachOrbStyle
+  review_reminder_enabled: boolean
+  review_reminder_time: string
   enabled: boolean
   proactive_enabled: boolean
   desktop_notifications_enabled: boolean
   time_zone: string
+  time_zone_auto: boolean
   quiet_hours_start?: string | null
   quiet_hours_end?: string | null
   max_nudges_per_day: number
@@ -240,10 +638,21 @@ export async function markCoachNudgeShown(nudgeId: string): Promise<CoachNudge |
   }
 }
 
+export function isSilentPrepNudge(
+  nudge: Pick<CoachNudge, 'channel' | 'explainability'> | null | undefined,
+): boolean {
+  if (!nudge) return false
+  return (
+    nudge.channel === 'silent_prep'
+    || nudge.explainability?.delivery_mode === 'silent_prep'
+    || nudge.explainability?.proactive?.delivery_mode === 'silent_prep'
+  )
+}
+
 export async function markPendingCoachNudgesShown(nudges: CoachNudge[]): Promise<CoachNudge[]> {
   const pendingIds = Array.from(new Set(
     nudges
-      .filter((nudge) => nudge.status === 'pending')
+      .filter((nudge) => nudge.status === 'pending' && !isSilentPrepNudge(nudge))
       .map((nudge) => nudge.id)
       .filter(Boolean),
   ))

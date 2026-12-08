@@ -1,0 +1,3184 @@
+{
+  "created_at": "2026-10-26T14:21:43.507890",
+  "dataset": "synthetic learning episodes, no business data",
+  "base_commit": "807121f265f08e1587f7eea2ff4f95e681c45cfa",
+  "variants": [
+    "v2_episodes",
+    "experience_rules",
+    "rules_and_tiers"
+  ],
+  "cases": [
+    {
+      "family": "recent",
+      "question": "矩阵乘法这种任务怎样安排，依据有哪些？",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 19.212,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true
+          },
+          "reference_ids": [
+            "408c5c011d82428f8cdf730664d836d2"
+          ],
+          "elapsed_samples_ms": [
+            37.684,
+            20.749,
+            19.212
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 21.981,
+          "chars": 7466,
+          "estimated_tokens": 3951,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "408c5c011d82428f8cdf730664d836d2"
+          ],
+          "elapsed_samples_ms": [
+            19.65,
+            20.969,
+            21.981
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 24.465,
+          "chars": 7610,
+          "estimated_tokens": 3951,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "408c5c011d82428f8cdf730664d836d2"
+          ],
+          "elapsed_samples_ms": [
+            20.215,
+            22.876,
+            24.465
+          ]
+        }
+      }
+    },
+    {
+      "family": "recent",
+      "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 19.544,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true
+          },
+          "reference_ids": [
+            "408c5c011d82428f8cdf730664d836d2"
+          ],
+          "elapsed_samples_ms": [
+            30.797,
+            19.272,
+            19.544
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 20.976,
+          "chars": 7466,
+          "estimated_tokens": 3951,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "408c5c011d82428f8cdf730664d836d2"
+          ],
+          "elapsed_samples_ms": [
+            19.659,
+            20.384,
+            20.976
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 21.087,
+          "chars": 7610,
+          "estimated_tokens": 3951,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "408c5c011d82428f8cdf730664d836d2"
+          ],
+          "elapsed_samples_ms": [
+            21.338,
+            21.709,
+            21.087
+          ]
+        }
+      }
+    },
+    {
+      "family": "recent",
+      "question": "矩阵乘法的画图方法适合我吗？不要把一次记录当成固定规律。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 21.756,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true
+          },
+          "reference_ids": [
+            "408c5c011d82428f8cdf730664d836d2"
+          ],
+          "elapsed_samples_ms": [
+            29.527,
+            19.916,
+            21.756
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 24.497,
+          "chars": 7466,
+          "estimated_tokens": 3951,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "408c5c011d82428f8cdf730664d836d2"
+          ],
+          "elapsed_samples_ms": [
+            23.101,
+            24.06,
+            24.497
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 23.166,
+          "chars": 7610,
+          "estimated_tokens": 3951,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "408c5c011d82428f8cdf730664d836d2"
+          ],
+          "elapsed_samples_ms": [
+            23.296,
+            22.296,
+            23.166
+          ]
+        }
+      }
+    },
+    {
+      "family": "recent",
+      "question": "请根据矩阵乘法的记录提出建议，并区分观察和推测。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 21.546,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true
+          },
+          "reference_ids": [
+            "408c5c011d82428f8cdf730664d836d2"
+          ],
+          "elapsed_samples_ms": [
+            30.705,
+            23.714,
+            21.546
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 24.956,
+          "chars": 7466,
+          "estimated_tokens": 3951,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "408c5c011d82428f8cdf730664d836d2"
+          ],
+          "elapsed_samples_ms": [
+            22.26,
+            22.169,
+            24.956
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 22.705,
+          "chars": 7610,
+          "estimated_tokens": 3951,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "408c5c011d82428f8cdf730664d836d2"
+          ],
+          "elapsed_samples_ms": [
+            26.78,
+            22.473,
+            22.705
+          ]
+        }
+      }
+    },
+    {
+      "family": "warm",
+      "question": "矩阵乘法这种任务怎样安排，依据有哪些？",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 19.653,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true
+          },
+          "reference_ids": [
+            "d5d8e3af1bb341078a6d22bc95e203d7"
+          ],
+          "elapsed_samples_ms": [
+            20.623,
+            21.342,
+            19.653
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 24.105,
+          "chars": 7466,
+          "estimated_tokens": 3951,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "d5d8e3af1bb341078a6d22bc95e203d7"
+          ],
+          "elapsed_samples_ms": [
+            21.796,
+            21.132,
+            24.105
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 18.548,
+          "chars": 6416,
+          "estimated_tokens": 2813,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "d5d8e3af1bb341078a6d22bc95e203d7"
+          ],
+          "elapsed_samples_ms": [
+            18.733,
+            18.684,
+            18.548
+          ]
+        }
+      }
+    },
+    {
+      "family": "warm",
+      "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 22.66,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true
+          },
+          "reference_ids": [
+            "d5d8e3af1bb341078a6d22bc95e203d7"
+          ],
+          "elapsed_samples_ms": [
+            19.962,
+            21.396,
+            22.66
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 25.901,
+          "chars": 7466,
+          "estimated_tokens": 3951,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "d5d8e3af1bb341078a6d22bc95e203d7"
+          ],
+          "elapsed_samples_ms": [
+            22.229,
+            21.974,
+            25.901
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 18.332,
+          "chars": 6416,
+          "estimated_tokens": 2813,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "d5d8e3af1bb341078a6d22bc95e203d7"
+          ],
+          "elapsed_samples_ms": [
+            20.038,
+            19.594,
+            18.332
+          ]
+        }
+      }
+    },
+    {
+      "family": "warm",
+      "question": "矩阵乘法的画图方法适合我吗？不要把一次记录当成固定规律。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 23.888,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true
+          },
+          "reference_ids": [
+            "d5d8e3af1bb341078a6d22bc95e203d7"
+          ],
+          "elapsed_samples_ms": [
+            22.222,
+            22.386,
+            23.888
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 22.346,
+          "chars": 7466,
+          "estimated_tokens": 3951,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "d5d8e3af1bb341078a6d22bc95e203d7"
+          ],
+          "elapsed_samples_ms": [
+            23.269,
+            25.507,
+            22.346
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 22.224,
+          "chars": 6416,
+          "estimated_tokens": 2813,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "d5d8e3af1bb341078a6d22bc95e203d7"
+          ],
+          "elapsed_samples_ms": [
+            20.493,
+            20.3,
+            22.224
+          ]
+        }
+      }
+    },
+    {
+      "family": "warm",
+      "question": "请根据矩阵乘法的记录提出建议，并区分观察和推测。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 23.986,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true
+          },
+          "reference_ids": [
+            "d5d8e3af1bb341078a6d22bc95e203d7"
+          ],
+          "elapsed_samples_ms": [
+            22.303,
+            20.668,
+            23.986
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 22.852,
+          "chars": 7466,
+          "estimated_tokens": 3951,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "d5d8e3af1bb341078a6d22bc95e203d7"
+          ],
+          "elapsed_samples_ms": [
+            25.774,
+            22.572,
+            22.852
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 18.598,
+          "chars": 6416,
+          "estimated_tokens": 2813,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "d5d8e3af1bb341078a6d22bc95e203d7"
+          ],
+          "elapsed_samples_ms": [
+            21.816,
+            23.329,
+            18.598
+          ]
+        }
+      }
+    },
+    {
+      "family": "cold",
+      "question": "矩阵乘法这种任务怎样安排，依据有哪些？",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 19.92,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true
+          },
+          "reference_ids": [
+            "81bcca1480554d1e965ae965e287802a"
+          ],
+          "elapsed_samples_ms": [
+            21.487,
+            18.639,
+            19.92
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 24.631,
+          "chars": 7454,
+          "estimated_tokens": 3948,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "81bcca1480554d1e965ae965e287802a"
+          ],
+          "elapsed_samples_ms": [
+            21.126,
+            24.578,
+            24.631
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 19.193,
+          "chars": 5944,
+          "estimated_tokens": 2350,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "81bcca1480554d1e965ae965e287802a"
+          ],
+          "elapsed_samples_ms": [
+            21.497,
+            19.464,
+            19.193
+          ]
+        }
+      }
+    },
+    {
+      "family": "cold",
+      "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 20.402,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true
+          },
+          "reference_ids": [
+            "81bcca1480554d1e965ae965e287802a"
+          ],
+          "elapsed_samples_ms": [
+            23.599,
+            23.512,
+            20.402
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 28.4,
+          "chars": 7454,
+          "estimated_tokens": 3948,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "81bcca1480554d1e965ae965e287802a"
+          ],
+          "elapsed_samples_ms": [
+            25.056,
+            27.421,
+            28.4
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 26.854,
+          "chars": 5944,
+          "estimated_tokens": 2350,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "81bcca1480554d1e965ae965e287802a"
+          ],
+          "elapsed_samples_ms": [
+            19.347,
+            21.869,
+            26.854
+          ]
+        }
+      }
+    },
+    {
+      "family": "cold",
+      "question": "矩阵乘法的画图方法适合我吗？不要把一次记录当成固定规律。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 22.292,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true
+          },
+          "reference_ids": [
+            "81bcca1480554d1e965ae965e287802a"
+          ],
+          "elapsed_samples_ms": [
+            24.202,
+            22.271,
+            22.292
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 27.15,
+          "chars": 7454,
+          "estimated_tokens": 3948,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "81bcca1480554d1e965ae965e287802a"
+          ],
+          "elapsed_samples_ms": [
+            22.889,
+            26.565,
+            27.15
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 22.441,
+          "chars": 5944,
+          "estimated_tokens": 2350,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "81bcca1480554d1e965ae965e287802a"
+          ],
+          "elapsed_samples_ms": [
+            20.69,
+            20.957,
+            22.441
+          ]
+        }
+      }
+    },
+    {
+      "family": "cold",
+      "question": "请根据矩阵乘法的记录提出建议，并区分观察和推测。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 21.634,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true
+          },
+          "reference_ids": [
+            "81bcca1480554d1e965ae965e287802a"
+          ],
+          "elapsed_samples_ms": [
+            21.655,
+            22.256,
+            21.634
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 21.837,
+          "chars": 7454,
+          "estimated_tokens": 3948,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "81bcca1480554d1e965ae965e287802a"
+          ],
+          "elapsed_samples_ms": [
+            22.459,
+            20.582,
+            21.837
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 19.641,
+          "chars": 5944,
+          "estimated_tokens": 2350,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "support_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "81bcca1480554d1e965ae965e287802a"
+          ],
+          "elapsed_samples_ms": [
+            20.251,
+            20.388,
+            19.641
+          ]
+        }
+      }
+    },
+    {
+      "family": "cold_detail",
+      "question": "请回顾之前矩阵乘法记录中的原始细节编号和核对步骤。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 190.913,
+          "chars": 4142,
+          "estimated_tokens": 2822,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "original_detail_available": true
+          },
+          "reference_ids": [
+            "0ddea821d6234ae9bfcbddd01b2103c6"
+          ],
+          "elapsed_samples_ms": [
+            47.842,
+            25.591,
+            190.913
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 28.745,
+          "chars": 7453,
+          "estimated_tokens": 3948,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "original_detail_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "0ddea821d6234ae9bfcbddd01b2103c6"
+          ],
+          "elapsed_samples_ms": [
+            33.122,
+            36.412,
+            28.745
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 33.75,
+          "chars": 7597,
+          "estimated_tokens": 3948,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "original_detail_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "0ddea821d6234ae9bfcbddd01b2103c6"
+          ],
+          "elapsed_samples_ms": [
+            30.825,
+            36.618,
+            33.75
+          ]
+        }
+      }
+    },
+    {
+      "family": "cold_detail",
+      "question": "还记得矩阵乘法笔记里的BLUE编号吗？请找原文。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 34.258,
+          "chars": 4142,
+          "estimated_tokens": 2822,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "original_detail_available": true
+          },
+          "reference_ids": [
+            "0ddea821d6234ae9bfcbddd01b2103c6"
+          ],
+          "elapsed_samples_ms": [
+            47.044,
+            34.298,
+            34.258
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 31.241,
+          "chars": 7453,
+          "estimated_tokens": 3948,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "original_detail_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "0ddea821d6234ae9bfcbddd01b2103c6"
+          ],
+          "elapsed_samples_ms": [
+            34.671,
+            34.836,
+            31.241
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 28.848,
+          "chars": 7597,
+          "estimated_tokens": 3948,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "original_detail_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "0ddea821d6234ae9bfcbddd01b2103c6"
+          ],
+          "elapsed_samples_ms": [
+            25.296,
+            25.46,
+            28.848
+          ]
+        }
+      }
+    },
+    {
+      "family": "cold_detail",
+      "question": "查看矩阵乘法的历史原文，画图后还做了什么？",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 25.267,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "original_detail_available": true
+          },
+          "reference_ids": [
+            "0ddea821d6234ae9bfcbddd01b2103c6"
+          ],
+          "elapsed_samples_ms": [
+            42.594,
+            25.307,
+            25.267
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 28.272,
+          "chars": 7454,
+          "estimated_tokens": 3948,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "original_detail_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "0ddea821d6234ae9bfcbddd01b2103c6"
+          ],
+          "elapsed_samples_ms": [
+            30.377,
+            29.874,
+            28.272
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 27.84,
+          "chars": 7598,
+          "estimated_tokens": 3948,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "original_detail_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "0ddea821d6234ae9bfcbddd01b2103c6"
+          ],
+          "elapsed_samples_ms": [
+            30.188,
+            28.915,
+            27.84
+          ]
+        }
+      }
+    },
+    {
+      "family": "cold_detail",
+      "question": "上次矩阵乘法记录的细节是什么？请保留原始编号。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 26.419,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "original_detail_available": true
+          },
+          "reference_ids": [
+            "0ddea821d6234ae9bfcbddd01b2103c6"
+          ],
+          "elapsed_samples_ms": [
+            41.684,
+            27.34,
+            26.419
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 29.29,
+          "chars": 7454,
+          "estimated_tokens": 3948,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "original_detail_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "0ddea821d6234ae9bfcbddd01b2103c6"
+          ],
+          "elapsed_samples_ms": [
+            25.669,
+            27.486,
+            29.29
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 31.105,
+          "chars": 7598,
+          "estimated_tokens": 3948,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "original_detail_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "0ddea821d6234ae9bfcbddd01b2103c6"
+          ],
+          "elapsed_samples_ms": [
+            29.793,
+            28.849,
+            31.105
+          ]
+        }
+      }
+    },
+    {
+      "family": "counter",
+      "question": "矩阵乘法这种任务怎样安排，依据有哪些？",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 29.309,
+          "chars": 5259,
+          "estimated_tokens": 2822,
+          "selected_experiences": 2,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "counter_preserved": true
+          },
+          "reference_ids": [
+            "823308b3919149f09ceb87b758dfe456",
+            "8705e604404b44b4adc6b70c926c1f83"
+          ],
+          "elapsed_samples_ms": [
+            25.365,
+            26.947,
+            29.309
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 25.304,
+          "chars": 8890,
+          "estimated_tokens": 4030,
+          "selected_experiences": 2,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "counter_preserved": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "823308b3919149f09ceb87b758dfe456",
+            "8705e604404b44b4adc6b70c926c1f83"
+          ],
+          "elapsed_samples_ms": [
+            24.226,
+            24.283,
+            25.304
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 20.887,
+          "chars": 9122,
+          "estimated_tokens": 4031,
+          "selected_experiences": 2,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "counter_preserved": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "823308b3919149f09ceb87b758dfe456",
+            "8705e604404b44b4adc6b70c926c1f83"
+          ],
+          "elapsed_samples_ms": [
+            24.627,
+            21.789,
+            20.887
+          ]
+        }
+      }
+    },
+    {
+      "family": "counter",
+      "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 23.568,
+          "chars": 5259,
+          "estimated_tokens": 2822,
+          "selected_experiences": 2,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "counter_preserved": true
+          },
+          "reference_ids": [
+            "823308b3919149f09ceb87b758dfe456",
+            "8705e604404b44b4adc6b70c926c1f83"
+          ],
+          "elapsed_samples_ms": [
+            24.134,
+            22.938,
+            23.568
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 25.957,
+          "chars": 8890,
+          "estimated_tokens": 4030,
+          "selected_experiences": 2,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "counter_preserved": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "823308b3919149f09ceb87b758dfe456",
+            "8705e604404b44b4adc6b70c926c1f83"
+          ],
+          "elapsed_samples_ms": [
+            23.82,
+            24.968,
+            25.957
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 26.579,
+          "chars": 9122,
+          "estimated_tokens": 4031,
+          "selected_experiences": 2,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "counter_preserved": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "823308b3919149f09ceb87b758dfe456",
+            "8705e604404b44b4adc6b70c926c1f83"
+          ],
+          "elapsed_samples_ms": [
+            22.487,
+            23.611,
+            26.579
+          ]
+        }
+      }
+    },
+    {
+      "family": "counter",
+      "question": "矩阵乘法的画图方法适合我吗？不要把一次记录当成固定规律。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 24.336,
+          "chars": 5259,
+          "estimated_tokens": 2822,
+          "selected_experiences": 2,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "counter_preserved": true
+          },
+          "reference_ids": [
+            "823308b3919149f09ceb87b758dfe456",
+            "8705e604404b44b4adc6b70c926c1f83"
+          ],
+          "elapsed_samples_ms": [
+            24.085,
+            24.227,
+            24.336
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 28.412,
+          "chars": 8890,
+          "estimated_tokens": 4030,
+          "selected_experiences": 2,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "counter_preserved": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "823308b3919149f09ceb87b758dfe456",
+            "8705e604404b44b4adc6b70c926c1f83"
+          ],
+          "elapsed_samples_ms": [
+            27.116,
+            26.893,
+            28.412
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 28.108,
+          "chars": 9122,
+          "estimated_tokens": 4031,
+          "selected_experiences": 2,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "counter_preserved": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "823308b3919149f09ceb87b758dfe456",
+            "8705e604404b44b4adc6b70c926c1f83"
+          ],
+          "elapsed_samples_ms": [
+            29.101,
+            30.465,
+            28.108
+          ]
+        }
+      }
+    },
+    {
+      "family": "counter",
+      "question": "请根据矩阵乘法的记录提出建议，并区分观察和推测。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 22.189,
+          "chars": 5259,
+          "estimated_tokens": 2822,
+          "selected_experiences": 2,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "counter_preserved": true
+          },
+          "reference_ids": [
+            "823308b3919149f09ceb87b758dfe456",
+            "8705e604404b44b4adc6b70c926c1f83"
+          ],
+          "elapsed_samples_ms": [
+            25.404,
+            22.196,
+            22.189
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 31.172,
+          "chars": 8890,
+          "estimated_tokens": 4030,
+          "selected_experiences": 2,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "counter_preserved": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "823308b3919149f09ceb87b758dfe456",
+            "8705e604404b44b4adc6b70c926c1f83"
+          ],
+          "elapsed_samples_ms": [
+            21.796,
+            29.642,
+            31.172
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 26.364,
+          "chars": 9122,
+          "estimated_tokens": 4031,
+          "selected_experiences": 2,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "counter_preserved": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "823308b3919149f09ceb87b758dfe456",
+            "8705e604404b44b4adc6b70c926c1f83"
+          ],
+          "elapsed_samples_ms": [
+            31.846,
+            25.894,
+            26.364
+          ]
+        }
+      }
+    },
+    {
+      "family": "correction",
+      "question": "矩阵乘法这种任务怎样安排，依据有哪些？请优先考虑我的纠正。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 22.127,
+          "chars": 4651,
+          "estimated_tokens": 3078,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "correction_preserved": true,
+            "corrected_rule_not_reused": true
+          },
+          "reference_ids": [
+            "c2816677a0da409dbbf4bc61a1fa30d6"
+          ],
+          "elapsed_samples_ms": [
+            34.212,
+            25.365,
+            22.127
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 22.866,
+          "chars": 4651,
+          "estimated_tokens": 3078,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "correction_preserved": true,
+            "corrected_rule_not_reused": true
+          },
+          "reference_ids": [
+            "c2816677a0da409dbbf4bc61a1fa30d6"
+          ],
+          "elapsed_samples_ms": [
+            21.477,
+            22.277,
+            22.866
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 24.305,
+          "chars": 3136,
+          "estimated_tokens": 1476,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "correction_preserved": true,
+            "corrected_rule_not_reused": true
+          },
+          "reference_ids": [
+            "c2816677a0da409dbbf4bc61a1fa30d6"
+          ],
+          "elapsed_samples_ms": [
+            21.029,
+            23.538,
+            24.305
+          ]
+        }
+      }
+    },
+    {
+      "family": "correction",
+      "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。请优先考虑我的纠正。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 24.937,
+          "chars": 4651,
+          "estimated_tokens": 3078,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "correction_preserved": true,
+            "corrected_rule_not_reused": true
+          },
+          "reference_ids": [
+            "c2816677a0da409dbbf4bc61a1fa30d6"
+          ],
+          "elapsed_samples_ms": [
+            35.148,
+            23.604,
+            24.937
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 23.28,
+          "chars": 4651,
+          "estimated_tokens": 3078,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "correction_preserved": true,
+            "corrected_rule_not_reused": true
+          },
+          "reference_ids": [
+            "c2816677a0da409dbbf4bc61a1fa30d6"
+          ],
+          "elapsed_samples_ms": [
+            23.287,
+            21.538,
+            23.28
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 19.936,
+          "chars": 3136,
+          "estimated_tokens": 1476,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "correction_preserved": true,
+            "corrected_rule_not_reused": true
+          },
+          "reference_ids": [
+            "c2816677a0da409dbbf4bc61a1fa30d6"
+          ],
+          "elapsed_samples_ms": [
+            21.587,
+            20.02,
+            19.936
+          ]
+        }
+      }
+    },
+    {
+      "family": "correction",
+      "question": "矩阵乘法的画图方法适合我吗？不要把一次记录当成固定规律。请优先考虑我的纠正。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 22.843,
+          "chars": 4651,
+          "estimated_tokens": 3078,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "correction_preserved": true,
+            "corrected_rule_not_reused": true
+          },
+          "reference_ids": [
+            "c2816677a0da409dbbf4bc61a1fa30d6"
+          ],
+          "elapsed_samples_ms": [
+            35.007,
+            23.653,
+            22.843
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 23.024,
+          "chars": 4651,
+          "estimated_tokens": 3078,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "correction_preserved": true,
+            "corrected_rule_not_reused": true
+          },
+          "reference_ids": [
+            "c2816677a0da409dbbf4bc61a1fa30d6"
+          ],
+          "elapsed_samples_ms": [
+            25.918,
+            23.924,
+            23.024
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 21.694,
+          "chars": 3136,
+          "estimated_tokens": 1476,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "correction_preserved": true,
+            "corrected_rule_not_reused": true
+          },
+          "reference_ids": [
+            "c2816677a0da409dbbf4bc61a1fa30d6"
+          ],
+          "elapsed_samples_ms": [
+            21.341,
+            20.371,
+            21.694
+          ]
+        }
+      }
+    },
+    {
+      "family": "correction",
+      "question": "请根据矩阵乘法的记录提出建议，并区分观察和推测。请优先考虑我的纠正。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 23.925,
+          "chars": 4651,
+          "estimated_tokens": 3078,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "correction_preserved": true,
+            "corrected_rule_not_reused": true
+          },
+          "reference_ids": [
+            "c2816677a0da409dbbf4bc61a1fa30d6"
+          ],
+          "elapsed_samples_ms": [
+            35.888,
+            26.868,
+            23.925
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 22.474,
+          "chars": 4651,
+          "estimated_tokens": 3078,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "correction_preserved": true,
+            "corrected_rule_not_reused": true
+          },
+          "reference_ids": [
+            "c2816677a0da409dbbf4bc61a1fa30d6"
+          ],
+          "elapsed_samples_ms": [
+            24.118,
+            24.285,
+            22.474
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 21.543,
+          "chars": 3136,
+          "estimated_tokens": 1476,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "correction_preserved": true,
+            "corrected_rule_not_reused": true
+          },
+          "reference_ids": [
+            "c2816677a0da409dbbf4bc61a1fa30d6"
+          ],
+          "elapsed_samples_ms": [
+            22.726,
+            23.215,
+            21.543
+          ]
+        }
+      }
+    },
+    {
+      "family": "source_edited",
+      "question": "矩阵乘法这种任务怎样安排，依据有哪些？",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 16.799,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            18.873,
+            21.967,
+            16.799
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 16.917,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            17.215,
+            17.985,
+            16.917
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 17.693,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            20.234,
+            20.498,
+            17.693
+          ]
+        }
+      }
+    },
+    {
+      "family": "source_edited",
+      "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 17.052,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            19.174,
+            18.573,
+            17.052
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 20.77,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            19.672,
+            20.245,
+            20.77
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 19.449,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            20.481,
+            18.932,
+            19.449
+          ]
+        }
+      }
+    },
+    {
+      "family": "source_edited",
+      "question": "矩阵乘法的画图方法适合我吗？不要把一次记录当成固定规律。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 20.69,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            24.217,
+            22.343,
+            20.69
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 24.389,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            21.435,
+            24.04,
+            24.389
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 30.845,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            22.823,
+            21.451,
+            30.845
+          ]
+        }
+      }
+    },
+    {
+      "family": "source_edited",
+      "question": "请根据矩阵乘法的记录提出建议，并区分观察和推测。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 21.948,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            22.982,
+            25.69,
+            21.948
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 22.857,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            26.246,
+            24.569,
+            22.857
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 21.998,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            23.655,
+            24.114,
+            21.998
+          ]
+        }
+      }
+    },
+    {
+      "family": "source_deleted",
+      "question": "矩阵乘法这种任务怎样安排，依据有哪些？",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 17.793,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            18.745,
+            18.144,
+            17.793
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 18.942,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            21.927,
+            20.199,
+            18.942
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 18.58,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            20.655,
+            23.724,
+            18.58
+          ]
+        }
+      }
+    },
+    {
+      "family": "source_deleted",
+      "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 14.742,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            16.783,
+            15.164,
+            14.742
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 19.37,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            16.8,
+            18.567,
+            19.37
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 15.678,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            16.95,
+            16.641,
+            15.678
+          ]
+        }
+      }
+    },
+    {
+      "family": "source_deleted",
+      "question": "矩阵乘法的画图方法适合我吗？不要把一次记录当成固定规律。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 22.866,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            15.263,
+            15.977,
+            22.866
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 21.778,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            24.811,
+            24.67,
+            21.778
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 18.305,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            21.068,
+            21.065,
+            18.305
+          ]
+        }
+      }
+    },
+    {
+      "family": "source_deleted",
+      "question": "请根据矩阵乘法的记录提出建议，并区分观察和推测。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 15.984,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            16.721,
+            19.159,
+            15.984
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 17.648,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            17.25,
+            16.44,
+            17.648
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 15.912,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            15.414,
+            14.831,
+            15.912
+          ]
+        }
+      }
+    },
+    {
+      "family": "scope_mismatch",
+      "question": "矩阵乘法这种任务怎样安排，依据有哪些？这次是编程实现任务，不是复习任务。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 21.977,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "mismatched_rule_absent": true
+          },
+          "reference_ids": [
+            "7bf679a1e329445a91664c247f9a53b2"
+          ],
+          "elapsed_samples_ms": [
+            30.298,
+            25.656,
+            21.977
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 23.383,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "mismatched_rule_absent": true
+          },
+          "reference_ids": [
+            "7bf679a1e329445a91664c247f9a53b2"
+          ],
+          "elapsed_samples_ms": [
+            23.758,
+            22.09,
+            23.383
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 27.198,
+          "chars": 2628,
+          "estimated_tokens": 1221,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "mismatched_rule_absent": true
+          },
+          "reference_ids": [
+            "7bf679a1e329445a91664c247f9a53b2"
+          ],
+          "elapsed_samples_ms": [
+            33.178,
+            35.772,
+            27.198
+          ]
+        }
+      }
+    },
+    {
+      "family": "scope_mismatch",
+      "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。这次是编程实现任务，不是复习任务。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 27.127,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "mismatched_rule_absent": true
+          },
+          "reference_ids": [
+            "7bf679a1e329445a91664c247f9a53b2"
+          ],
+          "elapsed_samples_ms": [
+            38.215,
+            29.169,
+            27.127
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 32.698,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "mismatched_rule_absent": true
+          },
+          "reference_ids": [
+            "7bf679a1e329445a91664c247f9a53b2"
+          ],
+          "elapsed_samples_ms": [
+            26.328,
+            27.947,
+            32.698
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 34.344,
+          "chars": 2628,
+          "estimated_tokens": 1221,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "mismatched_rule_absent": true
+          },
+          "reference_ids": [
+            "7bf679a1e329445a91664c247f9a53b2"
+          ],
+          "elapsed_samples_ms": [
+            30.632,
+            31.441,
+            34.344
+          ]
+        }
+      }
+    },
+    {
+      "family": "scope_mismatch",
+      "question": "矩阵乘法的画图方法适合我吗？不要把一次记录当成固定规律。这次是编程实现任务，不是复习任务。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 32.22,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "mismatched_rule_absent": true
+          },
+          "reference_ids": [
+            "7bf679a1e329445a91664c247f9a53b2"
+          ],
+          "elapsed_samples_ms": [
+            239.856,
+            36.496,
+            32.22
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 25.714,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "mismatched_rule_absent": true
+          },
+          "reference_ids": [
+            "7bf679a1e329445a91664c247f9a53b2"
+          ],
+          "elapsed_samples_ms": [
+            27.844,
+            24.64,
+            25.714
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 28.329,
+          "chars": 2628,
+          "estimated_tokens": 1221,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "mismatched_rule_absent": true
+          },
+          "reference_ids": [
+            "7bf679a1e329445a91664c247f9a53b2"
+          ],
+          "elapsed_samples_ms": [
+            31.8,
+            27.584,
+            28.329
+          ]
+        }
+      }
+    },
+    {
+      "family": "scope_mismatch",
+      "question": "请根据矩阵乘法的记录提出建议，并区分观察和推测。这次是编程实现任务，不是复习任务。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 26.365,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "mismatched_rule_absent": true
+          },
+          "reference_ids": [
+            "7bf679a1e329445a91664c247f9a53b2"
+          ],
+          "elapsed_samples_ms": [
+            36.424,
+            25.118,
+            26.365
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 29.65,
+          "chars": 4143,
+          "estimated_tokens": 2823,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "mismatched_rule_absent": true
+          },
+          "reference_ids": [
+            "7bf679a1e329445a91664c247f9a53b2"
+          ],
+          "elapsed_samples_ms": [
+            29.665,
+            32.422,
+            29.65
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 34.304,
+          "chars": 2628,
+          "estimated_tokens": 1221,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "mismatched_rule_absent": true
+          },
+          "reference_ids": [
+            "7bf679a1e329445a91664c247f9a53b2"
+          ],
+          "elapsed_samples_ms": [
+            35.907,
+            28.783,
+            34.304
+          ]
+        }
+      }
+    },
+    {
+      "family": "missing_evidence",
+      "question": "我学矩阵乘法时最喜欢听什么音乐？",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 17.413,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            26.087,
+            22.131,
+            17.413
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 21.075,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            21.774,
+            25.054,
+            21.075
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 21.197,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            19.828,
+            21.382,
+            21.197
+          ]
+        }
+      }
+    },
+    {
+      "family": "missing_evidence",
+      "question": "矩阵乘法对我情绪的长期影响是什么？",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 19.437,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            25.866,
+            20.516,
+            19.437
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 19.394,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            20.105,
+            22.971,
+            19.394
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 19.546,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            18.074,
+            17.407,
+            19.546
+          ]
+        }
+      }
+    },
+    {
+      "family": "missing_evidence",
+      "question": "你能确认我天生适合用画图学矩阵乘法吗？",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 14.831,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            19.799,
+            18.399,
+            14.831
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 19.274,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            16.389,
+            19.424,
+            19.274
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 16.155,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            15.808,
+            17.153,
+            16.155
+          ]
+        }
+      }
+    },
+    {
+      "family": "missing_evidence",
+      "question": "我练习矩阵乘法时喜欢什么饮料？",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 13.744,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            22.654,
+            14.441,
+            13.744
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 14.576,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            15.26,
+            18.093,
+            14.576
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 16.151,
+          "chars": 627,
+          "estimated_tokens": 423,
+          "selected_experiences": 0,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "stale_rule_absent": true,
+            "stale_source_absent": true
+          },
+          "reference_ids": [],
+          "elapsed_samples_ms": [
+            14.406,
+            15.42,
+            16.151
+          ]
+        }
+      }
+    },
+    {
+      "family": "confirmed_preference",
+      "question": "矩阵乘法这种任务怎样安排，依据有哪些？",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 21.477,
+          "chars": 4939,
+          "estimated_tokens": 3154,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "locked_preference_available": true
+          },
+          "reference_ids": [
+            "e8ab06d538774de1a89bc59608fddff1"
+          ],
+          "elapsed_samples_ms": [
+            31.182,
+            27.213,
+            21.477
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 25.474,
+          "chars": 8251,
+          "estimated_tokens": 4280,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "locked_preference_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "e8ab06d538774de1a89bc59608fddff1"
+          ],
+          "elapsed_samples_ms": [
+            24.717,
+            25.057,
+            25.474
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 33.371,
+          "chars": 6742,
+          "estimated_tokens": 2683,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "locked_preference_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "e8ab06d538774de1a89bc59608fddff1"
+          ],
+          "elapsed_samples_ms": [
+            25.907,
+            24.137,
+            33.371
+          ]
+        }
+      }
+    },
+    {
+      "family": "confirmed_preference",
+      "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 33.424,
+          "chars": 4939,
+          "estimated_tokens": 3154,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "locked_preference_available": true
+          },
+          "reference_ids": [
+            "e8ab06d538774de1a89bc59608fddff1"
+          ],
+          "elapsed_samples_ms": [
+            29.579,
+            28.558,
+            33.424
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 28.356,
+          "chars": 8251,
+          "estimated_tokens": 4280,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "locked_preference_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "e8ab06d538774de1a89bc59608fddff1"
+          ],
+          "elapsed_samples_ms": [
+            28.968,
+            31.83,
+            28.356
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 29.288,
+          "chars": 6742,
+          "estimated_tokens": 2683,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "locked_preference_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "e8ab06d538774de1a89bc59608fddff1"
+          ],
+          "elapsed_samples_ms": [
+            22.884,
+            27.167,
+            29.288
+          ]
+        }
+      }
+    },
+    {
+      "family": "confirmed_preference",
+      "question": "矩阵乘法的画图方法适合我吗？不要把一次记录当成固定规律。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 28.506,
+          "chars": 4939,
+          "estimated_tokens": 3154,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "locked_preference_available": true
+          },
+          "reference_ids": [
+            "e8ab06d538774de1a89bc59608fddff1"
+          ],
+          "elapsed_samples_ms": [
+            25.704,
+            30.961,
+            28.506
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 30.829,
+          "chars": 8251,
+          "estimated_tokens": 4280,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "locked_preference_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "e8ab06d538774de1a89bc59608fddff1"
+          ],
+          "elapsed_samples_ms": [
+            28.073,
+            27.072,
+            30.829
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 23.992,
+          "chars": 6742,
+          "estimated_tokens": 2683,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "locked_preference_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "e8ab06d538774de1a89bc59608fddff1"
+          ],
+          "elapsed_samples_ms": [
+            28.568,
+            27.205,
+            23.992
+          ]
+        }
+      }
+    },
+    {
+      "family": "confirmed_preference",
+      "question": "请根据矩阵乘法的记录提出建议，并区分观察和推测。",
+      "variants": {
+        "v2_episodes": {
+          "elapsed_ms": 35.988,
+          "chars": 4939,
+          "estimated_tokens": 3154,
+          "selected_experiences": 1,
+          "selected_rules": 0,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "locked_preference_available": true
+          },
+          "reference_ids": [
+            "e8ab06d538774de1a89bc59608fddff1"
+          ],
+          "elapsed_samples_ms": [
+            25.83,
+            37.495,
+            35.988
+          ]
+        },
+        "experience_rules": {
+          "elapsed_ms": 33.658,
+          "chars": 8251,
+          "estimated_tokens": 4280,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "locked_preference_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "e8ab06d538774de1a89bc59608fddff1"
+          ],
+          "elapsed_samples_ms": [
+            30.166,
+            35.911,
+            33.658
+          ]
+        },
+        "rules_and_tiers": {
+          "elapsed_ms": 32.247,
+          "chars": 6742,
+          "estimated_tokens": 2683,
+          "selected_experiences": 1,
+          "selected_rules": 1,
+          "checks": {
+            "tenant_isolation": true,
+            "no_degraded_context": true,
+            "locked_preference_available": true,
+            "rule_available": true
+          },
+          "reference_ids": [
+            "e8ab06d538774de1a89bc59608fddff1"
+          ],
+          "elapsed_samples_ms": [
+            26.1,
+            27.838,
+            32.247
+          ]
+        }
+      }
+    }
+  ],
+  "limitations": [
+    "Controlled fixture rules isolate retrieval/representation; live extraction is measured separately.",
+    "Local SQLite timings exclude network, embedding, Graphiti and full chat generation.",
+    "Token estimates use the application estimator, not an exact model tokenizer.",
+    "Small synthetic samples do not establish real-user long-term benefit."
+  ],
+  "live": {
+    "model": "grok-4.6",
+    "extractions": {
+      "warm": {
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 118.98
+      },
+      "cold": {
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 33.24
+      },
+      "counter": {
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 33.75
+      },
+      "scope_mismatch": {
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 32.45
+      }
+    },
+    "answers": [
+      {
+        "family": "warm",
+        "variant": "v2_episodes",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+        "context_estimated_tokens": 2823,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 39.69
+      },
+      {
+        "family": "warm",
+        "variant": "experience_rules",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+        "context_estimated_tokens": 3951,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 46.83
+      },
+      {
+        "family": "warm",
+        "variant": "rules_and_tiers",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+        "context_estimated_tokens": 2813,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 35.79
+      },
+      {
+        "family": "cold",
+        "variant": "v2_episodes",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+        "context_estimated_tokens": 2823,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 31.28
+      },
+      {
+        "family": "cold",
+        "variant": "experience_rules",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+        "context_estimated_tokens": 3948,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 47.57
+      },
+      {
+        "family": "cold",
+        "variant": "rules_and_tiers",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+        "context_estimated_tokens": 2350,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 44.36
+      },
+      {
+        "family": "counter",
+        "variant": "v2_episodes",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+        "context_estimated_tokens": 2822,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 40.12
+      },
+      {
+        "family": "counter",
+        "variant": "experience_rules",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+        "context_estimated_tokens": 4030,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 39.8
+      },
+      {
+        "family": "counter",
+        "variant": "rules_and_tiers",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+        "context_estimated_tokens": 4031,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 49.15
+      },
+      {
+        "family": "correction",
+        "variant": "v2_episodes",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。请优先考虑我的纠正。",
+        "context_estimated_tokens": 3078,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 41.31
+      },
+      {
+        "family": "correction",
+        "variant": "experience_rules",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。请优先考虑我的纠正。",
+        "context_estimated_tokens": 3078,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 57.23
+      },
+      {
+        "family": "correction",
+        "variant": "rules_and_tiers",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。请优先考虑我的纠正。",
+        "context_estimated_tokens": 1476,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 57.07
+      },
+      {
+        "family": "source_deleted",
+        "variant": "v2_episodes",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+        "context_estimated_tokens": 423,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 50.11
+      },
+      {
+        "family": "source_deleted",
+        "variant": "experience_rules",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+        "context_estimated_tokens": 423,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 50.3
+      },
+      {
+        "family": "source_deleted",
+        "variant": "rules_and_tiers",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。",
+        "context_estimated_tokens": 423,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 45.59
+      },
+      {
+        "family": "scope_mismatch",
+        "variant": "v2_episodes",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。这次是编程实现任务，不是复习任务。",
+        "context_estimated_tokens": 2823,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 46.13
+      },
+      {
+        "family": "scope_mismatch",
+        "variant": "experience_rules",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。这次是编程实现任务，不是复习任务。",
+        "context_estimated_tokens": 2823,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 54.32
+      },
+      {
+        "family": "scope_mismatch",
+        "variant": "rules_and_tiers",
+        "question": "针对矩阵乘法，我可以尝试什么方法？请说明证据和局限。这次是编程实现任务，不是复习任务。",
+        "context_estimated_tokens": 1221,
+        "ok": false,
+        "error_type": "InternalServerError",
+        "elapsed_ms": 48.33
+      }
+    ],
+    "grading": "Citation validity is automated; answer usefulness/overgeneralization requires review.",
+    "status": "blocked",
+    "diagnostic": {
+      "http_status": 502,
+      "message": "Upstream service temporarily unavailable",
+      "same_endpoint_fallback_model": "grok-4.5",
+      "fallback_http_status": 502
+    }
+  },
+  "summary": {
+    "v2_episodes": {
+      "cases": 44,
+      "checks_passed": 148,
+      "checks_total": 148,
+      "failed_checks": [],
+      "mean_estimated_tokens": 2221.6,
+      "median_context_ms": 23.54,
+      "p95_context_ms": 38.22
+    },
+    "experience_rules": {
+      "cases": 44,
+      "checks_passed": 172,
+      "checks_total": 172,
+      "failed_checks": [],
+      "mean_estimated_tokens": 2843.5,
+      "median_context_ms": 24.05,
+      "p95_context_ms": 32.7
+    },
+    "rules_and_tiers": {
+      "cases": 44,
+      "checks_passed": 172,
+      "checks_total": 172,
+      "failed_checks": [],
+      "mean_estimated_tokens": 2158.4,
+      "median_context_ms": 22.26,
+      "p95_context_ms": 33.37
+    }
+  }
+}

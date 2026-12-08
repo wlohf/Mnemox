@@ -1,160 +1,72 @@
-import type { CSSProperties } from 'react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
-import { CircleX, Flame, Moon, RefreshCw, Sun, Sunrise, TrendingUp } from 'lucide-react'
-import { Badge, Button, Skeleton, toast } from '../../ui'
+import { CircleX, RefreshCw } from 'lucide-react'
+import { Badge, Button, Notice, Skeleton, Stat, StatGrid, toast } from '../../ui'
 import { refreshProfile, type UserProfile } from '../../services/profileApi'
-import type { EDAReport } from '../../services/analyticsApi'
 import { qk } from '../../app/queryClient'
 import { formatStamp, parseServerTime } from '../../lib/dates'
-import { abilityRows, weakPointsOf } from './reportModel'
+import { evidenceLimitationLabel, formatMinutes, weakPointsOf } from './reportModel'
 import s from './report.module.css'
 
-/*
- * 学习画像 — merged from the former /profile page. Only abilities the backend
- * actually measures are drawn (专注度, 坚持度); 自控力 mirrors 专注度 and
- * 计划执行 is a fixed placeholder today, so they are named, not plotted.
- */
-
-function typeIcon(type: string) {
-  if (/夜/.test(type)) return <Moon />
-  if (/早|晨/.test(type)) return <Sunrise />
-  if (/白天|日间/.test(type)) return <Sun />
-  return <TrendingUp />
-}
-
-interface ProfileSectionProps {
-  report: EDAReport | undefined
-  profile: UserProfile | null | undefined
-  loading: boolean
-  flash?: boolean
-}
-
-export function ProfileSection({ report, profile: p, loading, flash = false }: ProfileSectionProps) {
+export function ProfileSection({ profile: p, loading, flash = false }: {
+  profile: UserProfile | null | undefined; loading: boolean; flash?: boolean
+}) {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const [refreshing, setRefreshing] = useState(false)
-
+  const evidence = p?.evidence_summary
+  const metrics = evidence?.metrics
+  const updated = parseServerTime(p?.last_updated)
+  const weak = weakPointsOf(p?.weak_points)
   const recompute = async () => {
     setRefreshing(true)
     try {
       const next = await refreshProfile()
       if (!next) throw new Error('refresh failed')
       qc.setQueryData(qk.profile, next)
-      toast.success('画像已按最新记录重新计算')
-    } catch {
-      toast.error('重新计算失败，请稍后重试')
-    } finally {
-      setRefreshing(false)
-    }
+      toast.success('已按最新记录重新计算')
+    } catch { toast.error('重新计算失败，请稍后重试') }
+    finally { setRefreshing(false) }
   }
-
-  const type = report?.profile?.profile_type
-  const updated = parseServerTime(p?.last_updated)
-
   return (
-    <section
-      id="report-profile"
-      className={flash ? `${s.profile} ${s.flash}` : s.profile}
-      aria-labelledby="report-profile-title"
-      tabIndex={-1}
-    >
+    <section id="report-profile" className={flash ? `${s.profile} ${s.flash}` : s.profile} aria-labelledby="report-profile-title" tabIndex={-1}>
       <div className={s.profileHead}>
-        {type && (
-          <span className={s.profileGlyph} aria-hidden>
-            {typeIcon(type)}
-          </span>
-        )}
         <div className={s.profileHeadText}>
-          <h2 id="report-profile-title" className={s.profileTitle}>
-            {type ? `学习画像 · ${type}` : '学习画像'}
-            {p?.data_insufficient && <Badge tone="neutral">记录还少，仅供参考</Badge>}
-          </h2>
-          <p className={s.profileBody}>
-            {report?.profile?.best_study_window && `高效窗口在 ${report.profile.best_study_window}。`}
-            {(report?.profile?.evidence ?? []).length > 0 && `依据：${report!.profile.evidence.join('；')}。`}
-            {!type && '根据你全部的专注、复习和错题记录计算，不受上面的时间范围影响。'}
-          </p>
+          <h2 id="report-profile-title" className={s.profileTitle}>学习记录画像 {p?.data_insufficient && <Badge>记录还少</Badge>}</h2>
+          <p className={s.profileBody}>基于近期专注与复习记录生成，仅描述已发生的节奏。</p>
         </div>
-        <Button size="sm" variant="ghost" icon={<RefreshCw />} loading={refreshing} onClick={() => void recompute()}>
-          重新计算
-        </Button>
+        <Button size="sm" variant="ghost" icon={<RefreshCw />} loading={refreshing} onClick={() => void recompute()}>重新计算</Button>
       </div>
-
-      {loading ? (
-        <Skeleton height={120} radius={12} />
-      ) : !p ? (
-        <p className={s.figCaption}>画像暂时读不到。完成 3 个以上番茄钟后会自动生成。</p>
-      ) : (
-        <ProfileBody profile={p} onWeakPoint={kp => navigate(`/wrong-questions?q=${encodeURIComponent(kp)}`)} />
-      )}
-
-      {updated && <p className={s.note}>画像更新于 {formatStamp(updated)}，按全部记录计算，每小时自动刷新一次。</p>}
-    </section>
-  )
-}
-
-function ProfileBody({ profile: p, onWeakPoint }: { profile: UserProfile; onWeakPoint: (kp: string) => void }) {
-  const rows = abilityRows(p)
-  const weak = weakPointsOf(p.weak_points)
-  return (
-    <div className={s.profileGrid}>
-      <div>
-        <p className={s.colTitle}>学习能力</p>
-        <ul className={s.meters}>
-          {rows.map(r => (
-            <li key={r.key} className={s.meterRow}>
-              <span className={s.meterLabel}>{r.label}</span>
-              <span
-                className={s.meter}
-                role="meter"
-                aria-label={r.label}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={r.value}
-                style={{ '--v': `${r.value}%` } as CSSProperties}
-              >
-                <i />
-              </span>
-              <b className={s.meterValue}>{r.value}</b>
-              <span className={s.meterFoot}>{r.foot}</span>
-            </li>
-          ))}
+      {loading ? <Skeleton height={120} radius={12} /> : !evidence || !metrics ? (
+        <Notice>暂时没有可用的记录摘要，请稍后重试。缺少记录不代表没有学习。</Notice>
+      ) : <>
+        <StatGrid cols={3} className={s.evidenceStats}>
+          <Stat label="近期结束记录" value={metrics.finished_count} unit="次" foot={`覆盖 ${evidence.coverage.observed_days} 天`} />
+          <Stat label="近期完成比例" value={metrics.completion_rate == null ? '未知' : `${Math.round(metrics.completion_rate * 100)}%`} foot={`正常或提前完成 ${metrics.completed_count} 次`} />
+          <Stat label="近期实际时长" value={formatMinutes(metrics.actual_minutes)} foot={`${metrics.actual_duration_count} 条有实际时长`} />
+        </StatGrid>
+        <p className={s.factLine}>累计有效时长 {formatMinutes(p?.lifetime_metrics?.actual_minutes)}（{p?.total_study_days ?? 0} 天）{p?.optimal_hours ? ` · 高频时段 ${p.optimal_hours}` : ''}</p>
+        {evidence.coverage.truncated && <Notice tone="warning">记录较多，本次统计只覆盖部分历史。</Notice>}
+        <details className={s.metaFold}>
+          <summary>统计口径与说明</summary>
+          <div className={s.metaFoldBody}>
+            <p>
+              统计时区：{evidence.time_zone}。{evidence.window ? `近 ${evidence.window.days} 天（${evidence.window.first_local_date} 至 ${evidence.window.last_local_date}），` : ''}按专注结束时间归集。
+              实际时长缺失 {metrics.unknown_actual_duration_count} 条；排除演示、未结束或时间不明确等记录 {evidence.coverage.excluded_all_time_count ?? evidence.coverage.excluded_record_count} 条。
+            </p>
+            {evidence.coverage.unlinked_task_count > 0 && <p>{evidence.coverage.unlinked_task_count} 条记录未关联任务，暂不能比较不同任务的表现。</p>}
+            {evidence.limitations.length > 0 && <p>{evidenceLimitationLabel(evidence.limitations[0])}</p>}
+            {updated && <p>记录摘要更新于 {formatStamp(updated)}，画像的统计窗口不随上方报告范围切换。</p>}
+          </div>
+        </details>
+      </>}
+      {weak.length > 0 && <>
+        <p className={s.colTitle}>错题记录中的知识点</p>
+        <ul className={s.weak} aria-label="错题知识点">
+          {weak.map(kp => <li key={kp}><button type="button" className={s.weakItem} onClick={() => navigate(`/wrong-questions?q=${encodeURIComponent(kp)}`)}><CircleX aria-hidden />{kp}</button></li>)}
         </ul>
-        <p className={s.meterNote}>自控力与计划执行还在接入更多数据，暂不单独打分。</p>
-      </div>
-
-      <div className={s.profileFacts}>
-        <div className={s.fact}>
-          <Flame aria-hidden />
-          <span>
-            <b>{p.streak_days}</b> 天连续学习
-          </span>
-        </div>
-        <p className={s.factLine}>
-          完整完成 {p.total_pomodoros} 个番茄钟，共 {Number(p.total_study_hours.toFixed(1))} 小时，分布在 {p.total_study_days} 天
-          {p.avg_session_duration > 0 && `，平均每个 ${p.avg_session_duration} 分钟`}。中途停下的不计入。
-        </p>
-
-        <p className={s.colTitle} style={{ marginTop: '1rem' }}>
-          薄弱知识点
-        </p>
-        {weak.length === 0 ? (
-          <p className={s.figCaption}>还没有。做错的题标上知识点后，这里会按错题数量排出来。</p>
-        ) : (
-          <ol className={s.weak} aria-label="薄弱知识点，按错题数量从多到少">
-            {weak.map((kp, i) => (
-              <li key={kp}>
-                <button type="button" className={s.weakItem} data-top={i < 3 || undefined} onClick={() => onWeakPoint(kp)}>
-                  <CircleX aria-hidden />
-                  {kp}
-                </button>
-              </li>
-            ))}
-          </ol>
-        )}
-      </div>
-    </div>
+      </>}
+    </section>
   )
 }

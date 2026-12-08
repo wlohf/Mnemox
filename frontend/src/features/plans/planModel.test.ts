@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { appendTasks, checklistOf, dayTitle, isPlainDay, monthGrid, monthRange, previewOf, shiftMonth, statsOf, toggleLine } from './planModel'
+import { appendTasks, checklistOf, dayTitle, isPlainDay, mergeGenerated, monthGrid, monthRange, previewOf, shiftMonth, statsOf, toggleLine } from './planModel'
 
 const PLAN = ['# 9月25日', '', '- [ ] 阅读第一章', '- [x] 复习错题', '* [X] 专注 25 分钟', '普通文字', '  - [ ] 缩进的任务'].join('\n')
 
@@ -59,5 +59,46 @@ describe('calendar', () => {
     expect(isPlainDay('2026-02-30')).toBe(false)
     expect(isPlainDay('9/25')).toBe(false)
     expect(isPlainDay(null)).toBe(false)
+  })
+})
+
+describe('generated plans', () => {
+  const GENERATED = [
+    '# 2026-09-25 学习计划',
+    '',
+    '- [ ] 📖 章节复习：函数与极限',
+    '- [ ] 🎯 做 3 道证明题 <!-- task:12:v3 -->',
+    '',
+    '## 晚间费曼复盘（不用切换模式）',
+  ].join('\n')
+
+  it('hides task markers from titles and previews but keeps them in the content', () => {
+    expect(checklistOf(GENERATED).map(t => t.title)).toEqual(['📖 章节复习：函数与极限', '🎯 做 3 道证明题'])
+    expect(previewOf('- [ ] 做题 <!-- task:1:v2 -->')).toBe('做题')
+    expect(toggleLine(GENERATED, 3).split('\n')[3]).toBe('- [x] 🎯 做 3 道证明题 <!-- task:12:v3 -->')
+  })
+
+  it('takes the whole draft for an empty day', () => {
+    expect(mergeGenerated('  \n', GENERATED)).toEqual({ content: GENERATED, added: 2 })
+  })
+
+  it('adds only new items after the existing checklist and keeps notes and ticks', () => {
+    const current = ['# 今天', '- [x] 📖 章节复习：函数与极限', '- [x] 做 3 道证明题 <!-- task:12:v4 -->', '', '复盘：极限定义终于讲清楚了。'].join('\n')
+    const generated = `${GENERATED}\n- [ ] 🎯 新任务 <!-- task:15:v1 -->\n- [ ] 🎯 新任务 <!-- task:15:v1 -->`
+    const { content, added } = mergeGenerated(current, generated)
+    expect(added).toBe(1)
+    expect(content.split('\n')).toEqual([
+      '# 今天',
+      '- [x] 📖 章节复习：函数与极限',
+      '- [x] 做 3 道证明题 <!-- task:12:v4 -->',
+      '- [ ] 🎯 新任务 <!-- task:15:v1 -->',
+      '',
+      '复盘：极限定义终于讲清楚了。',
+    ])
+  })
+
+  it('appends to a day that only has notes, and reports nothing new', () => {
+    expect(mergeGenerated('只有复盘\n\n', '- [ ] A').content).toBe('只有复盘\n\n- [ ] A')
+    expect(mergeGenerated('- [ ] a', '- [ ]  A ')).toEqual({ content: '- [ ] a', added: 0 })
   })
 })

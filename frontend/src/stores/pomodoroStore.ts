@@ -6,11 +6,14 @@ import { clearPomodoroReminder, setPomodoroReminder } from '../services/desktopR
 import { getDesktopPreference, setDesktopPreference } from '../services/desktopPreferences'
 import { captureApiSession } from '../services/sessionScope'
 import { getApiErrorMessage } from '../services/apiClient'
+import { queryClient, qk } from '../app/queryClient'
+import { epochDate, epochIso, localDay, parseServerTime, toLocalDay } from '../lib/dates'
 
 export interface PomodoroRecord {
   id: string
   backendId?: number
   taskId?: number | null
+  studySessionId?: number | null
   taskName: string
   duration: number // in minutes
   completedAt: string // ISO date string
@@ -56,6 +59,11 @@ export type DateRange = 'day' | 'week' | 'month' | 'all'
 export type PomodoroMode = 'focus' | 'break'
 
 interface PomodoroState {
+  pendingCompletion: PomodoroRecord | null
+  currentStudySessionId: number | null
+  soundEnabled: boolean
+  setSoundEnabled: (enabled: boolean) => void
+  dismissCompletion: () => void
   // Current timer state
   isRunning: boolean
   isPaused: boolean
@@ -72,6 +80,7 @@ interface PomodoroState {
   startedAt: number | null
   pausedAt: number | null
   pausedTotalMs: number
+  needsOvertimeConfirm: boolean
   backgroundImage: string | null
 
   // Records
@@ -84,11 +93,13 @@ interface PomodoroState {
 
   // Actions
   startTimer: (taskName: string, duration: number, taskId?: number | null, coachActionAttemptId?: string | null) => void
+  cancelAccidentalStart: () => boolean
   startBreakTimer: (durationOverride?: number) => void
   setBreakDuration: (duration: number) => void
   pauseTimer: () => void
   resumeTimer: () => void
-  completeTimer: (actualSeconds?: number, options?: { startBreak?: boolean; completed?: boolean; note?: string; stopReason?: 'early_done' | 'interrupted' | 'distracted' }) => void
+  completeTimer: (actualSeconds?: number, options?: { startBreak?: boolean; completed?: boolean; note?: string; stopReason?: 'early_done' | 'interrupted' | 'distracted'; completedAt?: Date }) => void
+  resolveOvertime: (decision: 'completed' | 'interrupted' | 'discard') => void
   resetTimer: (durationOverride?: number) => void
   tick: () => void
   addRecord: (taskName: string, duration: number) => void
@@ -111,10 +122,10 @@ interface PomodoroState {
   getRecordsByRange: (range: DateRange) => PomodoroRecord[]
 }
 
-const getDateString = (date: Date = new Date()) => {
-  return date.toISOString().split('T')[0]
-}
+const getDateString = (date: Date = new Date()) => localDay(date)
 
+export const ACCIDENTAL_START_GRACE_MS = 5_000
+export const STALE_COMPLETION_GRACE_SECONDS = 120
 const MAX_RECORDS = 500
 const BACKEND_REFRESH_LIMIT = 500
 export const POMODORO_BACKGROUND_PREFERENCE_KEY = 'pomodoro.background'
@@ -122,6 +133,7 @@ let accountGeneration = 0
 let accountUserId: number | null = null
 let accountStorageId = 'anonymous'
 let syncFlight: Promise<void> | null = null
+let syncingFromStorage = false
 const accountScope = () => {
   const generation = accountGeneration
   const session = captureApiSession()
@@ -136,8 +148,63 @@ const trimRecords = (records: PomodoroRecord[]) => [
 const emptyTimer = {
   isRunning: false, isPaused: false, remainingTime: 1500, currentTask: '', currentTaskId: null,
   duration: 25, focusDuration: 25, breakDuration: 5, timerMode: 'focus' as PomodoroMode,
-  currentBackendId: null, currentCoachActionAttemptId: null, currentStartRequestKey: null,
-  startedAt: null, pausedAt: null, pausedTotalMs: 0,
+  currentStudySessionId: null, currentBackendId: null, currentCoachActionAttemptId: null, currentStartRequestKey: null,
+  startedAt: null, pausedAt: null, pausedTotalMs: 0, needsOvertimeConfirm: false,
+}
+
+const PERSISTED_KEYS = [
+  'isRunning', 'isPaused', 'remainingTime', 'currentTask', 'currentTaskId',
+  'currentStudySessionId', 'pendingCompletion', 'soundEnabled', 'duration',
+  'timerMode', 'currentBackendId', 'currentStartRequestKey', 'currentCoachActionAttemptId',
+  'startedAt', 'pausedAt', 'pausedTotalMs', 'needsOvertimeConfirm',
+  'backgroundImage', 'records', 'migrated', 'focusDuration', 'breakDuration',
+] as const
+
+export function getPomodoroStorageKey(): string | null {
+  return accountUserId === null ? null : (usePomodoroStore.persist.getOptions().name ?? null)
+}
+
+function parsePersistedState(raw: string | null): Partial<PomodoroState> | null {
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as { state?: Record<string, unknown> } | null
+    if (!parsed || typeof parsed !== 'object' || !parsed.state || typeof parsed.state !== 'object') return null
+    const patch: Record<string, unknown> = {}
+    for (const key of PERSISTED_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(parsed.state, key)) {
+        patch[key] = parsed.state[key]
+      }
+    }
+    return patch as Partial<PomodoroState>
+  } catch {
+    return null
+  }
+}
+
+export function syncPomodoroFromStorageEvent(event: StorageEvent): boolean {
+  const activeKey = getPomodoroStorageKey()
+  if (!activeKey) return false
+  if (event.storageArea !== null && event.storageArea !== window.localStorage) return false
+  if (event.key !== activeKey) return false
+
+  const prev = usePomodoroStore.getState()
+  const prevRunning = prev.isRunning && !prev.isPaused
+  const raw = event.newValue !== undefined && event.newValue !== null ? event.newValue : localStorage.getItem(activeKey)
+  const patch = raw === null ? { ...emptyTimer } : parsePersistedState(raw)
+  if (!patch) return false
+
+  syncingFromStorage = true
+  try {
+    usePomodoroStore.setState(patch)
+  } finally {
+    syncingFromStorage = false
+  }
+
+  const next = usePomodoroStore.getState()
+  if (prevRunning && (!next.isRunning || next.isPaused)) {
+    clearDesktopReminder()
+  }
+  return true
 }
 
 export async function switchPomodoroAccount(userId: number | null, createdAt?: string) {
@@ -146,7 +213,7 @@ export async function switchPomodoroAccount(userId: number | null, createdAt?: s
   syncFlight = null
   clearDesktopReminder()
   usePomodoroStore.setState({ ...emptyTimer, records: [], backgroundImage: null,
-    migrated: false, backendOnline: false, lastSyncError: null })
+    migrated: false, backendOnline: false, lastSyncError: null, pendingCompletion: null, soundEnabled: true })
   accountStorageId = createdAt ? `${userId}:${encodeURIComponent(createdAt)}` : String(userId)
   usePomodoroStore.persist.setOptions({ name: `pomodoro-storage:user:${accountStorageId}` })
   accountUserId = userId
@@ -159,17 +226,11 @@ interface PomodoroBackgroundPreference {
 }
 
 const getDateFromIso = (value: string) => {
-  const datePrefix = value.match(/^\d{4}-\d{2}-\d{2}/)?.[0]
-  if (datePrefix) return datePrefix
-
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? getDateString() : getDateString(parsed)
+  return toLocalDay(value) ?? getDateString()
 }
 
 const parseTimestamp = (value: string | null | undefined) => {
-  if (!value) return Number.NaN
-  const normalized = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : `${value}Z`
-  return new Date(normalized).getTime()
+  return parseServerTime(value)?.getTime() ?? Number.NaN
 }
 
 const sortRecordsByCompletedAt = (records: PomodoroRecord[]) => {
@@ -210,8 +271,10 @@ const toRecord = (pomodoro: PomodoroStartResponse, completedAtOverride?: string)
     startedAt: pomodoro.started_at, coachActionAttemptId: pomodoro.coach_action_attempt_id,
     backendId: pomodoro.id,
     taskId: pomodoro.task_id,
+    studySessionId: pomodoro.session_id,
     taskName: pomodoro.task_name?.trim() || '专注学习',
     duration: pomodoro.duration,
+    plannedDuration: pomodoro.planned_duration ?? undefined,
     completedAt,
     date: getDateFromIso(completedAt),
     synced: true,
@@ -230,6 +293,7 @@ const scheduleDesktopReminder = (taskName: string, durationMinutes: number, mode
     taskName,
     dueAt: Date.now() + durationMinutes * 60 * 1000,
     mode,
+    silent: !usePomodoroStore.getState().soundEnabled,
   }).catch(() => undefined)
 }
 
@@ -240,6 +304,16 @@ const clearDesktopReminder = () => {
 export const usePomodoroStore = create<PomodoroState>()(
   persist(
     (set, get) => ({
+      pendingCompletion: null,
+      soundEnabled: true,
+      setSoundEnabled: enabled => {
+        set({ soundEnabled: enabled })
+        const state = get()
+        if (state.isRunning && !state.isPaused) {
+          scheduleDesktopReminder(state.currentTask || '专注学习', state.remainingTime / 60, state.timerMode)
+        }
+      },
+      dismissCompletion: () => set({ pendingCompletion: null }),
       isRunning: false,
       isPaused: false,
       remainingTime: 25 * 60,
@@ -250,11 +324,13 @@ export const usePomodoroStore = create<PomodoroState>()(
       breakDuration: 5,
       timerMode: 'focus',
       currentBackendId: null,
+      currentStudySessionId: null,
       currentCoachActionAttemptId: null,
       currentStartRequestKey: null,
       startedAt: null,
       pausedAt: null,
       pausedTotalMs: 0,
+      needsOvertimeConfirm: false,
       backgroundImage: null,
       records: [],
       backendOnline: false,
@@ -264,7 +340,7 @@ export const usePomodoroStore = create<PomodoroState>()(
       startTimer: (taskName: string, duration: number, taskId?: number | null, coachActionAttemptId?: string | null) => {
         if (get().isRunning || get().isPaused) return
         const now = Date.now()
-        const nextDuration = Math.max(1, Math.min(120, Math.floor(duration)))
+        const nextDuration = Math.max(1, Math.min(180, Math.floor(duration)))
         const scope = accountScope()
         const startRequestKey = crypto.randomUUID()
         set({
@@ -277,25 +353,45 @@ export const usePomodoroStore = create<PomodoroState>()(
           focusDuration: nextDuration,
           timerMode: 'focus',
           currentBackendId: null,
+          currentStudySessionId: null,
           currentCoachActionAttemptId: coachActionAttemptId ?? null,
           currentStartRequestKey: startRequestKey,
+          pendingCompletion: null,
           startedAt: now,
           pausedAt: null,
           pausedTotalMs: 0,
+          needsOvertimeConfirm: false,
         })
         scheduleDesktopReminder(taskName, nextDuration, 'focus')
 
-        void pomodoroApi.startPomodoro(taskName, nextDuration, taskId, coachActionAttemptId,
-          startRequestKey, new Date(now).toISOString(), scope.session)
+        // Defer persistence during the accidental-click grace period: a quick cancellation
+        // must not leave an orphaned backend session, learning event, or focus record.
+        setTimeout(() => {
+          const current = get()
+          if (!scope.current() || current.currentStartRequestKey !== startRequestKey ||
+              (!current.isRunning && !current.isPaused)) return
+          void pomodoroApi.startPomodoro(taskName, nextDuration, taskId, coachActionAttemptId,
+            startRequestKey, epochIso(now), scope.session)
           .then((res) => {
             if (!scope.current()) return
             set((state) => ({
-              ...(state.currentStartRequestKey === startRequestKey ? { currentBackendId: res.id } : {}),
-              records: state.records.map(r => r.id === startRequestKey ? { ...r, backendId: res.id } : r),
+              ...(state.currentStartRequestKey === startRequestKey ? { currentBackendId: res.id, currentStudySessionId: res.session_id ?? null } : {}),
+              records: state.records.map(r => r.id === startRequestKey ? { ...r, backendId: res.id, studySessionId: res.session_id ?? null } : r),
+              pendingCompletion: state.pendingCompletion?.id === startRequestKey ? { ...state.pendingCompletion, backendId: res.id, studySessionId: res.session_id ?? null } : state.pendingCompletion,
               backendOnline: true,
             }))
           })
+          .then(() => { if (scope.current()) void queryClient.invalidateQueries({ queryKey: qk.currentStudySession }) })
           .catch(() => { if (scope.current()) set({ backendOnline: false }) })
+        }, ACCIDENTAL_START_GRACE_MS)
+      },
+
+      cancelAccidentalStart: () => {
+        const state = get()
+        if (state.timerMode !== 'focus' || (!state.isRunning && !state.isPaused) ||
+            state.startedAt === null || Date.now() - state.startedAt >= ACCIDENTAL_START_GRACE_MS) return false
+        get().resetTimer()
+        return true
       },
 
       startBreakTimer: (durationOverride?: number) => {
@@ -311,11 +407,13 @@ export const usePomodoroStore = create<PomodoroState>()(
           duration: nextDuration,
           timerMode: 'break',
           currentBackendId: null,
+          currentStudySessionId: null,
           currentCoachActionAttemptId: null,
           currentStartRequestKey: null,
           startedAt: now,
           pausedAt: null,
           pausedTotalMs: 0,
+          needsOvertimeConfirm: false,
         })
         scheduleDesktopReminder('休息', nextDuration, 'break')
       },
@@ -336,7 +434,8 @@ export const usePomodoroStore = create<PomodoroState>()(
       },
 
       resumeTimer: () => {
-        const { pausedAt, pausedTotalMs, remainingTime, currentTask, timerMode } = get()
+        const { pausedAt, pausedTotalMs, remainingTime, currentTask, timerMode, needsOvertimeConfirm } = get()
+        if (needsOvertimeConfirm) return
         const now = Date.now()
         const nextPausedTotalMs = pausedAt ? pausedTotalMs + (now - pausedAt) : pausedTotalMs
         set({ isRunning: true, isPaused: false, pausedAt: null, pausedTotalMs: nextPausedTotalMs })
@@ -345,11 +444,12 @@ export const usePomodoroStore = create<PomodoroState>()(
 
       completeTimer: (
         actualSecondsOverride?: number,
-        options?: { startBreak?: boolean; completed?: boolean; note?: string; stopReason?: 'early_done' | 'interrupted' | 'distracted' },
+        options?: { startBreak?: boolean; completed?: boolean; note?: string; stopReason?: 'early_done' | 'interrupted' | 'distracted'; completedAt?: Date },
       ) => {
         const {
           currentTask,
           currentTaskId,
+          currentStudySessionId,
           duration,
           focusDuration,
           currentBackendId,
@@ -372,11 +472,13 @@ export const usePomodoroStore = create<PomodoroState>()(
             duration: focusDuration,
             timerMode: 'focus',
             currentBackendId: null,
+            currentStudySessionId: null,
             currentCoachActionAttemptId: null,
             currentStartRequestKey: null,
             startedAt: null,
             pausedAt: null,
             pausedTotalMs: 0,
+            needsOvertimeConfirm: false,
           })
           return
         }
@@ -391,28 +493,30 @@ export const usePomodoroStore = create<PomodoroState>()(
 
         // Add local record immediately (optimistic)
         if (currentTask) {
-          const now = new Date()
+          const finishedAt = options?.completedAt ?? new Date()
           const newRecord: PomodoroRecord = {
             id: currentStartRequestKey || crypto.randomUUID(),
             completed: options?.completed ?? true, stopReason: options?.stopReason, note: options?.note,
-            startedAt: startedAt ? new Date(startedAt).toISOString() : undefined,
+            startedAt: startedAt ? epochIso(startedAt) : undefined,
             plannedDuration: duration, coachActionAttemptId: currentCoachActionAttemptId,
             backendId: currentBackendId ?? undefined,
             taskId: currentTaskId,
+            studySessionId: currentStudySessionId,
             taskName: currentTask,
             duration: actualMinutes,
-            completedAt: now.toISOString(),
-            date: getDateString(now),
+            completedAt: finishedAt.toISOString(),
+            date: getDateString(finishedAt),
             synced: false,
           }
           set((state) => ({
             records: trimRecords([newRecord, ...state.records]),
+            pendingCompletion: newRecord.completed ? newRecord : state.pendingCompletion,
           }))
 
           void get().syncPendingRecords()
         }
 
-        if (options?.startBreak === false || options?.completed === false) {
+        if (options?.startBreak !== true || options?.completed === false) {
           clearDesktopReminder()
           set({
             isRunning: false,
@@ -423,11 +527,13 @@ export const usePomodoroStore = create<PomodoroState>()(
             duration: focusDuration,
             timerMode: 'focus',
             currentBackendId: null,
+            currentStudySessionId: null,
             currentCoachActionAttemptId: null,
             currentStartRequestKey: null,
             startedAt: null,
             pausedAt: null,
             pausedTotalMs: 0,
+            needsOvertimeConfirm: false,
           })
           return
         }
@@ -435,11 +541,35 @@ export const usePomodoroStore = create<PomodoroState>()(
         get().startBreakTimer(breakDuration)
       },
 
+      resolveOvertime: (decision) => {
+        const { startedAt, pausedTotalMs, duration, needsOvertimeConfirm } = get()
+        if (!needsOvertimeConfirm) return
+        if (decision === 'discard') {
+          get().resetTimer()
+          return
+        }
+        const totalSeconds = duration * 60
+        const expectedEndMs = startedAt !== null
+          ? startedAt + pausedTotalMs + totalSeconds * 1000
+          : Date.now()
+        const completedAt = epochDate(expectedEndMs)
+        if (decision === 'completed') {
+          get().completeTimer(totalSeconds, { startBreak: false, completed: true, completedAt })
+        } else {
+          get().completeTimer(totalSeconds, {
+            startBreak: false,
+            completed: false,
+            stopReason: 'interrupted',
+            completedAt,
+          })
+        }
+      },
+
       resetTimer: (durationOverride?: number) => {
         clearDesktopReminder()
         const { focusDuration } = get()
         const nextDuration = durationOverride !== undefined
-          ? Math.max(1, Math.min(120, Math.floor(durationOverride)))
+          ? Math.max(1, Math.min(180, Math.floor(durationOverride)))
           : focusDuration
         set({
           isRunning: false,
@@ -451,24 +581,60 @@ export const usePomodoroStore = create<PomodoroState>()(
           currentTask: '',
           currentTaskId: null,
           currentBackendId: null,
+          currentStudySessionId: null,
           currentCoachActionAttemptId: null,
           currentStartRequestKey: null,
           startedAt: null,
           pausedAt: null,
           pausedTotalMs: 0,
+          needsOvertimeConfirm: false,
         })
       },
 
       tick: () => {
-        const { duration, startedAt, pausedTotalMs, completeTimer, isRunning, isPaused } = get()
+        const { duration, startedAt, pausedTotalMs, completeTimer, isRunning, isPaused, timerMode, currentStartRequestKey } = get()
         if (!startedAt || !isRunning || isPaused) return
+
+        // Avoid duplicate completion if another tab already updated this account's storage.
+        const activeKey = getPomodoroStorageKey()
+        if (activeKey) {
+          const persisted = parsePersistedState(localStorage.getItem(activeKey))
+          if (persisted && (
+            persisted.isRunning === false ||
+            persisted.isPaused === true ||
+            (currentStartRequestKey && persisted.currentStartRequestKey !== currentStartRequestKey)
+          )) {
+            syncingFromStorage = true
+            try {
+              set(persisted)
+            } finally {
+              syncingFromStorage = false
+            }
+            if (!get().isRunning || get().isPaused) clearDesktopReminder()
+            return
+          }
+        }
+
         const now = Date.now()
         const totalSeconds = duration * 60
+        const expectedEndMs = startedAt + pausedTotalMs + totalSeconds * 1000
         const elapsedMs = Math.max(0, now - startedAt - pausedTotalMs)
         const elapsedSeconds = Math.floor(elapsedMs / 1000)
         const remainingTime = Math.max(totalSeconds - elapsedSeconds, 0)
         if (remainingTime <= 0) {
-          completeTimer(totalSeconds)
+          const overtimeMs = now - expectedEndMs
+          if (timerMode === 'focus' && overtimeMs > STALE_COMPLETION_GRACE_SECONDS * 1000) {
+            clearDesktopReminder()
+            set({
+              isRunning: false,
+              isPaused: true,
+              remainingTime: 0,
+              pausedAt: expectedEndMs,
+              needsOvertimeConfirm: true,
+            })
+            return
+          }
+          completeTimer(totalSeconds, { completedAt: epochDate(expectedEndMs) })
         } else {
           set({ remainingTime })
         }
@@ -570,17 +736,20 @@ export const usePomodoroStore = create<PomodoroState>()(
               Object.assign(activeState, { ...emptyTimer,
                 isRunning: remaining > 0, isPaused: remaining === 0, remainingTime: remaining,
                 currentTask: active.task_name || '专注学习', currentTaskId: active.task_id,
+                currentStudySessionId: active.session_id ?? null,
                 duration: active.duration, focusDuration: active.duration,
                 currentBackendId: active.id, currentStartRequestKey: active.client_record_id ?? null,
                 currentCoachActionAttemptId: active.coach_action_attempt_id ?? null,
-                startedAt: start, pausedAt: remaining === 0 ? Date.now() : null,
+                startedAt: start, pausedAt: remaining === 0 ? start + active.duration * 60 * 1000 : null,
+                needsOvertimeConfirm: remaining === 0,
               })
               // Expired server records require an explicit outcome; wall time alone
               // is not evidence of completed focus (the other device may be paused).
               if (remaining > 0) scheduleDesktopReminder(active.task_name || '专注学习', remaining / 60, 'focus')
             }
           }
-          set(state => ({ records: mergeRecords(endedRecords, state.records), backendOnline: true, ...activeState }))
+          set(state => ({ records: mergeRecords(endedRecords, state.records), backendOnline: true,
+            lastSyncError: state.records.some(r => r.synced !== true) ? state.lastSyncError : null, ...activeState }))
         } catch (error) {
           if (scope.current()) set({ backendOnline: false, lastSyncError: getApiErrorMessage(error, '刷新失败') })
         }
@@ -609,7 +778,7 @@ export const usePomodoroStore = create<PomodoroState>()(
         const weekStartDate = getWeekStart()
 
         for (let i = 0; i < 7; i++) {
-          const date = new Date(weekStartDate)
+          const date = new Date(weekStartDate.getTime())
           date.setDate(date.getDate() + i)
           const dateStr = getDateString(date)
           const dayRecords = records.filter((r) => r.date === dateStr)
@@ -666,18 +835,18 @@ export const usePomodoroStore = create<PomodoroState>()(
         // 计算总时长
         const totalMinutes = records.reduce((sum, r) => sum + r.duration, 0)
 
-        // 饼图颜色调色板（macOS 风格）
+        // 饼图颜色调色板（墨与纸 · 低饱和暖学术色盘）
         const colors = [
-          '#007AFF', // 蓝色
-          '#34C759', // 绿色
-          '#FF9500', // 橙色
-          '#AF52DE', // 紫色
-          '#FF2D55', // 粉色
-          '#5AC8FA', // 浅蓝
-          '#FFCC00', // 黄色
-          '#FF3B30', // 红色
-          '#5856D6', // 靛蓝
-          '#00C7BE', // 青色
+          '#3D7A4A', // 鼠尾草绿
+          '#35597C', // 靛青灰
+          '#9E5E12', // 暖琥珀
+          '#B45A46', // 赭石红
+          '#48453F', // 炭墨灰
+          '#5E8B82', // 松烟青
+          '#8C6D46', // 驼褐
+          '#6E5D7A', // 绛灰紫
+          '#5E9970', // 浅苔绿
+          '#6F6B63', // 暖石灰
         ]
 
         // 转换为数组并排序（按时长降序）
@@ -734,8 +903,8 @@ export const usePomodoroStore = create<PomodoroState>()(
       skipHydration: true,
       storage: createJSONStorage(() => ({
         getItem: key => accountUserId === null ? null : localStorage.getItem(key),
-        setItem: (key, value) => { if (accountUserId !== null) localStorage.setItem(key, value) },
-        removeItem: key => { if (accountUserId !== null) localStorage.removeItem(key) },
+        setItem: (key, value) => { if (accountUserId !== null && !syncingFromStorage) localStorage.setItem(key, value) },
+        removeItem: key => { if (accountUserId !== null && !syncingFromStorage) localStorage.removeItem(key) },
       })),
       partialize: (state) => ({
         isRunning: state.isRunning,
@@ -743,6 +912,9 @@ export const usePomodoroStore = create<PomodoroState>()(
         remainingTime: state.remainingTime,
         currentTask: state.currentTask,
         currentTaskId: state.currentTaskId,
+        currentStudySessionId: state.currentStudySessionId,
+        pendingCompletion: state.pendingCompletion,
+        soundEnabled: state.soundEnabled,
         duration: state.duration,
         timerMode: state.timerMode,
         currentBackendId: state.currentBackendId,
@@ -751,6 +923,7 @@ export const usePomodoroStore = create<PomodoroState>()(
         startedAt: state.startedAt,
         pausedAt: state.pausedAt,
         pausedTotalMs: state.pausedTotalMs,
+        needsOvertimeConfirm: state.needsOvertimeConfirm,
         backgroundImage: state.backgroundImage,
         records: state.records,
         migrated: state.migrated,

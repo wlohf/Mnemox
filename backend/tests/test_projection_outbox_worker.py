@@ -562,11 +562,7 @@ class ProjectionOutboxWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(payload["status"], "ok")
         self.assertNotIn("projection_outbox", payload)
-        self.assertFalse(payload["projection_outbox_worker"]["running"])
-        self.assertEqual(
-            set(payload["projection_outbox_worker"]),
-            {"enabled", "running"},
-        )
+        self.assertEqual(set(payload), {"status"})
 
     async def test_lifespan_stops_worker_before_database_close(self):
         events: list[str] = []
@@ -592,6 +588,7 @@ class ProjectionOutboxWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch.object(main, "init_db", new=AsyncMock()),
+            patch("app.database.async_session_maker", self.sessions),
             patch.object(main, "close_db", new=close_database),
             patch.object(main, "ensure_data_dirs"),
             patch.object(main.settings, "OUTBOX_WORKER_ENABLED", True, create=True),
@@ -618,14 +615,7 @@ class ProjectionOutboxWorkerTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 app.state.projection_outbox_worker = previous
 
-        self.assertEqual(
-            payload["projection_outbox_worker"],
-            {
-                "enabled": False,
-                "running": False,
-                "disabled_reason": "sqlite_single_consumer",
-            },
-        )
+        self.assertEqual(payload, {"status": "ok"})
 
     async def test_health_degrades_when_required_postgres_worker_is_not_running(self):
         with (
@@ -640,10 +630,7 @@ class ProjectionOutboxWorkerTests(unittest.IsolatedAsyncioTestCase):
                 app.state.projection_outbox_worker = previous
 
         self.assertEqual(payload["status"], "degraded")
-        self.assertEqual(
-            payload["projection_outbox_worker"],
-            {"enabled": True, "running": False},
-        )
+        self.assertEqual(set(payload), {"status"})
 
 
 if __name__ == "__main__":

@@ -1,9 +1,13 @@
+import { MasteryDelta } from '../../ui/MasteryDelta'
+import { getLocale } from '../../i18n'
 import { useEffect, useState, type CSSProperties } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, MoreHorizontal, RefreshCw, SlidersHorizontal, Undo2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, MoreHorizontal, RefreshCw, SlidersHorizontal, Undo2, Waypoints } from 'lucide-react'
 import { Badge, Button, Confirm, Dialog, Field, IconButton, Input, Menu, Notice, ProgressBar, Segmented, Skeleton, Slider, Textarea, toast } from '../../ui'
 import {
   addConceptAlias,
+  addConceptEvidence,
   applyConceptOverride,
   clearConceptOverride,
   deleteConcept,
@@ -14,6 +18,7 @@ import {
   recomputeConceptState,
   renameConcept,
   reviewConcept,
+  type AddConceptEvidenceResponse,
   type ConceptState,
   type ConceptSummary,
   type EvidenceCategory,
@@ -28,6 +33,30 @@ import s from './mastery.module.css'
 const PAGE = 8
 const RAMP = [1, 2, 3, 4, 5] as const
 
+type CoachPracticeKind = 'prerequisite_gap' | 'targeted_practice' | 'retrieval_practice'
+
+const COACH_PRACTICE: Record<CoachPracticeKind, { title: string; prompt: string; evidenceType: 'explanation' | 'application' | 'recall' }> = {
+  prerequisite_gap: {
+    title: '先把这个前置概念讲清楚',
+    prompt: '先别看资料，用自己的话解释它是什么、为什么有用，再写一个具体例子。',
+    evidenceType: 'explanation',
+  },
+  targeted_practice: {
+    title: '针对易错点做一次小练习',
+    prompt: '写下你最容易判断错的地方，再写正确规则，并给一个你能实际应用它的例子。',
+    evidenceType: 'application',
+  },
+  retrieval_practice: {
+    title: '先做一次无提示回忆',
+    prompt: '不要翻资料，写下你现在能回忆出的定义、关键步骤、边界条件或例子。',
+    evidenceType: 'recall',
+  },
+}
+
+function coachPracticeKind(value: string | null): CoachPracticeKind | null {
+  return value && value in COACH_PRACTICE ? value as CoachPracticeKind : null
+}
+
 export function ConceptDetail({
   concept,
   concepts,
@@ -41,18 +70,32 @@ export function ConceptDetail({
   onChanged: () => void
   onDeleted: () => void
 }) {
+  const en = getLocale() === 'en-US'
+  const [practiceResult, setPracticeResult] = useState<AddConceptEvidenceResponse | null>(null)
+  const [practiceAssessment, setPracticeAssessment] = useState('')
   const qc = useQueryClient()
+  const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const coachAttemptId = params.get('coach_attempt')?.trim() || null
+  const practiceKind = coachPracticeKind(params.get('practice'))
+  const coachConceptId = Number(params.get('coach_concept')) || null
+  const activeCoachPractice = coachAttemptId && practiceKind && coachConceptId === concept.id ? practiceKind : null
   const [category, setCategory] = useState<'all' | EvidenceCategory>('all')
   const [page, setPage] = useState(0)
   const [overrideOpen, setOverrideOpen] = useState(false)
   const [identity, setIdentity] = useState<'rename' | 'alias' | 'merge' | null>(null)
   const [removing, setRemoving] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [practiceBusy, setPracticeBusy] = useState(false)
+  const [practiceText, setPracticeText] = useState('')
 
   useEffect(() => {
     setCategory('all')
     setPage(0)
-  }, [concept.id])
+    setPracticeText('')
+  }, [concept.id, coachAttemptId, activeCoachPractice])
+
+  useEffect(() => { setPracticeResult(null) }, [concept.id])
 
   const stateKey = ['learner', 'state', concept.id] as const
   const state = useQuery({ queryKey: stateKey, queryFn: () => getConceptState(concept.id), retry: false })
@@ -77,6 +120,48 @@ export function ConceptDetail({
       toast.error(getApiErrorMessage(error, fail))
     } finally {
       setBusy(false)
+    }
+  }
+
+  const submitCoachPractice = async (score: number, label: string, minChars: number) => {
+    if (!coachAttemptId || !activeCoachPractice) return
+    const text = practiceText.trim()
+    if (text.length < minChars) {
+      toast.error(minChars > 0 ? `先写下至少 ${minChars} 个字，再判断自己掌握到什么程度。` : '请先完成这次回忆。')
+      return
+    }
+    setPracticeBusy(true)
+    try {
+      const spec = COACH_PRACTICE[activeCoachPractice]
+      const result = await addConceptEvidence(concept.id, {
+        evidence_type: spec.evidenceType,
+        score,
+        reliability: 0.6,
+        source_type: 'coach_practice',
+        source_id: coachAttemptId,
+        dedupe_key: `coach-practice:${coachAttemptId}`,
+        coach_action_attempt_id: coachAttemptId,
+        payload: {
+          response_text: text.slice(0, 2000),
+          self_assessment: label,
+          assessment_source: 'self_rated_structured_practice',
+          coach_task_type: activeCoachPractice,
+        },
+      })
+      setPracticeResult(result)
+      setPracticeAssessment(label)
+      refresh()
+      const next = new URLSearchParams(params)
+      next.delete('coach_attempt')
+      next.delete('coach_nudge')
+      next.delete('practice')
+      next.delete('coach_concept')
+      next.set('practice_done', '1')
+      setParams(next, { replace: true })
+    } catch (error) {
+      toast.error(getApiErrorMessage(error, '记录练习失败'))
+    } finally {
+      setPracticeBusy(false)
     }
   }
 
@@ -113,10 +198,13 @@ export function ConceptDetail({
               </Button>
             </>
           )}
+          <IconButton label="在知识图谱中查看" size="sm" onClick={() => navigate(`/graph?${new URLSearchParams({ concept: String(concept.id) })}`)}>
+            <Waypoints />
+          </IconButton>
           <Menu
             items={[
               { key: 'override', label: '手动修正掌握度', icon: <SlidersHorizontal />, onSelect: () => setOverrideOpen(true), disabled: !st },
-              { key: 'recompute', label: '按证据重新计算', icon: <RefreshCw />, onSelect: () => void run(() => recomputeConceptState(concept.id), '已重新计算', '重新计算失败') },
+              { key: 'recompute', label: '重新计算掌握情况', icon: <RefreshCw />, onSelect: () => void run(() => recomputeConceptState(concept.id), '已重新计算', '重新计算失败') },
               { key: 'sep', type: 'separator' },
               { key: 'rename', label: '改名', onSelect: () => setIdentity('rename') },
               { key: 'alias', label: '添加别名', onSelect: () => setIdentity('alias') },
@@ -133,14 +221,62 @@ export function ConceptDetail({
         </span>
       </header>
 
+      {coachAttemptId && activeCoachPractice && (
+        <section className={`${s.panel} ${s.practiceCard}`} aria-labelledby="coach-practice-title">
+          <div className={s.practiceHead}>
+            <div>
+              <span className={s.practiceEyebrow}>Coach 小练习</span>
+              <h3 id="coach-practice-title">{COACH_PRACTICE[activeCoachPractice].title}</h3>
+            </div>
+            <Badge tone="evidence">约 2 分钟</Badge>
+          </div>
+          <p className={s.practicePrompt}>{COACH_PRACTICE[activeCoachPractice].prompt}</p>
+          <Textarea
+            value={practiceText}
+            onChange={e => setPracticeText(e.target.value)}
+            placeholder={`写下你现在对「${concept.name}」的理解……`}
+            rows={5}
+            maxLength={2000}
+            disabled={practiceBusy}
+          />
+          <p className={s.practiceHint}>
+            这是你对本次作答的自评。掌握情况还需要后续练习和复习来验证。
+          </p>
+          <div className={s.practiceActions}>
+            <Button size="sm" variant="ghost" loading={practiceBusy} onClick={() => void submitCoachPractice(0.15, '基本没想起来', 2)}>
+              基本没想起来
+            </Button>
+            <Button size="sm" variant="secondary" disabled={practiceBusy} onClick={() => void submitCoachPractice(0.55, '想起一部分', 10)}>
+              想起一部分
+            </Button>
+            <Button size="sm" variant="primary" disabled={practiceBusy} onClick={() => void submitCoachPractice(0.9, '能独立讲清', 20)}>
+              能独立讲清
+            </Button>
+          </div>
+        </section>
+      )}
+
+      {practiceResult && <section className={`${s.panel} ${s.practiceCard}`} aria-label={en ? 'Practice result' : '练习结果'}>
+        <p data-feedback="result">{en ? `Saved: ${concept.name} · ${practiceAssessment}` : `记下了：${concept.name} · ${practiceAssessment}`}</p>
+        <div data-feedback="change">
+          <MasteryDelta label={en ? 'Estimated concept mastery' : '概念掌握估计'} scope="concept"
+            before={practiceResult.mastery_before} after={practiceResult.mastery_after}
+            modelVersion={practiceResult.mastery_model_version} reason={practiceResult.mastery_reason}
+            confidence={practiceResult.mastery_confidence} observedAt={practiceResult.mastery_observed_at}
+            source={en ? 'This self-rated practice' : '本次自评练习'}
+            fallback={en ? 'Practice saved. More practice and review will help check your mastery.' : '练习已记录，掌握情况待后续练习和复习验证。'} />
+        </div>
+        <div data-feedback="next"><Button onClick={() => navigate('/review')}>{en ? 'Go to review' : '去复习'}</Button></div>
+      </section>}
+
       {st?.manual_override?.active && (
         <Notice
           tone="ink"
           className={s.override}
           title="这是你手动设定的掌握度"
           actions={
-            <Button size="sm" variant="ghost" icon={<Undo2 />} loading={busy} onClick={() => void run(() => clearConceptOverride(concept.id, '在掌握度页撤销手动修正'), '已恢复按证据计算', '撤销失败')}>
-              改回按证据计算
+            <Button size="sm" variant="ghost" icon={<Undo2 />} loading={busy} onClick={() => void run(() => clearConceptOverride(concept.id, '在掌握度页撤销手动修正'), '已恢复根据学习记录估计', '撤销失败')}>
+              根据学习记录估计
             </Button>
           }
         >
@@ -234,13 +370,13 @@ export function ConceptDetail({
       <section className={`${s.panel} ${s.panelBody} ${s.block}`} style={{ paddingTop: '1rem' }} aria-labelledby="ev-title">
         <div className={s.blockTitle} style={{ alignItems: 'center' }}>
           <h3 id="ev-title" style={{ margin: 0, fontSize: 'inherit', fontWeight: 'inherit' }}>
-            证据
+            依据
           </h3>
           <span>{total} 条</span>
           <span style={{ marginLeft: 'auto' }}>
             <Segmented
               size="sm"
-              ariaLabel="证据类别"
+              ariaLabel="依据类别"
               value={category}
               onChange={v => {
                 setCategory(v)
@@ -262,7 +398,7 @@ export function ConceptDetail({
           </div>
         ) : total === 0 ? (
           <p className={s.basis} style={{ marginTop: 0 }}>
-            {category === 'all' ? '还没有证据。做一次回忆、练习或复习，就会记录在这里。' : `没有${CATEGORY_META[category as EvidenceCategory].label}。`}
+            {category === 'all' ? '还没有学习记录。做一次回忆、练习或复习，就会记录在这里。' : `没有${CATEGORY_META[category as EvidenceCategory].label}。`}
           </p>
         ) : (
           <>
@@ -304,7 +440,7 @@ export function ConceptDetail({
         state={st}
         onApply={async body => {
           await applyConceptOverride(concept.id, body)
-          toast.success('已按你的判断修正', { description: '证据仍然保留，随时可以改回按证据计算。' })
+          toast.success('已按你的判断修正', { description: '学习记录仍然保留，随时可以恢复自动估计。' })
           refresh()
         }}
       />
@@ -341,17 +477,19 @@ export function ConceptDetail({
 /* ============================================================================
    Manual override — the learner's judgement, recorded as evidence
    ========================================================================== */
-function OverrideDialog({
+export function OverrideDialog({
   open,
   onOpenChange,
   name,
   state,
+  initialMastery,
   onApply,
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
   name: string
-  state: ConceptState | undefined
+  state?: ConceptState
+  initialMastery?: number
   onApply: (body: { mastery_estimate: number; confidence?: number; forgetting_risk?: number; reason: string }) => Promise<void>
 }) {
   const [mastery, setMastery] = useState(50)
@@ -359,9 +497,9 @@ function OverrideDialog({
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (!open) return
-    setMastery(pct(state?.mastery_estimate))
+    setMastery(pct(state?.mastery_estimate ?? initialMastery))
     setReason('')
-  }, [open, state])
+  }, [open, state, initialMastery])
 
   const lvl = levelOf(mastery)
   return (
@@ -369,7 +507,7 @@ function OverrideDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={`修正「${name}」的掌握度`}
-      description="如果你比系统更清楚自己的水平，可以直接设定。这会作为一条“你的修正”记进证据里。"
+      description="如果你比系统更清楚自己的水平，可以直接设定。这会作为一次“你的修正”保留在学习记录里。"
       width={32}
       footer={
         <>
@@ -416,7 +554,13 @@ function OverrideDialog({
 /* ============================================================================
    Identity — rename / alias / merge
    ========================================================================== */
-function IdentityDialog({
+export interface ConceptIdentityOption {
+  id: number
+  name: string
+  review_status: 'pending' | 'confirmed' | 'rejected'
+}
+
+export function IdentityDialog({
   mode,
   onOpenChange,
   concept,
@@ -425,8 +569,8 @@ function IdentityDialog({
 }: {
   mode: 'rename' | 'alias' | 'merge' | null
   onOpenChange: (v: boolean) => void
-  concept: ConceptSummary
-  concepts: ConceptSummary[]
+  concept: ConceptIdentityOption
+  concepts: ConceptIdentityOption[]
   onDone: () => void
 }) {
   const [value, setValue] = useState('')
@@ -467,7 +611,7 @@ function IdentityDialog({
       title={mode ? titles[mode] : ''}
       description={
         mode === 'merge'
-          ? `把重复的概念并进「${concept.name}」，它的证据和关系都会转过来。`
+          ? `把重复的概念并进「${concept.name}」，它的学习记录和关联都会转过来。`
           : mode === 'alias'
             ? '别名能让同一个概念在不同资料里被认出来。'
             : undefined

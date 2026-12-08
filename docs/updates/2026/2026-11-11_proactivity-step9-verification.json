@@ -1,0 +1,180 @@
+{
+  "step": 9,
+  "base_commit": "2f87423",
+  "head_during_validation": "9bbc7a38e4a10a986b64d8e89590ef3875440f4e",
+  "backend": {
+    "database_url": "sqlite+aiosqlite:////tmp/mnemox-step9-20261111/final-owner-cascade.sqlite",
+    "steps": [
+      {
+        "name": "migrations",
+        "exit_code": 0,
+        "seconds": 1.35
+      },
+      {
+        "name": "backend-full",
+        "exit_code": 0,
+        "seconds": 800.85
+      }
+    ],
+    "pid": 3130804,
+    "current": "completed",
+    "summary": "1834 passed, 56 skipped, 167 warnings, 223 subtests passed in 787.15s (0:13:07)",
+    "counts": {
+      "passed": 1834,
+      "skipped": 56,
+      "subtests passed": 223
+    }
+  },
+  "frontend": {
+    "steps": [
+      {
+        "name": "build",
+        "exit_code": 0,
+        "seconds": 9.84
+      },
+      {
+        "name": "lint",
+        "exit_code": 0,
+        "seconds": 3.31
+      },
+      {
+        "name": "i18n",
+        "exit_code": 0,
+        "seconds": 0.75
+      },
+      {
+        "name": "vitest",
+        "exit_code": 0,
+        "seconds": 74.67
+      }
+    ],
+    "current": "completed",
+    "files": 102,
+    "tests": 612
+  },
+  "source_manifest_files": 1066,
+  "source_changes_during_validation": [],
+  "changed_source_sha256": {
+    "backend/alembic/versions/20261111_66_coach_proactivity.py": "ce97257370c6db87170bf1fa0391ea501962867cb9ebfc7f66a10c3b0e78461a",
+    "backend/app/models/coach.py": "60bf42230d165322149fce3ca58a5849350dafb4a009bdcd2424270b095d7d7c",
+    "backend/app/routers/coach.py": "9e9ce5adeb75cf83aa9fbb6d0b97047e780a27d7786ce1dd1efdd1dad4a7108b",
+    "backend/app/services/agent_runtime_worker.py": "c4032fe553f908aa697d7b4909f3f9b8bc9f28ca123c8fb450f48a1ba8879b45",
+    "backend/app/services/coach_action_service.py": "1ab290c174ec4a7fe33ac331fedc58bb28c9ca0e11e26c5750eedd3b4c171b13",
+    "backend/app/services/coach_policy_engine.py": "81d487f8b59d1e2d9fa61033d676191ab4b82328450d5c6dc80a6bd543ff9695",
+    "backend/app/services/coach_preference_service.py": "ae2cf6e5dcf6c48cdc381ad90aa9df621a38c05bdf45133a13f02ef493d8989d",
+    "backend/app/services/coach_proactivity_service.py": "d3798fae298a4659fd2514f102b9b64d97afd96152b8b8bc239e3f4273a936e9",
+    "backend/app/services/coach_runtime_service.py": "4692721d949f4e8374cefe3276a38375faa4c95dc93bcc772ebe7f4b60c62547",
+    "backend/tests/test_coach_kernel.py": "7b70364f39d23fd0d6cdf1d040bace92880fead77051b66d669983eb1e16c709",
+    "backend/tests/test_coach_proactivity.py": "6a1985bd60ccba6b8905e1b3bd07b14a57f5c2365b731b5682d06ec7c4065831",
+    "frontend/src/app/shell/AppShell.tsx": "5074f40644f26f65632bfa58f861148611d20197848df68058607a7ca9e352d9",
+    "frontend/src/app/shell/globalBehaviours.ts": "0a6828a0d3784f3eca6ac4a608072d3e74919fd9443ec0dfb2760af593d681bf",
+    "frontend/src/app/shell/quietNotifications.test.tsx": "0361ab9cf57f46d898fbc75633c28fee49a3f45e289fcc495fa1b1941c836951",
+    "frontend/src/features/coach/CoachPersona.test.tsx": "a771e2f4474c3d3ad4431764403f8b30fd79b015a95c8ca25745840c9b940d6e",
+    "frontend/src/features/onboarding/OnboardingDialog.test.tsx": "fa70f02ad4009a2568b788b4e983ddbd4acf08e0ca6676ad9ebd3a502eeac3a5",
+    "frontend/src/features/onboarding/OnboardingDialog.tsx": "f4e712ef5267de4848aa22772f5aece4f279c1bb49c72d4e026f621bbcfd7038",
+    "frontend/src/features/settings/sections/CoachSection.test.tsx": "6e0e0cc7b5a9f81b8bc3522e1ddb757e7a3b5c6003e23a985019426b55159e34",
+    "frontend/src/features/settings/sections/CoachSection.tsx": "1a7fbabaf299b14b3f5ec21201774a0bfed31549b1e5b503a014544cfd573531",
+    "frontend/src/i18n/en-US.json": "7b33194f6fd86d3215d77a973bcc7a35572c19bf1db52c6dd2df2a897bc9742e",
+    "frontend/src/services/coachApi.ts": "3ecc3560c9fe3a765801a69edd81b600c436f3c59bcc882940da6c966383f01f"
+  },
+  "logs": {
+    "migrations.log": {
+      "path": "/tmp/mnemox-step9-20261111/migrations.log",
+      "sha256": "c44a563f86adc26cf3168135de1e6478c3b8b53c0ad09efaf2c545679bb674dc"
+    },
+    "backend-full.log": {
+      "path": "/tmp/mnemox-step9-20261111/backend-full.log",
+      "sha256": "865d1ceba046cc045d404a9ddbbce2cafd8fd43add507b2e7dbf6bb006167e3a"
+    },
+    "frontend-build.log": {
+      "path": "/tmp/mnemox-step9-20261111/frontend-build.log",
+      "sha256": "42e6a7ebd7dc7b6637d923a33c8a12330abcf331e24088060fd624378d5401a0"
+    },
+    "frontend-lint.log": {
+      "path": "/tmp/mnemox-step9-20261111/frontend-lint.log",
+      "sha256": "dd0ce76ac00d658bc571c48800bc120996a2b62e6e280e24cf967824af3fb4b8"
+    },
+    "frontend-i18n.log": {
+      "path": "/tmp/mnemox-step9-20261111/frontend-i18n.log",
+      "sha256": "cb5824023cd8ed7bd02fd69b981e237687492488aca5a20fef0adfb87a554e00"
+    },
+    "frontend-vitest.log": {
+      "path": "/tmp/mnemox-step9-20261111/frontend-vitest.log",
+      "sha256": "e9a80ae3b604c3f458e35e41259ec17aded6fc3fb83d849f158a013ecdf3f840"
+    }
+  },
+  "scope": {
+    "P1": true,
+    "P3": true,
+    "P5": true,
+    "P2_P4": false,
+    "push": false,
+    "deployment": false,
+    "production_database": false
+  },
+  "notes": [
+    "Earlier superseded backend runs are retained, and are not counted as final passes.",
+    "PostgreSQL live migration rehearsal is not part of this isolated SQLite validation."
+  ],
+  "synthetic_browser": {
+    "results": [
+      {
+        "width": 1440,
+        "locale": "zh-CN",
+        "theme": "light",
+        "keyboard": true,
+        "page": 1440,
+        "viewport": 1440,
+        "fieldset": {
+          "width": 654,
+          "scroll": 654
+        },
+        "dialogWidth": 928,
+        "text": "安静\n中等\n积极\n\n每天最多 3 条 · 中午 12:30、学习前、晚上 21:30\n\n学习前（默认 19:00）\n\n没有值得说的事时，一条都不会发。\n\n用 AI 判断该不该提醒\n还没有连接模型，目前只用固定规则。\n\n关掉后只用固定规则和模板，不花钱。\n\n去连接 AI 模型\n\n今天已提醒 1 / 3 次 · 下次查看 19:05"
+      },
+      {
+        "width": 390,
+        "locale": "zh-CN",
+        "theme": "light",
+        "keyboard": true,
+        "page": 390,
+        "viewport": 390,
+        "fieldset": {
+          "width": 332,
+          "scroll": 332
+        },
+        "dialogWidth": 366,
+        "text": "安静\n中等\n积极\n\n每天最多 3 条 · 中午 12:30、学习前、晚上 21:30\n\n学习前（默认 19:00）\n\n没有值得说的事时，一条都不会发。\n\n用 AI 判断该不该提醒\n还没有连接模型，目前只用固定规则。\n\n关掉后只用固定规则和模板，不花钱。\n\n去连接 AI 模型\n\n今天已提醒 1 / 3 次 · 下次查看 19:05"
+      },
+      {
+        "width": 1440,
+        "locale": "en-US",
+        "theme": "dark",
+        "keyboard": true,
+        "page": 1440,
+        "viewport": 1440,
+        "fieldset": {
+          "width": 654,
+          "scroll": 654
+        },
+        "dialogWidth": 928,
+        "text": "Quiet\nMedium\nActive\n\nUp to 3 suggestions a day · 12:30, before study, and 21:30\n\nBefore study (default 19:00)\n\nWhen there is nothing useful to say, no suggestions are sent.\n\nUse AI to decide whether to remind me\nNo model connected; using fixed rules for now.\n\nWhen off, only fixed rules and templates are used, with no model cost.\n\nConnect an AI model\n\nToday: 1 / 3 suggestions · Next check: 19:05"
+      },
+      {
+        "width": 390,
+        "locale": "en-US",
+        "theme": "dark",
+        "keyboard": true,
+        "page": 390,
+        "viewport": 390,
+        "fieldset": {
+          "width": 332,
+          "scroll": 332
+        },
+        "dialogWidth": 366,
+        "text": "Quiet\nMedium\nActive\n\nUp to 3 suggestions a day · 12:30, before study, and 21:30\n\nBefore study (default 19:00)\n\nWhen there is nothing useful to say, no suggestions are sent.\n\nUse AI to decide whether to remind me\nNo model connected; using fixed rules for now.\n\nWhen off, only fixed rules and templates are used, with no model cost.\n\nConnect an AI model\n\nToday: 1 / 3 suggestions · Next check: 19:05"
+      }
+    ],
+    "errors": []
+  }
+}

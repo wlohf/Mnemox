@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -7,6 +7,7 @@ import {
   CalendarPlus,
   Check,
   CheckCheck,
+  ChevronDown,
   CircleCheck,
   CloudOff,
   Flag,
@@ -23,7 +24,7 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react'
-import { Button, Confirm, Empty, IconButton, Menu, ProgressRing, Segmented, Skeleton, toast, type MenuEntry } from '../../ui'
+import { Button, Confirm, Empty, IconButton, Menu, ProgressRing, Segmented, Skeleton, prefersReducedMotion, toast, useFocusPulse, type MenuEntry } from '../../ui'
 import { useOfflineGoals, type OfflineGoalItem } from '../../hooks/useOfflineGoals'
 import { useOfflineGoalTasks, type OfflineGoalTaskItem } from '../../hooks/useOfflineGoalTasks'
 import {
@@ -35,10 +36,13 @@ import {
 import { generateNextWeekGoalTasks } from '../../services/goalApi'
 import { getApiErrorMessage } from '../../services/apiClient'
 import { syncEngine } from '../../sync/SyncEngine'
+import { adoptServerTask } from '../../sync/adoptServerTask'
 import { useSyncStatus } from '../../sync/useSyncStatus'
 import { usePageChrome } from '../../app/shell/shellStore'
 import { qk } from '../../app/queryClient'
-import { EvalDialog, GoalDialog, PlanDialog, TaskDialog } from './GoalDialogs'
+import { GoalDialog, PlanDialog, TaskDialog } from './GoalDialogs'
+import { EvalDialog } from '../learning/EvalDialog'
+import { PlanProposalSheet } from '../learning/PlanProposalSheet'
 import {
   buildTaskTree,
   deadlineLabel,
@@ -56,6 +60,7 @@ type Filter = 'all' | 'active' | 'completed' | 'paused'
 const STATUS_LABEL: Record<string, string> = { active: '进行中', completed: '已完成', paused: '已暂停' }
 
 const invalidateToday = (qc: ReturnType<typeof useQueryClient>) => {
+  void qc.invalidateQueries({ queryKey: ['day-progress'] })
   void qc.invalidateQueries({ queryKey: ['goals'] })
   void qc.invalidateQueries({ queryKey: qk.dashboard })
   void qc.invalidateQueries({ queryKey: ['agent', 'goal-context'] })
@@ -71,6 +76,7 @@ export function GoalsPage() {
   const [goalDialog, setGoalDialog] = useState<{ goal: OfflineGoalItem | null } | null>(null)
   const [taskDialog, setTaskDialog] = useState<{ mode: 'task' | 'milestone'; task?: OfflineGoalTaskItem; parentId?: number | null } | null>(null)
   const [planOpen, setPlanOpen] = useState(false)
+  const [planProposalId, setPlanProposalId] = useState<number | null>(null)
   const [evalTask, setEvalTask] = useState<OfflineGoalTaskItem | null>(null)
   const [removingGoal, setRemovingGoal] = useState<OfflineGoalItem | null>(null)
   const [removingTask, setRemovingTask] = useState<OfflineGoalTaskItem | null>(null)
@@ -127,7 +133,7 @@ export function GoalsPage() {
 
   // Selection lives in the URL (?goal=<localId>) so it survives reloads and links.
   const selectedId = params.get('goal')
-  const selected = goals.find(g => g._localId === selectedId) ?? goals[0] ?? null
+  const selected = goals.find(g => g._localId === selectedId || (g._serverId != null && String(g._serverId) === selectedId)) ?? goals[0] ?? null
   const select = (g: OfflineGoalItem) => {
     const next = new URLSearchParams(params)
     next.set('goal', g._localId)
@@ -164,7 +170,7 @@ export function GoalsPage() {
 
   const toggleDone = (t: OfflineGoalTaskItem) => {
     if (t.status === 'completed') void setStatus(t, 'pending')
-    else if (t.task_type === 'milestone') void setStatus(t, 'completed')
+    else if (t.task_type === 'milestone' || t.task_type === 'review') void setStatus(t, 'completed')
     else setEvalTask(t)
   }
 
@@ -177,7 +183,13 @@ export function GoalsPage() {
     try {
       const session = await startStudySession(t._serverId)
       if (!session) throw new Error('开始学习失败')
-      if (t.status === 'pending') await updateGoalTask(t._localId, { status: 'in_progress' })
+      // POST /start already transitions pending->in_progress on the server.
+      // Do not enqueue a second local update with an obsolete If-Match.
+      if (session.task) {
+        if (!await adoptServerTask(session.task)) void syncEngine.syncAll()
+      } else {
+        void syncEngine.syncAll()
+      }
       await sessions.refetch()
       toast.info('学习计时开始', { description: '结束时记得写下这次的产出。' })
     } catch (error) {
@@ -345,7 +357,17 @@ export function GoalsPage() {
         open={planOpen}
         onOpenChange={setPlanOpen}
         goal={selected}
+        onProposal={setPlanProposalId}
         onDone={() => {
+          void syncEngine.syncAll()
+          invalidateToday(qc)
+        }}
+      />
+      <PlanProposalSheet
+        key={planProposalId ?? 'none'}
+        proposalId={planProposalId}
+        onClose={() => setPlanProposalId(null)}
+        onConfirmed={() => {
           void syncEngine.syncAll()
           invalidateToday(qc)
         }}
@@ -355,12 +377,8 @@ export function GoalsPage() {
         open={Boolean(evalTask)}
         onOpenChange={v => !v && setEvalTask(null)}
         task={evalTask}
-        onEvaluated={async (_r, passed) => {
-          if (!evalTask) return
-          await updateGoalTask(evalTask._localId, {
-            status: passed ? 'completed' : 'in_progress',
-            completed_at: passed ? new Date().toISOString() : null,
-          })
+        onEvaluated={async () => {
+          // EvalDialog adopts the authoritative server state itself.
           invalidateToday(qc)
         }}
         onSkip={async () => {
@@ -477,6 +495,11 @@ function GoalRail({
               <li key={g._localId}>
                 <button
                   type="button"
+                  ref={el => {
+                    if (current && el && typeof window !== 'undefined' && window.innerWidth <= 820) {
+                      el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+                    }
+                  }}
                   className={s.goalRow}
                   aria-current={current || undefined}
                   data-status={g.status}
@@ -565,11 +588,25 @@ function GoalDocument({
   generating: boolean
 }) {
   const navigate = useNavigate()
+  const docRef = useRef<HTMLElement | null>(null)
+  const pulse = useFocusPulse()
   const progress = progressOf(tasks)
   const due = goal.status === 'active' ? deadlineLabel(goal.deadline) : null
   const ordered = useMemo(() => flattenTree(tree).filter(t => t.task_type !== 'milestone'), [tree])
   const next = ordered.find(t => t.status !== 'completed')
   const overdue = ordered.filter(t => t.status !== 'completed' && dueLabel(t.planned_date)?.tone === 'overdue').length
+
+  const focusTask = useCallback(
+    (localId: string) => {
+      const root = docRef.current
+      if (!root) return
+      const target = root.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(localId)}"]`)
+      if (!target) return
+      target.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+      pulse(target)
+    },
+    [pulse],
+  )
   const milestones = tree.filter(n => n.task.task_type === 'milestone')
   const loose = tree.filter(n => n.task.task_type !== 'milestone')
 
@@ -593,7 +630,7 @@ function GoalDocument({
   const rowProps = { sessionByTask, busyTask, ...h }
 
   return (
-    <article className={s.doc} aria-labelledby="goal-title">
+    <article ref={docRef} className={s.doc} aria-labelledby="goal-title">
       <div className={s.docMeta}>
         <span>
           <Target aria-hidden />
@@ -626,15 +663,18 @@ function GoalDocument({
       {progress.total > 0 && (
         <div className={s.progress}>
           {ordered.length > 0 && ordered.length <= 48 ? (
-            <div className={s.ticks} role="img" aria-label={`已完成 ${progress.done} / ${progress.total}`}>
+            <div className={s.ticks} role="group" aria-label={`已完成 ${progress.done} / ${progress.total}`}>
               {ordered.map((t, i) => (
-                <span
+                <button
                   key={t._localId}
+                  type="button"
                   className={s.tick}
                   data-status={t.status}
                   data-overdue={(t.status !== 'completed' && dueLabel(t.planned_date)?.tone === 'overdue') || undefined}
                   style={{ '--i': i } as CSSProperties}
                   title={t.title}
+                  aria-label={t.title}
+                  onClick={() => focusTask(t._localId)}
                 />
               ))}
             </div>
@@ -649,9 +689,10 @@ function GoalDocument({
             </span>
             {overdue > 0 && <span style={{ color: 'var(--mx-warning)' }}>{overdue} 项已逾期</span>}
             {next && goal.status === 'active' && (
-              <span className={s.nextUp}>
-                下一项 <span>{next.title}</span>
-              </span>
+              <button type="button" className={s.nextUp} onClick={() => focusTask(next._localId)}>
+                <span className={s.nextUpTag}>下一项</span>
+                <span className={s.nextUpTitle}>{next.title}</span>
+              </button>
             )}
           </div>
         </div>
@@ -725,8 +766,14 @@ function GoalDocument({
         </div>
       ) : (
         <div className={s.outline}>
-          {milestones.map(node => (
-            <Milestone key={node.task._localId} node={node} {...rowProps} />
+          {milestones.map((node, idx) => (
+            <Milestone
+              key={node.task._localId}
+              node={node}
+              index={idx + 1}
+              isLast={idx === milestones.length - 1 && loose.length === 0}
+              {...rowProps}
+            />
           ))}
           {loose.length > 0 && (
             <section aria-label="其他任务">
@@ -752,66 +799,100 @@ type RowProps = Pick<
   busyTask: Record<string, boolean>
 }
 
-function Milestone({ node, ...rp }: RowProps & { node: TaskNode }) {
+function Milestone({ node, index, isLast, ...rp }: RowProps & { node: TaskNode; index: number; isLast: boolean }) {
   const m = node.task
   const all = flattenTree(node.children)
   const p = progressOf(all)
   const due = dueLabel(m.planned_date, undefined, m.status === 'completed')
   const done = m.status === 'completed' || (p.total > 0 && p.done === p.total)
+  const [open, setOpen] = useState(true)
   return (
-    <section className={s.milestone} data-status={done ? 'completed' : m.status} aria-label={`里程碑：${m.title}`}>
-      <div className={s.msHead}>
-        {done ? <CircleCheck className={s.msIcon} aria-hidden /> : <Flag className={s.msIcon} aria-hidden />}
-        <h2 className={s.msTitle} title={m.title}>
-          {m.title}
-        </h2>
-        {p.total > 0 && (
-          <span className={s.msCount}>
-            {p.done}/{p.total}
-          </span>
-        )}
-        {due && (
-          <span className={s.msDue} data-tone={due.tone}>
-            {due.text}
-          </span>
-        )}
-        <span className={s.msActions}>
-          <IconButton label="在这个里程碑下添加任务" size="sm" disabled={m._serverId == null} onClick={() => rp.onAddTask(m._serverId)}>
-            <Plus />
-          </IconButton>
-          <Menu
-            items={[
-              { key: 'edit', label: '编辑里程碑', icon: <Pencil />, onSelect: () => rp.onEditTask(m) },
-              m.status === 'completed'
-                ? { key: 'undo', label: '标记为未完成', icon: <Undo2 />, onSelect: () => rp.onToggleDone(m) }
-                : { key: 'done', label: '标记里程碑完成', icon: <CheckCheck />, onSelect: () => rp.onToggleDone(m) },
-              { key: 'sep', type: 'separator' },
-              { key: 'delete', label: '删除', icon: <Trash2 />, tone: 'danger', onSelect: () => rp.onDeleteTask(m) },
-            ]}
-            trigger={
-              <IconButton label="里程碑操作" size="sm">
-                <MoreHorizontal />
-              </IconButton>
-            }
-          />
-        </span>
+    <section
+      className={s.milestone}
+      data-status={done ? 'completed' : m.status}
+      data-open={open ? 'true' : 'false'}
+      data-last={isLast ? 'true' : undefined}
+      aria-label={`里程碑：${m.title}`}
+    >
+      <div className={s.msRail} aria-hidden>
+        <span className={s.msNode}>{done ? <CircleCheck /> : index}</span>
+        {!isLast && <span className={s.msLine} />}
       </div>
-      {node.children.length === 0 ? (
-        <p className={s.msEmpty}>
-          这个阶段还没有任务。
-          {m._serverId != null && (
-            <button type="button" className={s.inlineLink} onClick={() => rp.onAddTask(m._serverId)}>
-              加一个
-            </button>
+      <div className={s.msMain}>
+        <div className={s.msHead}>
+          <button
+            type="button"
+            className={s.msToggle}
+            aria-expanded={open}
+            onClick={() => setOpen(v => !v)}
+          >
+            <ChevronDown className={s.msChev} aria-hidden />
+            <h2 className={s.msTitle} title={m.title}>
+              {m.title}
+            </h2>
+          </button>
+          {p.total > 0 && (
+            <span className={s.msProgress}>
+              <span className={s.msMiniBar} aria-hidden>
+                <i style={{ transform: `scaleX(${p.ratio})` }} />
+              </span>
+              <span className={s.msCount}>
+                {p.done}/{p.total}
+              </span>
+            </span>
           )}
-        </p>
-      ) : (
-        <ul className={s.taskList}>
-          {node.children.map(child => (
-            <TaskItem key={child.task._localId} node={child} {...rp} />
-          ))}
-        </ul>
-      )}
+          {due && (
+            <span className={s.msDue} data-tone={due.tone}>
+              {due.text}
+            </span>
+          )}
+          <span className={s.msActions}>
+            <IconButton label="在这个里程碑下添加任务" size="sm" disabled={m._serverId == null} onClick={() => rp.onAddTask(m._serverId)}>
+              <Plus />
+            </IconButton>
+            <Menu
+              items={[
+                { key: 'edit', label: '编辑里程碑', icon: <Pencil />, onSelect: () => rp.onEditTask(m) },
+                m.status === 'completed'
+                  ? { key: 'undo', label: '标记为未完成', icon: <Undo2 />, onSelect: () => rp.onToggleDone(m) }
+                  : { key: 'done', label: '标记里程碑完成', icon: <CheckCheck />, onSelect: () => rp.onToggleDone(m) },
+                { key: 'sep', type: 'separator' },
+                { key: 'delete', label: '删除', icon: <Trash2 />, tone: 'danger', onSelect: () => rp.onDeleteTask(m) },
+              ]}
+              trigger={
+                <IconButton label="里程碑操作" size="sm">
+                  <MoreHorizontal />
+                </IconButton>
+              }
+            />
+          </span>
+        </div>
+        <div
+          className={s.msBody}
+          ref={el => {
+            if (el) (el as HTMLElement & { inert: boolean }).inert = !open
+          }}
+        >
+          <div className={s.msBodyInner}>
+            {node.children.length === 0 ? (
+              <p className={s.msEmpty}>
+                这个阶段还没有任务。
+                {m._serverId != null && (
+                  <button type="button" className={s.inlineLink} onClick={() => rp.onAddTask(m._serverId)}>
+                    加一个
+                  </button>
+                )}
+              </p>
+            ) : (
+              <ul className={s.taskList}>
+                {node.children.map(child => (
+                  <TaskItem key={child.task._localId} node={child} {...rp} />
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </div>
     </section>
   )
 }
@@ -824,8 +905,11 @@ function TaskItem({ node, sessionByTask, busyTask, ...h }: RowProps & { node: Ta
   const due = dueLabel(t.planned_date, undefined, done)
   const busy = busyTask[t._localId]
   const isMilestone = t.task_type === 'milestone'
+  const navigate = useNavigate()
 
   const menu: MenuEntry[] = [
+    ...(t._serverId && !isMilestone ? [{ key: 'exercise', label: '练习与复测', icon: <BookOpen />,
+      onSelect: () => navigate('/practice/' + t._serverId) } as MenuEntry] : []),
     ...(!done && t.status !== 'in_progress' ? [{ key: 'start', label: '标记为进行中', icon: <Play />, onSelect: () => h.onStartTask(t) } as MenuEntry] : []),
     ...(t._serverId != null && !isMilestone ? [{ key: 'sub', label: '添加子任务', icon: <Plus />, onSelect: () => h.onAddTask(t._serverId) } as MenuEntry] : []),
     { key: 'edit', label: '编辑', icon: <Pencil />, onSelect: () => h.onEditTask(t) },
@@ -834,7 +918,7 @@ function TaskItem({ node, sessionByTask, busyTask, ...h }: RowProps & { node: Ta
   ]
 
   return (
-    <li className={s.task} data-status={t.status} data-session={session ? true : undefined}>
+    <li className={s.task} data-task-id={t._localId} data-status={t.status} data-session={session ? true : undefined}>
       <div className={s.taskRow}>
         <button
           type="button"

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { tr } from '../i18n'
 import {
   BookOpenCheck,
   Brain,
@@ -10,22 +11,37 @@ import {
   Grid3x3,
   Layers,
   Library,
+  Lightbulb,
   MessageSquareText,
+  Route,
+  NotebookPen,
   Sunrise,
   Target,
   Timer,
+  Waypoints,
 } from 'lucide-react'
 
 /*
- * Navigation model. The information architecture groups the product by what
- * the learner is doing, not by feature list:
- *   今天 / 教练对话            — where the day starts
- *   学习  复习 · 错题 · 笔记 · 资料 · 卡片
- *   规划  计划 · 目标 · 专注
- *   洞察  掌握度 · 学习报告 · 长期记忆
- * Every legacy route the backend deep-links to (/review, /goals, /pomodoro …)
- * stays a first-class path.
+ * Navigation model: primary shortcuts for daily work plus topic hubs.
+ *   今天 · 教练对话 · 番茄钟               — direct everyday actions
+ *   复习  到期复习 · 错题本 · 记忆卡
+ *   资料  资料库 · 笔记
+ *   计划  学习计划 · 目标
+ *   洞察  学习报告 · 掌握度 · 知识图谱 · 长期记忆
+ * Each hub is a set of tabs over the existing pages, so every route the
+ * backend deep-links to (/review, /goals, /pomodoro …) keeps working as is.
  */
+
+export type BadgeKey = 'reviewDue' | 'memoryPending'
+
+export interface HubTab {
+  path: string
+  label: string
+  icon: ReactNode
+  /** extra path prefixes that belong to this tab */
+  match?: string[]
+  keywords?: string
+}
 
 export interface NavEntry {
   key: string
@@ -34,61 +50,71 @@ export interface NavEntry {
   icon: ReactNode
   /** extra path prefixes that should mark this entry active */
   match?: string[]
-  badgeKey?: 'reviewDue' | 'wrongDue' | 'memoryPending'
+  badgeKey?: BadgeKey
+  /** pages grouped under this entry, shown as tabs in the top bar */
+  tabs?: HubTab[]
+  /** hidden from the sidebar until the learner has something to look at */
+  needsData?: boolean
 }
 
-export interface NavGroup {
-  key: string
-  label: string
-  items: NavEntry[]
-}
-
+// Getters keep labels live without rebuilding these shared arrays. Explicit tr
+// calls also prevent the build-time transform from freezing labels at import.
 export const PRIMARY_NAV: NavEntry[] = [
-  { key: 'today', path: '/today', label: '今天', icon: <Sunrise />, match: ['/dashboard', '/agent', '/intervention'] },
-  { key: 'coach', path: '/', label: '教练对话', icon: <MessageSquareText />, match: ['/conversations'] },
+  { key: 'today', path: '/today', get label() { return tr('今天') }, icon: <Sunrise />, match: ['/dashboard', '/agent', '/intervention'] },
+  { key: 'roadmap', path: '/roadmap', get label() { return tr('学习路线') }, icon: <Route />, match: ['/progress'] },
+  { key: 'coach', path: '/', get label() { return tr('教练对话') }, icon: <MessageSquareText />, match: ['/conversations'] },
+  { key: 'focus', path: '/pomodoro', get label() { return tr('番茄钟') }, icon: <Timer /> },
 ]
 
-export const NAV_GROUPS: NavGroup[] = [
+export const HUB_NAV: NavEntry[] = [
   {
-    key: 'study',
-    label: '学习',
-    items: [
-      { key: 'review', path: '/review', label: '复习', icon: <BookOpenCheck />, badgeKey: 'reviewDue' },
-      { key: 'wrong', path: '/wrong-questions', label: '错题本', icon: <CircleX />, badgeKey: 'wrongDue' },
-      { key: 'notes', path: '/notes', label: '笔记', icon: <FileText /> },
-      { key: 'materials', path: '/materials', label: '资料库', icon: <Library /> },
-      { key: 'anki', path: '/anki', label: '记忆卡', icon: <Layers /> },
+    key: 'review', path: '/review', get label() { return tr('复习') }, icon: <BookOpenCheck />, badgeKey: 'reviewDue',
+    tabs: [
+      { path: '/review', get label() { return tr('到期复习') }, icon: <BookOpenCheck />, keywords: 'review 复习 回忆' },
+      { path: '/wrong-questions', get label() { return tr('错题本') }, icon: <CircleX />, keywords: 'wrong 错题' },
+      { path: '/anki', get label() { return tr('记忆卡') }, icon: <Layers />, keywords: 'anki card 卡片' },
     ],
   },
   {
-    key: 'plan',
-    label: '规划',
-    items: [
-      { key: 'plans', path: '/plans', label: '学习计划', icon: <CalendarRange /> },
-      { key: 'goals', path: '/goals', label: '目标', icon: <Target /> },
-      { key: 'focus', path: '/pomodoro', label: '专注', icon: <Timer /> },
+    key: 'library', path: '/materials', get label() { return tr('资料') }, icon: <Library />,
+    tabs: [
+      { path: '/materials', get label() { return tr('资料库') }, icon: <Library />, keywords: 'material pdf 资料 上传' },
+      { path: '/notes', get label() { return tr('笔记') }, icon: <FileText />, keywords: 'note 笔记 obsidian' },
     ],
   },
   {
-    key: 'insight',
-    label: '洞察',
-    items: [
-      { key: 'mastery', path: '/mastery', label: '掌握度', icon: <Grid3x3 />, match: ['/progress', '/knowledge-lab'] },
-      { key: 'report', path: '/eda', label: '学习报告', icon: <ChartNoAxesColumn />, match: ['/profile'] },
-      { key: 'memory', path: '/memory', label: '长期记忆', icon: <Brain />, badgeKey: 'memoryPending' },
+    key: 'plan', path: '/plans', get label() { return tr('计划') }, icon: <CalendarRange />,
+    tabs: [
+      { path: '/plans', get label() { return tr('学习计划') }, icon: <CalendarRange />, keywords: 'plan 计划 日程' },
+      { path: '/goals', get label() { return tr('目标') }, icon: <Target />, keywords: 'goal 目标 任务' },
+    ],
+  },
+  {
+    key: 'insight', path: '/eda', get label() { return tr('洞察') }, icon: <Lightbulb />, badgeKey: 'memoryPending',
+    tabs: [
+      { path: '/eda', get label() { return tr('学习报告') }, icon: <ChartNoAxesColumn />, match: ['/profile'], keywords: 'report 报告 画像' },
+      { path: '/graph', get label() { return tr('知识星图') }, icon: <Waypoints />, match: ['/mastery', '/knowledge-lab'], keywords: 'graph mastery 图谱 掌握 关系 概念' },
+      { path: '/memory', get label() { return tr('长期记忆') }, icon: <Brain />, keywords: 'memory 记忆 确认' },
     ],
   },
 ]
 
-export const ALL_NAV: NavEntry[] = [...PRIMARY_NAV, ...NAV_GROUPS.flatMap(g => g.items)]
+/** The sidebar shows these, in order. */
+export const ALL_NAV: NavEntry[] = [...PRIMARY_NAV, ...HUB_NAV]
+
+/** Every page the command palette can jump to: the primary entries plus each hub's tabs. */
+export const PAGE_DESTINATIONS: Array<{ path: string; label: string; icon: ReactNode; keywords?: string }> = [
+  ...PRIMARY_NAV,
+  ...HUB_NAV.flatMap(hub => hub.tabs ?? []),
+]
 
 /** Secondary destinations reachable from pages and the command palette. */
 export const EXTRA_DESTINATIONS: Array<{ path: string; label: string; icon: ReactNode; keywords?: string }> = [
-  { path: '/agent', label: '教练工作台', icon: <Compass />, keywords: 'agent 自主 建议 kernel' },
-  { path: '/eda#profile', label: '学习画像', icon: <ChartNoAxesColumn />, keywords: 'profile 画像 能力 薄弱' },
-  { path: '/eda?tab=intervention', label: '今天的状态检查', icon: <ChartNoAxesColumn />, keywords: 'intervention 干预 提醒 风险' },
-  { path: '/progress', label: '进度引擎', icon: <Grid3x3 />, keywords: 'progress 进度' },
-  { path: '/knowledge-lab', label: 'Knowledge Lab', icon: <Library />, keywords: 'claim 知识 图谱 lab' },
+  { path: '/roadmap?tab=materials', get label() { return tr('资料掌握谱') }, icon: <Grid3x3 />, keywords: 'mastery 掌握 章节 热图' },
+  { path: '/agent', get label() { return tr('教练工作台') }, icon: <Compass />, keywords: 'agent 自主 建议 kernel' },
+  { path: '/eda#profile', get label() { return tr('学习画像') }, icon: <ChartNoAxesColumn />, keywords: 'profile 画像 能力 薄弱' },
+  { path: '/eda?tab=intervention', get label() { return tr('今天的状态检查') }, icon: <ChartNoAxesColumn />, keywords: 'intervention 干预 提醒 风险' },
+  { path: '/knowledge-lab', label: 'Knowledge Lab', icon: <NotebookPen />, keywords: 'claim 知识 图谱 lab' },
 ]
 
 function matches(pathname: string, prefix: string): boolean {
@@ -96,15 +122,20 @@ function matches(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`) || pathname.startsWith(`${prefix}?`)
 }
 
+export function isTabActive(pathname: string, tab: HubTab): boolean {
+  return matches(pathname, tab.path) || (tab.match ?? []).some(p => matches(pathname, p))
+}
+
 export function isEntryActive(pathname: string, entry: NavEntry): boolean {
   if (matches(pathname, entry.path)) return true
-  return (entry.match ?? []).some(p => matches(pathname, p))
+  if ((entry.match ?? []).some(p => matches(pathname, p))) return true
+  return (entry.tabs ?? []).some(tab => isTabActive(pathname, tab))
 }
 
 export function findActiveEntry(pathname: string): NavEntry | undefined {
   return ALL_NAV.find(e => isEntryActive(pathname, e))
 }
 
-export function groupOf(entry: NavEntry): NavGroup | undefined {
-  return NAV_GROUPS.find(g => g.items.includes(entry))
+export function findActiveTab(pathname: string, entry: NavEntry | undefined): HubTab | undefined {
+  return entry?.tabs?.find(tab => isTabActive(pathname, tab))
 }

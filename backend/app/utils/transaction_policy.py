@@ -26,6 +26,134 @@ class TransactionOwner:
 
 
 TRANSACTION_OWNERS: dict[str, TransactionOwner] = {
+    "app.services.chat_turn_persistence.enrich_streamed_chat_turn": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Owns the independent post-turn session; commits compaction, evidence-backed mistake proposals and learning-event checkpoints separately after the core message is durable.",
+    ),
+    "app.services.coach_persona_quote_service.execute_persona_quote_tool": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Owns a short isolated persona-tool session; commits only the authenticated user's bounded quote-bank save before returning its receipt.",
+    ),
+    "app.services.coach_tools.execute_coach_read_tool": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Owns an optional isolated web-search cache transaction; commits reusable search results without committing any caller-owned domain changes.",
+    ),
+    "app.services.model_availability_service.record_model_unavailable_isolated": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Owns a short independent session for the authenticated user's provider/model availability observation, keeping failures separate from the caller transaction.",
+    ),
+    "app.services.model_availability_service.clear_unavailable_model_isolated": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Owns a short independent recovery update only for that user's previously unavailable provider/model after a successful chat, without a hot-path insert.",
+    ),
+    "app.services.retrieval_projection_service.RetrievalProjectionService._ingest_locked._flush_progress": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Owns a separate short progress session during external indexing; commits only the matching indexing source version so stale callbacks cannot change newer projections.",
+    ),
+    "app.services.study_brief_prep_service.run_study_brief_prep_for_user": TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        "Owns short per-user preparation sessions for leases, daily budgets and source-revalidated cache settlement; provider calls run outside lock-holding transactions.",
+    ),
+    "app.services.coach_sleep_model.process_sleep_day": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Owns a short user-scoped reservation and final journal/memory transaction; it commits the checkpoint before any optional provider request and never holds a database lock across network I/O.",
+    ),
+    "app.services.coach_sleep_model._finalize_template": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Owns an independent transaction that turns a failed, unauthorized or over-budget overnight model attempt into a truthful template and settles the earlier reserved usage.",
+    ),
+    "app.services.coach_sleep_service.recover_stale_sleep_runs": TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        "Owns isolated recovery commits for expired overnight receipts so interrupted attempts cannot retry paid requests or lose the evidence-only journal.",
+    ),
+    'app.services.coach_sleep_model.process_sleep_day': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Owns user-scoped local-day sleep receipts and daily model-budget reservations in short transactions before provider I/O, then commits guarded journal and memory results only after source revalidation.',
+    ),
+    'app.services.coach_sleep_model._finalize_template': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Owns an independent failure-settlement transaction for the pre-reserved sleep model attempt, writing only a template journal and never creating new memories after a provider error.',
+    ),
+    'app.services.coach_sleep_service.recover_stale_sleep_runs': TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        'Owns user-locked recovery of abandoned sleep receipts in a standalone short transaction, settling the original model reservation without issuing another paid call.',
+    ),
+    'app.services.coach_proactive_judgement.prepare_proactive_judgement': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Reserves the user-scoped proactive AI call and shared daily budgets in a short owned transaction before making any external model request.',
+    ),
+    'app.services.coach_proactive_judgement._settle': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Owns a separate short session to settle the already committed model reservation after success, timeout or invalid output, without holding locks across network I/O.',
+    ),
+    'app.services.coach_persona_import_service.reserve_preview': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Persona preview checkpoint durably reserves both daily budgets before external model I/O so disconnects, failed calls and request rollbacks cannot refund paid attempts.',
+    ),
+    'app.services.account_deletion.start_deletion': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Owns an independent session that durably disables an account and records deletion intent before the recoverable cleanup workflow starts.',
+    ),
+    'app.services.account_deletion.resume_deletion': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Resumes an independently owned deletion workflow and commits verified SQL removal checkpoints before external cleanup or completion.',
+    ),
+    'app.services.account_export.run_export_job': TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        'Owns independent export job sessions that commit running, completed or failed states around filesystem artifact generation.',
+    ),
+    'app.services.account_export.cleanup_exports': TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        'Owns a periodic cleanup transaction that persists expired export states after their private artifacts are removed.',
+    ),
+    'app.services.chapter_quiz_service._provider': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Quiz workflow checkpoint persists any provider credential upgrade before releasing the transaction for external model I/O.',
+    ),
+    'app.services.chapter_quiz_service._failure': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Quiz workflow failure checkpoint durably records the retryable attempt state after a failed provider call.',
+    ),
+    'app.services.chapter_quiz_service.start_quiz': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Owns quiz generation checkpoints: reserves an account-scoped attempt before model I/O and saves validated questions afterward.',
+    ),
+    'app.services.chapter_quiz_service.submit_quiz': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Owns grading checkpoints: commits the reserved submission before model I/O and atomically saves feedback and evidence afterward.',
+    ),
+    'app.services.coach_answer_feedback.execute_coach_practice_tool': TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        'Uses an independent owned session to persist conversation practice feedback and deduplicated learning evidence before returning the tool receipt.',
+    ),
+    'app.services.study_session_service.expire_inactive_sessions': TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        'Periodic worker locks and rechecks each learner independently, then commits one stale-session closure before processing the next account.',
+    ),
+    "app.services.coach_remember.remember_direct_statement": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Uses an independent owned conversation session to atomically save an explicitly requested evidence-backed memory and its review audit before returning a tool result.",
+    ),
+    "app.services.coach_chat_store.persist_tool_receipts": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Uses an independent short session to durably commit completed or interrupted tool receipts after the chat streaming response has released its request transaction.",
+    ),
+    "app.services.coach_drafts.create_action_draft": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Owns a separate user-scoped transaction to persist pending tool proposals before emitting draft_created, without modifying any domain learning records.",
+    ),
+    "app.services.coach_drafts.decide_action_draft": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Explicit authenticated confirmation owns the locked proposal and its domain changes in one atomic transaction, preventing repeated writes on retry.",
+    ),
+    "app.services.coach_idle_digest_worker.run_idle_digest_iteration": TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        "Owns an independent PostgreSQL advisory-lock transaction per idle conversation; commits a completed digest cursor and facts together after inference succeeds.",
+    ),
+    "app.services.agent_memory_learning_service.run_agent_memory_learning_if_due": TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        "Owns a separate short session for scheduled learning and commits its checkpoint before releasing the per-user lock; never commits the caller session.",
+    ),
     "app.services.understanding_runtime.transaction": TransactionOwner(
         TransactionOwnerKind.INDEPENDENT_WORKER,
         "Owns short AgentJob leases, reservations and source-fenced results; external model/graph I/O is outside transactions.",
@@ -121,5 +249,21 @@ TRANSACTION_OWNERS: dict[str, TransactionOwner] = {
     "app.services.knowledge_projection_worker.KnowledgeProjectionWorker._process_one": TransactionOwner(
         TransactionOwnerKind.INDEPENDENT_WORKER,
         "Commits one knowledge projection outcome in an isolated retryable transaction.",
+    ),
+    "app.services.coach_idle_digest_worker._reserve_digest": TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        "Commits a short lease reservation and bounded retry counter before invoking provider I/O.",
+    ),
+    "app.services.coach_idle_digest_worker.run_digest_job": TransactionOwner(
+        TransactionOwnerKind.INDEPENDENT_WORKER,
+        "Commits the final digest resolution or classified AI failure state in its own worker session.",
+    ),
+    "app.services.execution_journal.append_execution_event": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Persists each idempotent chat execution journal event in a short isolated session so SSE replay stays durable.",
+    ),
+    "app.services.roadmap_skill_tools.prepare_roadmap_changes": TransactionOwner(
+        TransactionOwnerKind.DURABLE_WORKFLOW,
+        "Commits an isolated draft roadmap canvas revision inside the skill tool session without activating the formal route.",
     ),
 }

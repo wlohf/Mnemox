@@ -18,6 +18,7 @@ import json
 import logging
 import math
 import re
+from pydantic import ValidationError
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
@@ -26,6 +27,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.utils.prompt_safety import wrap_untrusted_context
 from app.utils.error_safety import safe_exception_summary
+from app.services.tool_registry import TOOL_REGISTRY
+from app.services.context_builder import ContextBuilder, estimate_tokens
+from app.services.runtime_context import compact_observation, project_messages
 
 logger = logging.getLogger(__name__)
 
@@ -37,24 +41,12 @@ MAX_FORMAT_ERRORS = 2
 TOOL_RESULT_MAX_CHARS = 2400
 CHECKPOINT_VERSION = 1
 CHECKPOINT_MAX_MESSAGES = 32
-CHECKPOINT_MESSAGE_MAX_CHARS = 5000
+CHECKPOINT_MESSAGE_MAX_CHARS = 16000
 DEFAULT_OBJECTIVE = "为我生成今天的最小可执行学习计划（最多3个行动，优先复习积压和薄弱点）。"
 
-# 只读工具白名单：name -> (说明, 参数提示)
-KERNEL_TOOL_SPECS: dict[str, tuple[str, str]] = {
-    "search_notes": ("按关键词检索我的笔记", '{"query":"关键词","limit":5}'),
-    "search_materials": ("按关键词检索我的学习资料", '{"query":"关键词","limit":5}'),
-    "search_wrong_questions": ("按关键词检索我的错题", '{"query":"关键词","limit":5}'),
-    "search_memories": ("检索关于我的长期记忆", '{"query":"关键词","limit":5}'),
-    "search_concepts": ("检索知识图谱中的概念及关系", '{"query":"概念关键词","limit":5}'),
-    "search_learner_state": ("检索概念掌握度、置信度和遗忘风险", '{"query":"概念关键词","limit":5}'),
-    "get_profile": ("获取学习记录概况（实际时长、完成记录、时段分布与缺失说明；不推断人格或效率）", "{}"),
-    "get_today_tasks": ("获取我今天的任务", '{"limit":10}'),
-    "get_recent_feedback": ("获取我最近对建议的反馈", '{"limit":5}'),
-    "concept_neighborhood": ("查询某个知识点的图谱邻域（先修/相关概念及挂接的笔记错题）", '{"name":"概念名"}'),
-    "find_associations": ("对一段内容做旧知识联想（先修缺口/相关笔记/错题证据）", '{"text":"内容"}'),
-    "context_retrieve": ("统一上下文检索（资料/笔记/记忆）", '{"query":"关键词","limit":5}'),
-}
+# Backward-compatible introspection; executable contracts live in one registry.
+KERNEL_TOOL_SPECS = {name: (spec.description, json.dumps(spec.to_dict()["input_schema"], ensure_ascii=False))
+    for name, spec in TOOL_REGISTRY.items()}
 
 
 @dataclass(frozen=True)
@@ -79,12 +71,10 @@ class KernelResult:
 
 
 def build_kernel_system_prompt() -> str:
-    tool_lines = "\n".join(
-        f"- {name}: {desc}，args 示例 {args_hint}"
-        for name, (desc, args_hint) in KERNEL_TOOL_SPECS.items()
-    )
+    tool_lines = "\n".join(f"- {spec.name}: {spec.description}，input_schema "
+        + json.dumps(spec.to_dict()["input_schema"], ensure_ascii=False) for spec in TOOL_REGISTRY.values())
     return (
-        "你是 Mnemox 自主学习 Agent 的执行内核。你通过多步调用只读工具了解用户的"
+        "你是启问自主学习 Agent 的执行内核。你通过多步调用只读工具了解用户的"
         "真实学习状态，然后产出最小可执行行动建议。\n"
         "每一步只输出一个 JSON 对象（不要输出 Markdown、解释或多个 JSON）：\n"
         '- 调用工具：{"action":"tool","tool":"<工具名>","args":{...},"thought":"为什么调用（一句话）"}\n'
@@ -118,7 +108,19 @@ def parse_kernel_decision(raw: str) -> dict[str, Any] | None:
 async def _execute_tool(
     db: AsyncSession, user_id: int, tool: str, args: dict[str, Any]
 ) -> dict[str, Any]:
+    # Roll back a failing tool's writes without poisoning the run transaction.
+    async with db.begin_nested():
+        return await _execute_tool_in_savepoint(db, user_id, tool, args)
+
+
+async def _execute_tool_in_savepoint(
+    db: AsyncSession, user_id: int, tool: str, args: dict[str, Any]
+) -> dict[str, Any]:
     """执行白名单只读工具。"""
+    spec = TOOL_REGISTRY.get(tool)
+    if spec is None:
+        return {"tool": tool, "error": "unsupported_tool"}
+    args = spec.validate(args, user_id=user_id)
     query = str(args.get("query") or args.get("text") or args.get("name") or "")
     limit = max(1, min(int(args.get("limit") or 5), 10))
 
@@ -161,11 +163,22 @@ async def _execute_tool(
 
     if tool == "context_retrieve":
         from app.services.retrieval_router import RetrievalRouter
+        from app.services.context_builder import build_personal_context
 
         items = await RetrievalRouter(db).search(
-            query, user_id=user_id, top_k=limit
+            query, user_id=user_id, top_k=limit, source_types=("material", "note", "concept", "learner_state")
         )
-        return {"tool": tool, "items": [item.to_dict() for item in items]}
+        personal = await build_personal_context(db, user_id, query, token_budget=5000)
+        builder = ContextBuilder(token_budget=6500)
+        for item in items:
+            builder.add(item.key, item.source_type, item.to_dict(), priority=80)
+        builder.items.extend(personal.items)
+        bundle = builder.build()
+        return {"tool": tool, "items": [item.content for item in bundle.items
+                if item.kind in {"material", "note", "concept", "learner_state"}],
+            "personal_context": [{"source": item.source, "kind": item.kind, "content": item.content}
+                for item in bundle.items if item.kind in {"memory", "hypothesis", "correction", "experience"}],
+            "context_manifest": bundle.diagnostics}
 
     return {"tool": tool, "error": "unsupported_tool"}
 
@@ -174,6 +187,35 @@ def _sanitize_actions(items: Any) -> list[dict[str, Any]]:
     from app.services.agent_service import _sanitize_llm_actions
 
     return _sanitize_llm_actions(items)
+
+
+async def _refresh_resumed_context(db, user_id, messages, timeout):
+    """Rehydrate read-tool observations: deleted or corrected sources stay gone."""
+    refreshed = []
+    pending = None
+    for message in messages:
+        if message["role"] == "assistant":
+            decision = parse_kernel_decision(message["content"])
+            pending = decision if decision and decision.get("action") == "tool" else None
+            if pending is not None:
+                # A cached model explanation can restate a deleted source too.
+                # Keep the query receipt, not the old generated factual narrative.
+                refreshed.append({"role": "assistant", "content": json.dumps({
+                    "action": "tool", "tool": pending.get("tool"), "args": pending.get("args") or {},
+                }, ensure_ascii=False)})
+        elif pending is not None:
+            tool = str(pending.get("tool") or "")
+            try:
+                observation = await asyncio.wait_for(_execute_tool(db, user_id, tool, pending.get("args") or {}), timeout=timeout)
+            except Exception:
+                observation = {"error": "resumed_source_unavailable", "instruction": "旧工具结果已失效，请重新查证，不可沿用。"}
+            refreshed.append({"role": "user", "content": wrap_untrusted_context(
+                f"续跑时重新核验的工具 {tool} 结果", compact_observation(observation,
+                    max_chars=12000 if tool == "context_retrieve" else TOOL_RESULT_MAX_CHARS), source=f"kernel_tool:{tool}")})
+            pending = None
+        elif "kernel_tool:" not in message["content"]:
+            refreshed.append(message)
+    return refreshed
 
 
 def _finish_result(
@@ -348,6 +390,9 @@ async def run_agent_kernel(
     )
     steps: list[KernelStep] = []
     usage = _restore_usage(resume_checkpoint)
+    context_manifest: dict[str, Any] = {}
+    if resume_checkpoint is not None:
+        messages = await _refresh_resumed_context(db, user_id, messages, max(3.0, float(step_timeout_s)))
     starting_usage = dict(usage)
 
     def usage_payload(*, budget_reason: str | None = None) -> dict[str, Any]:
@@ -396,8 +441,16 @@ async def run_agent_kernel(
         return payload
 
     async def call_model(call_messages: list[dict[str, str]]) -> tuple[str | None, str | None]:
+        nonlocal context_manifest
         if usage["model_calls"] >= max_model_calls:
             return None, "model_call_limit"
+        context_limit = getattr(provider, "max_context_tokens", None) or 32000
+        output_reserve = getattr(provider, "max_output_tokens", None) or 4096
+        try:
+            call_messages, context_manifest = project_messages(call_messages,
+                token_budget=max(0, context_limit - output_reserve - _estimate_tokens(system_prompt) - 64))
+        except ValueError:
+            return None, "model_context_budget"
         input_tokens = _estimate_model_input_tokens(system_prompt, call_messages)
         if usage["estimated_total_tokens"] + input_tokens > max_estimated_tokens:
             return None, "estimated_token_limit"
@@ -451,6 +504,7 @@ async def run_agent_kernel(
             "format_errors": format_errors,
             "messages": list(messages),
             "usage": usage_payload(),
+            "context_manifest": dict(context_manifest),
         }
 
     async def publish(step: KernelStep, next_step_index: int | None = None) -> None:
@@ -586,13 +640,18 @@ async def run_agent_kernel(
         args = decision.get("args") if isinstance(decision.get("args"), dict) else {}
         thought = str(decision.get("thought") or "")[:200]
 
-        if tool not in KERNEL_TOOL_SPECS:
+        if tool not in TOOL_REGISTRY:
             observation: dict[str, Any] = {"error": f"未知工具 {tool}，可用工具见系统提示"}
         else:
             try:
                 observation = await asyncio.wait_for(
-                    _execute_tool(db, user_id, tool, args), timeout=max(3.0, float(step_timeout_s))
+                    _execute_tool(db, user_id, tool, args),
+                    timeout=min(TOOL_REGISTRY[tool].timeout_seconds, max(3.0, float(step_timeout_s)))
                 )
+            except ValidationError as exc:
+                observation = {"error": "invalid_tool_arguments", "invalid_fields": [
+                    {"field": ".".join(str(part) for part in error["loc"]), "type": error["type"]}
+                    for error in exc.errors(include_input=False)]}
             except Exception as exc:
                 logger.warning(
                     "AgentKernel 工具执行失败 tool=%s user_id=%s err=%s",
@@ -602,7 +661,10 @@ async def run_agent_kernel(
                 )
                 observation = {"error": "tool_execution_failed"}
 
-        observation_text = json.dumps(observation, ensure_ascii=False, default=str)[:TOOL_RESULT_MAX_CHARS]
+        if not isinstance(observation, dict):
+            observation = {"error": "invalid_tool_output"}
+        observation_text = compact_observation(observation,
+            max_chars=12000 if tool == "context_retrieve" else TOOL_RESULT_MAX_CHARS)
         messages.append({"role": "assistant", "content": json.dumps(decision, ensure_ascii=False)[:1000]})
         messages.append(
             {

@@ -1,0 +1,58 @@
+{
+  "results": [
+    {
+      "width": 1440,
+      "locale": "zh-CN",
+      "theme": "light",
+      "paper": "oklch(1 0 0)",
+      "removed_sentences": 2,
+      "keyboard_focus_contained": true,
+      "horizontal_overflow": false,
+      "activation": true,
+      "checks_reopened": true,
+      "dependency_navigation": true,
+      "break_dismissed": true
+    },
+    {
+      "width": 1440,
+      "locale": "en-US",
+      "theme": "dark",
+      "paper": "oklch(0.245 0.014 264)",
+      "removed_sentences": 2,
+      "keyboard_focus_contained": true,
+      "horizontal_overflow": false,
+      "activation": true,
+      "checks_reopened": true,
+      "dependency_navigation": true,
+      "break_dismissed": true
+    },
+    {
+      "width": 390,
+      "locale": "zh-CN",
+      "theme": "light",
+      "paper": "oklch(1 0 0)",
+      "removed_sentences": 2,
+      "keyboard_focus_contained": true,
+      "horizontal_overflow": false,
+      "activation": true,
+      "checks_reopened": true,
+      "dependency_navigation": true,
+      "break_dismissed": true
+    },
+    {
+      "width": 390,
+      "locale": "en-US",
+      "theme": "dark",
+      "paper": "oklch(0.245 0.014 264)",
+      "removed_sentences": 2,
+      "keyboard_focus_contained": true,
+      "horizontal_overflow": false,
+      "activation": true,
+      "checks_reopened": true,
+      "dependency_navigation": true,
+      "break_dismissed": true
+    }
+  ],
+  "errors": [],
+  "scope": "Actual persona selector, import dialog, private-card actions and compliance components; fixture API only. No production services."
+}

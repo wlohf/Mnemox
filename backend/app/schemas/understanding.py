@@ -14,7 +14,7 @@ class EvidenceRef(StrictModel):
 
 
 class Condition(StrictModel):
-    field: Literal['task_type', 'local_hour', 'outcome', 'stop_reason', 'actual_minutes', 'planned_minutes']
+    field: Literal['task_type', 'local_hour', 'weekday', 'day_type', 'outcome', 'stop_reason', 'actual_minutes', 'planned_minutes']
     op: Literal['eq', 'ge', 'le'] = 'eq'
     value: str | float
 
@@ -24,6 +24,20 @@ class ProspectiveTest(StrictModel):
     scope: list[Condition] = Field(default_factory=list, max_length=5)
     outcome: Condition
     description: str = Field(min_length=1, max_length=500)
+
+
+class ReportedFeeling(StrictModel):
+    """An original user quote, never a model-created emotion label."""
+    evidence: EvidenceRef
+    field: Literal['note', 'text']
+
+
+class ExperienceRule(StrictModel):
+    when: str = Field(min_length=1, max_length=600)
+    attempted_action: str = Field(min_length=1, max_length=600)
+    observed_result: str = Field(min_length=1, max_length=600)
+    core: EvidenceRef
+    reported_feelings: list[ReportedFeeling] = Field(default_factory=list, max_length=3)
 
 
 class Candidate(StrictModel):
@@ -36,6 +50,7 @@ class Candidate(StrictModel):
     next_signal: str = Field(min_length=1, max_length=1000)
     prospective_test: ProspectiveTest | None = None
     replaces: str | None = None
+    experience_rule: ExperienceRule | None = None
 
 
 class CandidateBatch(StrictModel):

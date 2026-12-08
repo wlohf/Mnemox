@@ -1,0 +1,107 @@
+import enUS from './en-US.json'
+import { create } from 'zustand'
+import type { ReactNode } from 'react'
+import { captureApiSession } from '../services/sessionScope'
+
+export type Locale = 'zh-CN' | 'en-US'
+
+const STORAGE_KEY = 'mx_locale'
+
+function readLocale(): Locale {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY)
+    if (saved === 'zh-CN' || saved === 'en-US') return saved
+  } catch {
+    // storage can be unavailable in restricted browser contexts
+  }
+  // Mnemox stays Chinese by default. English is an explicit user choice.
+  return 'zh-CN'
+}
+
+function applyLocale(locale: Locale) {
+  if (typeof document !== 'undefined') document.documentElement.lang = locale
+}
+
+let localeSync = Promise.resolve()
+let localeRevision = 0
+
+function syncLocale(locale: Locale) {
+  const session = captureApiSession()
+  const revision = ++localeRevision
+  useLocaleStore.setState({ localeSyncFailed: false })
+  if (session.userId == null) return
+  // Serialize writes so rapid toggles cannot leave the server at an older locale.
+  localeSync = localeSync.then(async () => {
+    try {
+      session.assertActive()
+      const response = await fetch('/api/auth/locale', {
+        method: 'PUT',
+        credentials: 'same-origin',
+        signal: AbortSignal.any([session.signal, AbortSignal.timeout(2500)]),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Mnemox-Locale': locale,
+          'X-Mnemox-User-Id': String(session.userId),
+        },
+        body: JSON.stringify({ locale }),
+      })
+      if (!response.ok) throw new Error('Locale sync failed')
+    } catch {
+      if (!session.signal.aborted && revision === localeRevision) {
+        useLocaleStore.setState({ localeSyncFailed: true })
+      }
+    }
+  })
+}
+
+const initialLocale = readLocale()
+applyLocale(initialLocale)
+
+interface LocaleState {
+  locale: Locale
+  localeSyncFailed: boolean
+  setLocale: (locale: Locale) => void
+  toggleLocale: () => void
+}
+
+export const useLocaleStore = create<LocaleState>((set, get) => ({
+  locale: initialLocale,
+  localeSyncFailed: false,
+  setLocale: locale => {
+    ++localeRevision
+    try { localStorage.setItem(STORAGE_KEY, locale) } catch { /* ignore */ }
+    applyLocale(locale)
+    set({ locale, localeSyncFailed: false })
+  },
+  toggleLocale: () => {
+    const locale: Locale = get().locale === 'zh-CN' ? 'en-US' : 'zh-CN'
+    get().setLocale(locale)
+    syncLocale(locale)
+  },
+}))
+
+export function getLocale(): Locale {
+  return useLocaleStore.getState().locale
+}
+
+export function tr(source: string): string {
+  if (getLocale() === 'zh-CN') return source
+  const normalized = source.replace(/\s+/g, ' ').trim()
+  return (enUS as Record<string, string>)[normalized] ?? source
+}
+
+export function trf(source: string, values: readonly unknown[]): string {
+  // Replace the template only once; user text containing "{1}" is not a token.
+  return tr(source).replace(/\{(\d+)\}/g, (token, index: string) => {
+    const position = Number(index)
+    return position < values.length ? String(values[position] ?? '') : token
+  })
+}
+
+export function trNode(node: ReactNode): ReactNode {
+  return typeof node === 'string' ? tr(node) : node
+}
+
+export function localeTag(): string {
+  return getLocale()
+}

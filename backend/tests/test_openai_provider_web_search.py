@@ -17,6 +17,9 @@ class _FakeResponsesStream:
     async def __aexit__(self, *_args):
         return None
 
+    async def close(self):
+        return None
+
     def __aiter__(self):
         self._iter = iter(self.events)
         return self
@@ -40,6 +43,9 @@ class _FakeResponses:
             raise events[0]
         return _FakeResponsesStream(events)
 
+    async def create(self, **kwargs):
+        return self.stream(**kwargs)
+
 
 class _FailingResponses:
     def __init__(self, exc):
@@ -49,6 +55,9 @@ class _FailingResponses:
     def stream(self, **kwargs):
         self.calls.append(deepcopy(kwargs))
         raise self.exc
+
+    async def create(self, **kwargs):
+        return self.stream(**kwargs)
 
 
 class _FakeChatCompletions:
@@ -107,7 +116,7 @@ class OpenAIProviderWebSearchTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(chunks, ["hello", " world"])
         self.assertEqual(fake_responses.calls[0]["tools"], [{"type": "web_search"}])
-        self.assertEqual(fake_responses.calls[0]["tool_choice"], {"type": "web_search"})
+        self.assertEqual(fake_responses.calls[0]["tool_choice"], "auto")
         self.assertEqual(fake_responses.calls[0]["include"], ["web_search_call.action.sources"])
         self.assertEqual(fake_responses.calls[0]["instructions"], "be brief")
         self.assertEqual(fake_responses.calls[0]["input"][0]["content"], "search")
@@ -157,7 +166,7 @@ class OpenAIProviderWebSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(chunks, ["searched"])
         self.assertIsInstance(fake_responses.calls[0]["instructions"], str)
         self.assertTrue(fake_responses.calls[0]["instructions"].strip())
-        self.assertEqual(fake_responses.calls[0]["tool_choice"], {"type": "web_search"})
+        self.assertEqual(fake_responses.calls[0]["tool_choice"], "auto")
 
     def test_supports_web_search_for_official_and_openai_compatible_base_url(self):
         self.assertTrue(OpenAIProvider(api_key="test").supports_web_search())
@@ -200,7 +209,7 @@ class OpenAIProviderWebSearchTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(chunks, ["hosted answer"])
         self.assertEqual(provider.client.responses.calls[0]["tools"], [{"type": "web_search"}])
-        self.assertEqual(provider.client.responses.calls[0]["tool_choice"], {"type": "web_search"})
+        self.assertEqual(provider.client.responses.calls[0]["tool_choice"], "auto")
         self.assertEqual(fake_completions.calls, [])
 
     async def test_openai_compatible_web_search_falls_back_to_streaming_local_function_tool(self):
@@ -450,6 +459,18 @@ class OpenAIProviderWebSearchTests(unittest.IsolatedAsyncioTestCase):
         ]
 
         self.assertEqual(chunks, ["answer"])
+
+    def test_tool_choice_without_tools_error_is_treated_as_tool_unsupported(self):
+        provider = OpenAIProvider(
+            api_key="test",
+            model="gpt-4o",
+            base_url="https://relay.example/v1",
+        )
+        error = ValueError(
+            "Invalid request_content: A tool_choice was set on the request but no tools were specified."
+        )
+
+        self.assertTrue(provider._looks_like_tool_unsupported_error(error))
 
     async def test_openai_compatible_tool_unsupported_raises_fallback_signal(self):
         provider = OpenAIProvider(

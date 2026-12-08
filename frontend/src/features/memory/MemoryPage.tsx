@@ -1,4 +1,9 @@
 import { useMemo, useState, type CSSProperties } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { JournalList } from './JournalList'
+import { useAuthStore } from '../../stores/authStore'
+import { tr, trf } from '../../i18n'
+import { listCoachJournals } from '../../services/coachJournalApi'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Brain, CircleDot, History, Lock, LockOpen, MoreHorizontal, Pencil, RotateCcw, ScanSearch, Sparkles, Trash2, Undo2, X } from 'lucide-react'
 import { Button, Confirm, Empty, IconButton, Menu, Notice, Skeleton, Tabs, toast, type MenuEntry } from '../../ui'
@@ -21,6 +26,7 @@ import {
   confidenceLabel,
   groupMemories,
   isUserFacing,
+  readableMemoryValue,
   sourceLabel,
   stagedWithoutConflicts,
   stateOf,
@@ -32,9 +38,12 @@ import s from './memory.module.css'
 
 export function MemoryPage() {
   const qc = useQueryClient()
+  const userId = useAuthStore(st => st.user?.id)
   const list = useQuery({ queryKey: qk.memories, queryFn: listMemories, staleTime: 30_000 })
   const conflicts = useQuery({ queryKey: qk.memoryConflicts, queryFn: listMemoryConflicts, staleTime: 30_000 })
-  const [view, setView] = useState<MemoryView>('active')
+  const [search, setSearch] = useSearchParams()
+  const [view, setView] = useState<MemoryView>(search.get('tab') === 'journal' ? 'journal' : search.get('tab') === 'staged' ? 'staged' : 'active')
+  const journals = useQuery({ queryKey: ['coach', 'journal', 'list', userId, 0], queryFn: () => listCoachJournals(0), enabled: userId != null, staleTime: 30_000 })
   const [busy, setBusy] = useState<Record<number, boolean>>({})
   const [provenance, setProvenance] = useState<MemoryItem | null>(null)
   const [editing, setEditing] = useState<MemoryItem | null>(null)
@@ -99,7 +108,11 @@ export function MemoryPage() {
     try {
       const r = await runAgentMemoryLearning()
       if (!r) throw new Error('没能完成')
-      toast.success('已重新整理长期记忆', { description: r.message || `确认 ${r.confirmed ?? 0} 条，待你确认 ${r.staged ?? 0} 条。` })
+      // Auto-confirmed batch counters are operational telemetry, not durable
+      // learner facts. Never claim hidden counters as new confirmed memories.
+      toast.success(tr('学习活动已整理'), {
+        description: trf('分析了 {0} 条学习活动，新增 {1} 条待确认的记忆。', [r.scanned_events ?? 0, r.staged ?? 0]),
+      })
       refresh()
     } catch (error) {
       toast.error(getApiErrorMessage(error, '整理失败，请稍后重试'))
@@ -116,50 +129,53 @@ export function MemoryPage() {
         <div>
           <h1 className={s.title}>长期记忆</h1>
           <p className={s.lead}>
-            教练回答时会参考这些关于你的事实。
-            {!loading && (
+            教练会在日常学习中自动记住你的习惯与偏好；只有影响方向的关键变动或说法冲突，才会请你决定。
+            {!loading && !list.isError && (
               <>
-                现在有 <strong>{active.length}</strong> 条生效
+                {' '}当前已记住 <strong>{active.length}</strong> 条
                 {pendingCount > 0 && (
                   <>
-                    ，<strong>{pendingCount}</strong> 条等你确认
+                    ，<strong>{pendingCount}</strong> 项关键变动等你拍板
                   </>
                 )}
-                。每一条都能查到来源，也能随时修正。
+                。
               </>
             )}
           </p>
         </div>
         <Button variant="secondary" icon={<Sparkles />} loading={learning} onClick={() => void runLearning()}>
-          从最近的学习里整理
+          整理近期学习习惯
         </Button>
       </header>
 
       <Tabs
         className={s.tabs}
         value={view}
-        onValueChange={setView}
+        onValueChange={v => { setView(v); setSearch(v === 'active' ? {} : { tab: v }, { replace: true }) }}
         ariaLabel="记忆视图"
         items={[
-          { value: 'active', label: '生效中', count: active.length },
-          { value: 'staged', label: '待确认', count: pendingCount },
-          { value: 'archive', label: '已归档', count: archive.length },
+          { value: 'active', label: '已记住', count: active.length },
+          { value: 'staged', label: '需决策', count: pendingCount || undefined },
+          { value: 'journal', label: '手记', count: journals.data?.total ?? 0 },
+          { value: 'archive', label: '已归档', count: archive.length || undefined },
         ]}
       />
 
-      {loading ? (
+      {view === 'journal' ? (
+        <JournalList />
+      ) : loading ? (
         <div className={s.skel} aria-busy="true" aria-label="正在加载记忆">
           {[0, 1, 2, 3].map(i => (
             <Skeleton key={i} height={52} radius={10} />
           ))}
         </div>
-      ) : list.isError ? (
-        <Notice tone="danger" title="记忆没能加载" actions={<Button size="sm" onClick={() => void list.refetch()}>重试</Button>}>
-          确认本地学习服务已经启动。
+      ) : list.isError || (view === 'staged' && conflicts.isError) ? (
+        <Notice tone="danger" title="记忆没能加载" actions={<Button size="sm" onClick={() => { void list.refetch(); void conflicts.refetch() }}>重试</Button>}>
+          暂时连不上服务器，请稍后重试。
         </Notice>
       ) : view === 'staged' ? (
         pendingCount === 0 ? (
-          <Empty icon={<Brain />} title="没有等你确认的记忆" body="低风险的聚合结论会自动生效；敏感或主观的推断会先放到这里等你点头。" />
+          <Empty icon={<Brain />} title="暂时没有需要你拍板的变动" body="常规学习偏好与习惯会自动沉淀生效；只有涉及长期方向变化或新旧说法冲突时，才会出现在这里。" />
         ) : (
           <>
             {conflictList.length > 0 && (
@@ -230,7 +246,9 @@ export function MemoryPage() {
             busy={busy}
             onProvenance={setProvenance}
             menuFor={m => [
-              { key: 'edit', label: '修正', icon: <Pencil />, onSelect: () => setEditing(m) },
+              // Action feedback is an immutable structured event; editing its
+              // JSON as free text would corrupt later Agent feedback analysis.
+              ...(m.category === 'agent_feedback' ? [] : [{ key: 'edit', label: '修正', icon: <Pencil />, onSelect: () => setEditing(m) }]),
               m.is_locked
                 ? { key: 'unlock', label: '解除锁定', icon: <LockOpen />, onSelect: () => void setFlag(m, { is_locked: 0 }, '已解除锁定') }
                 : { key: 'lock', label: '锁定，不许自动改写', icon: <Lock />, onSelect: () => void setFlag(m, { is_locked: 1 }, '已锁定') },
@@ -398,11 +416,11 @@ function Ledger({
               {m.is_locked ? <Lock /> : <CircleDot />}
             </span>
             <div>
-              <p className={s.value}>{m.memory_value}</p>
+              <p className={s.value}>{readableMemoryValue(m)}</p>
               <div className={s.meta}>
                 {st !== 'active' && <span style={{ fontWeight: 560 }}>{STATE_META[st].label}</span>}
                 <span>{confidenceLabel(m.confidence)}</span>
-                <span>{sourceLabel(m.source_type)}</span>
+                <span>{m.source_type === 'sleep_consolidation' ? `睡眠整理 · ${String(m.source_id ?? '').split(':')[1] ?? ''}` : sourceLabel(m.source_type)}</span>
                 {m.last_seen_at && <span>{shortDate(m.last_seen_at)}</span>}
                 {m.expires_at && <span>到 {shortDate(m.expires_at)} 失效</span>}
                 <button

@@ -1,6 +1,6 @@
 import { apiFetch } from './apiClient'
 import { fetchAllPages } from './pagedCollection'
-import { submitReviewAttempt } from './reviewAttempt'
+import { beginReviewAttempt, submitReviewAttempt } from './reviewAttempt'
 
 export interface AnkiCardItem {
   id: number
@@ -57,6 +57,11 @@ export async function updateAnkiCard(
 
 export async function deleteAnkiCard(cardId: number): Promise<void> {
   await apiFetch(`/api/anki/cards/${cardId}`, { method: 'DELETE' })
+}
+
+/** Call when a card is shown for review; an unconfirmed earlier attempt is kept for retry. */
+export function beginAnkiReview(cardId: number) {
+  beginReviewAttempt(`/api/anki/cards/${cardId}/review`)
 }
 
 export async function reviewAnkiCard(cardId: number, quality: number): Promise<AnkiCardItem | null> {

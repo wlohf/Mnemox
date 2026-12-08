@@ -21,6 +21,7 @@ from app.models.learner_model import (
 )
 from app.models.learning_event import LearningEvent
 from app.services.learner_model_service import record_evidence, record_review_result_evidence
+from app.services.learning_event_service import CanonicalEventType
 from app.utils.error_safety import (
     safe_error_diagnostic,
     safe_exception_summary,
@@ -783,8 +784,11 @@ async def enqueue_for_learning_event(
             )
             if owned is not None:
                 concept_id = int(candidate)
-    from app.services.understanding_runtime import enqueue_understanding
-    await enqueue_understanding(db, user_id)
+    # This ledger event measures activity only. Keep its Outbox entry for
+    # replay while avoiding an understanding refresh on every external timer.
+    if event_type != CanonicalEventType.EXTERNAL_FOCUS_COMPLETED:
+        from app.services.understanding_runtime import enqueue_understanding
+        await enqueue_understanding(db, user_id)
     return await enqueue_projection(
         db, user_id, event_id, concept_id=concept_id,
         idempotency_key=f"learner_state:{event_id}:{concept_id if concept_id is not None else '*'}",
@@ -810,6 +814,10 @@ async def _project_event(
         raise LookupError("source event was deleted")
     payload = dict(event.event_data or {})
     event_type = str(event.event_type or "")
+    if event_type == CanonicalEventType.OUTCOME_OBJECTIVE_ASSESSED:
+        from app.services.outcome_attempt_service import project_objective_outcome
+
+        return await project_objective_outcome(db, event, row.concept_id)
     if event_type == "learner.manual_override" and row.concept_id is not None:
         active = bool(payload.get("active"))
         mastery_estimate = payload.get("mastery_estimate")
@@ -887,6 +895,7 @@ def _is_noop_learner_state_projection(
     if row.projection_type != "learner_state":
         return False
     return str(event.event_type or "") not in {
+        CanonicalEventType.OUTCOME_OBJECTIVE_ASSESSED,
         "learner.manual_override",
         "review.completed",
         "review_complete",
@@ -916,6 +925,8 @@ async def _event_targets_concept(
     except (TypeError, ValueError):
         pass
 
+    if event.event_type == CanonicalEventType.OUTCOME_OBJECTIVE_ASSESSED:
+        return concept_id in (payload.get("concept_ids") or [])
     if str(event.event_type or "") not in {"review.completed", "review_complete"}:
         return False
     target_type = str(payload.get("target_type") or payload.get("item_type") or "").strip()
@@ -1042,13 +1053,15 @@ async def process_outbox(
         event_rows = (
             await db.execute(
                 select(LearningEvent).where(
-                    LearningEvent.id.in_([int(row.source_event_id) for row in rows])
+                    LearningEvent.id.in_([int(row.source_event_id) for row in rows]),
+                    LearningEvent.user_id.in_({int(row.user_id) for row in rows}),
                 )
             )
         ).scalars().all()
         events_by_id = {int(event.id): event for event in event_rows}
 
     processed = failed = 0
+    dirty_users = {}
 
     # Persist all claims before entering per-row savepoints. The row locks from
     # the query above remain held for the surrounding transaction, so flushing
@@ -1075,12 +1088,14 @@ async def process_outbox(
                     processed += 1
                     continue
                 async with db.begin_nested():
-                    await _project_event(db, row, event=event)
+                    projected_count = await _project_event(db, row, event=event)
                 row.status = "processed"
                 row.processed_at = current
                 row.dead_lettered_at = None
                 row.last_error = None
                 processed += 1
+                if projected_count and event is not None and event.event_type != CanonicalEventType.EXTERNAL_FOCUS_COMPLETED:
+                    dirty_users[row.user_id] = row.projection_type
             except Exception as exc:
                 row.status = "failed"
                 row.last_error = safe_exception_summary(exc, max_chars=2000)
@@ -1096,6 +1111,14 @@ async def process_outbox(
     finally:
         if rows:
             await db.flush()
+    for uid, projection_type in dirty_users.items():
+        try:
+            async with db.begin_nested():
+                from app.services.study_brief_prep_service import mark_study_brief_dirty
+                await mark_study_brief_dirty(db, uid, reason=f"outbox:{projection_type}", now=current)
+        except Exception:
+            # Disposable projection must never poison the canonical outbox.
+            pass
     return {"claimed": len(rows), "processed": processed, "failed": failed}
 
 

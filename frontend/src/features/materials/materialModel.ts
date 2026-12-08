@@ -1,4 +1,6 @@
 import type { MaterialItem } from '../../services/materialApi'
+import { formatNumber } from '../../lib/dates'
+import { getLocale } from '../../i18n'
 import type { RetrievalProjectionStatus } from '../../services/aiSettingsApi'
 
 /*
@@ -7,30 +9,74 @@ import type { RetrievalProjectionStatus } from '../../services/aiSettingsApi'
  * mirrors the backend's rules so the learner hears "why" before uploading.
  */
 
-export const ACCEPTED_EXT = ['.pdf', '.docx', '.md', '.txt'] as const
+export const TEXT_EXT = [
+  '.md', '.markdown', '.html', '.htm', '.txt',
+  '.csv', '.tsv', '.json', '.jsonl', '.yaml', '.yml', '.xml',
+  '.rst', '.tex', '.log', '.ini', '.toml', '.rtf',
+  '.ipynb', '.cfg', '.conf', '.properties', '.env',
+  '.py', '.js', '.ts', '.tsx', '.jsx', '.vue', '.svelte',
+  '.java', '.kt', '.swift', '.scala', '.rb', '.php',
+  '.c', '.cpp', '.h', '.hpp', '.go', '.rs', '.r', '.m',
+  '.sql', '.css', '.scss', '.less', '.sh', '.zsh', '.bat', '.ps1',
+  '.proto', '.graphql', '.prisma',
+] as const
+export const IMAGE_EXT = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg'] as const
+export const ACCEPTED_EXT = ['.pdf', '.docx', '.pptx', '.epub', ...TEXT_EXT, ...IMAGE_EXT] as const
+export const ARCHIVE_EXT = ['.zip'] as const
 export const ACCEPT_ATTR = ACCEPTED_EXT.join(',')
+export const ACCEPT_UPLOAD_ATTR = [...ACCEPTED_EXT, ...ARCHIVE_EXT].join(',')
 export const MAX_UPLOAD_MB = 200
+export const MAX_IMAGE_UPLOAD_MB = 50
 
-export type FileKind = 'pdf' | 'docx' | 'md' | 'txt' | 'other'
+export function isImageFile(file: Pick<File, 'name'>): boolean {
+  const lower = file.name.toLowerCase()
+  const ext = lower.includes('.') ? lower.slice(lower.lastIndexOf('.')) : ''
+  return (IMAGE_EXT as readonly string[]).includes(ext)
+}
+
+export function isArchiveFile(file: Pick<File, 'name'>): boolean {
+  return file.name.toLowerCase().endsWith('.zip')
+}
+
+export function checkArchiveUpload(file: Pick<File, 'name' | 'size'>): UploadCheck {
+  if (!isArchiveFile(file)) return { ok: false, reason: `「${file.name}」不是 .zip 压缩包。` }
+  if (file.size === 0) return { ok: false, reason: `「${file.name}」是空文件。` }
+  if (file.size > MAX_UPLOAD_MB * 1024 * 1024) return { ok: false, reason: `「${file.name}」超过 ${MAX_UPLOAD_MB} MB。` }
+  return { ok: true }
+}
+
+export type FileKind = 'pdf' | 'docx' | 'pptx' | 'epub' | 'md' | 'html' | 'txt' | 'image' | 'other'
 
 export const KIND_META: Record<FileKind, { label: string; short: string }> = {
   pdf: { label: 'PDF 文档', short: 'PDF' },
   docx: { label: 'Word 文档', short: 'DOCX' },
+  pptx: { label: 'PPT 演示文稿', short: 'PPT' },
+  epub: { label: 'EPUB 电子书', short: 'EPUB' },
   md: { label: 'Markdown', short: 'MD' },
+  html: { label: 'HTML 网页', short: 'HTML' },
   txt: { label: '纯文本', short: 'TXT' },
+  image: { label: '图片', short: 'IMG' },
   other: { label: '其他', short: 'FILE' },
 }
 
 export function kindOf(m: Pick<MaterialItem, 'file_type' | 'title'>): FileKind {
   const raw = (m.file_type || m.title.split('.').pop() || '').toLowerCase().replace(/^\./, '')
-  if (raw === 'pdf' || raw === 'docx' || raw === 'md' || raw === 'txt') return raw
+  if (raw === 'pdf' || raw === 'docx' || raw === 'pptx' || raw === 'epub' || raw === 'md' || raw === 'html' || raw === 'txt') return raw
   if (raw === 'markdown') return 'md'
+  if (raw === 'htm') return 'html'
+  if (raw === 'png' || raw === 'jpg' || raw === 'jpeg' || raw === 'gif' || raw === 'webp' || raw === 'svg') return 'image'
   return 'other'
 }
 
 /** Title without the file extension the upload used as its name. */
 export function displayTitle(title: string): string {
-  return title.replace(/\.(pdf|docx|md|markdown|txt)$/i, '')
+  return title.replace(/\.(pdf|docx|pptx|epub|md|markdown|html|htm|txt|png|jpe?g|gif|webp|svg)$/i, '')
+}
+
+export interface IndexingProgress {
+  done: number
+  total: number
+  percent: number | null
 }
 
 export interface Readiness {
@@ -39,6 +85,7 @@ export interface Readiness {
   detail: string
   tone: 'success' | 'neutral' | 'ink' | 'warning' | 'danger'
   canRetry: boolean
+  progress?: IndexingProgress
 }
 
 /**
@@ -46,9 +93,18 @@ export interface Readiness {
  * without text nothing downstream can work, and retrying the index won't help.
  */
 export function readinessOf(
-  m: Pick<MaterialItem, 'content_status' | 'retrieval_projection'>,
+  m: Pick<MaterialItem, 'content_status' | 'retrieval_projection'> & Partial<Pick<MaterialItem, 'file_type' | 'title'>>,
   semanticAvailable = true,
 ): Readiness {
+  if (m.content_status === 'image' || (m.file_type && kindOf({ file_type: m.file_type, title: m.title ?? '' }) === 'image')) {
+    return {
+      key: 'none',
+      label: '图片资料',
+      detail: '已保存到资料库，可直接预览原图，并支持 Markdown 文档中的图片链接引用。',
+      tone: 'neutral',
+      canRetry: false,
+    }
+  }
   if (m.content_status === 'failed') {
     return {
       key: 'extract_failed',
@@ -72,8 +128,39 @@ export function readinessOf(
         canRetry: false,
       }
     case 'indexing':
-    case 'pending':
-      return { key: 'indexing', label: '正在建立索引', detail: '稍等片刻。索引完成前，教练先用关键词检索这份资料。', tone: 'ink', canRetry: false }
+    case 'pending': {
+      const total = Math.max(0, Number(p.chunk_count || 0))
+      const done = Math.max(0, Number(p.vector_chunk_count || 0))
+      const percent = total > 0 && done > 0 ? Math.min(99, Math.round((done / total) * 100)) : null
+      if (percent !== null) {
+        return {
+          key: 'indexing',
+          label: `正在建立索引 ${percent}%`,
+          detail: `已向量化 ${done} / ${total} 段，不影响直接阅读原文。`,
+          tone: 'ink',
+          canRetry: false,
+          progress: { done, total, percent },
+        }
+      }
+      if (p.status === 'indexing' && total > 0) {
+        return {
+          key: 'indexing',
+          label: '正在建立索引',
+          detail: `共 ${total} 段，后台向量化中，不影响直接阅读原文。`,
+          tone: 'ink',
+          canRetry: false,
+          progress: { done: 0, total, percent: null },
+        }
+      }
+      return {
+        key: 'indexing',
+        label: '正在建立索引',
+        detail: '已在后台排队建索引，可直接阅读原文，完成前教练先用关键词检索。',
+        tone: 'ink',
+        canRetry: false,
+        progress: { done: 0, total, percent: null },
+      }
+    }
     case 'failed':
       return {
         key: 'failed',
@@ -103,28 +190,64 @@ export interface OutlineEntry {
   level: number
   text: string
   line: number
+  /** Character offset of this line's start in the source content. */
+  offset: number
+  /**
+   * 0-based index among rendered Markdown headings (h1-h4), or null when the
+   * entry comes from a plain-text "第X章/部分" line that does not render as a
+   * DOM heading element.
+   */
+  headingIndex: number | null
 }
 
 /** Markdown-style headings (and "第X章" lines) as a reading outline. */
 export function outlineOf(content: string | null | undefined, max = 60): OutlineEntry[] {
   if (!content) return []
   const out: OutlineEntry[] = []
-  const lines = content.split(/\r?\n/)
   let inFence = false
-  for (let i = 0; i < lines.length && out.length < max; i++) {
-    const raw = lines[i]
+  let headingCount = 0
+  let lineIndex = 0
+  let pos = 0
+
+  while (pos <= content.length && out.length < max) {
+    const nl = content.indexOf('\n', pos)
+    const end = nl === -1 ? content.length : nl
+    const raw = end > pos && content[end - 1] === '\r' ? content.slice(pos, end - 1) : content.slice(pos, end)
+    const lineStart = pos
+
     if (/^\s*```/.test(raw)) {
       inFence = !inFence
-      continue
+    } else if (!inFence) {
+      const md = /^ {0,3}(#{1,4})\s+(.+?)\s*#*\s*$/.exec(raw)
+      if (md) {
+        const cleanHeading = md[2].replace(/\s+\{[#.][^}\r\n]+\}\s*$/, '').trim()
+        if (cleanHeading) {
+          out.push({
+            level: md[1].length,
+            text: cleanHeading,
+            line: lineIndex,
+            offset: lineStart,
+            headingIndex: headingCount,
+          })
+          headingCount += 1
+        }
+      } else {
+        const chapter = /^\s*(第[一二三四五六七八九十百零\d]+(?:[章节篇]|部分))\s*[:：、.\s]?\s*(.{0,40})$/.exec(raw)
+        if (chapter) {
+          out.push({
+            level: 2,
+            text: `${chapter[1]}${chapter[2] ? ` ${chapter[2].trim()}` : ''}`,
+            line: lineIndex,
+            offset: lineStart,
+            headingIndex: null,
+          })
+        }
+      }
     }
-    if (inFence) continue
-    const md = /^(#{1,4})\s+(.+?)\s*#*\s*$/.exec(raw)
-    if (md) {
-      out.push({ level: md[1].length, text: md[2].trim(), line: i })
-      continue
-    }
-    const chapter = /^\s*(第[一二三四五六七八九十百零\d]+[章节篇部分])\s*[:：、.\s]?\s*(.{0,40})$/.exec(raw)
-    if (chapter) out.push({ level: 2, text: `${chapter[1]}${chapter[2] ? ` ${chapter[2].trim()}` : ''}`, line: i })
+
+    if (nl === -1) break
+    pos = nl + 1
+    lineIndex += 1
   }
   return out
 }
@@ -153,8 +276,11 @@ export function readingMinutes(content: string | null | undefined): number {
 }
 
 export function formatCount(n: number): string {
-  if (n >= 10_000) return `${(n / 10_000).toFixed(n >= 100_000 ? 0 : 1)} 万`
-  return n.toLocaleString('zh-CN')
+  if (n >= 10_000) {
+    if (getLocale() === 'en-US') return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n)
+    return `${(n / 10_000).toFixed(n >= 100_000 ? 0 : 1)} 万`
+  }
+  return formatNumber(n)
 }
 
 /* ---------------- Upload validation ---------------- */
@@ -168,11 +294,14 @@ export function checkUpload(file: Pick<File, 'name' | 'size'>): UploadCheck {
   const lower = file.name.toLowerCase()
   const ext = lower.includes('.') ? lower.slice(lower.lastIndexOf('.')) : ''
   if (!(ACCEPTED_EXT as readonly string[]).includes(ext)) {
-    const hint = ext === '.doc' ? '旧版 .doc 请另存为 .docx 再上传。' : '支持 PDF、Word（.docx）、Markdown 和 TXT。'
+    const hint = ext === '.doc'
+      ? '旧版 .doc 请另存为 .docx 再上传。'
+      : '支持 PDF、Word（.docx）、PPT（.pptx）、EPUB、Markdown、TXT、HTML、常见代码文件及 PNG/JPG/GIF/WebP/SVG 图片。'
     return { ok: false, reason: `「${file.name}」的格式不支持。${hint}` }
   }
   if (file.size === 0) return { ok: false, reason: `「${file.name}」是空文件。` }
-  if (file.size > MAX_UPLOAD_MB * 1024 * 1024) return { ok: false, reason: `「${file.name}」超过 ${MAX_UPLOAD_MB} MB。` }
+  const maxMb = (IMAGE_EXT as readonly string[]).includes(ext) ? MAX_IMAGE_UPLOAD_MB : MAX_UPLOAD_MB
+  if (file.size > maxMb * 1024 * 1024) return { ok: false, reason: `「${file.name}」超过 ${maxMb} MB。` }
   return { ok: true }
 }
 

@@ -1,6 +1,6 @@
-# Mnemox Frontend
+# 启问 Frontend
 
-Mnemox 前端是一个基于 React + TypeScript + Vite 的 AI 学习教练界面。它连接 FastAPI 后端，提供 AI 对话、资料管理、番茄钟、错题复习、目标计划、笔记、学习画像、EDA 报告、主动干预、Agent 建议和 Anki 风格记忆卡等功能。
+启问 前端是一个基于 React + TypeScript + Vite 的 AI 学习教练界面。它连接 FastAPI 后端，提供 AI 对话、资料管理、番茄钟、错题复习、目标计划、笔记、学习画像、EDA 报告、主动干预、Agent 建议和 Anki 风格记忆卡等功能。
 
 ## 技术栈
 
@@ -97,9 +97,10 @@ frontend/
 │   ├── App.tsx                 # 路由、主题、同步引擎启动和系统更新检查
 │   ├── main.tsx                # React 入口
 │   ├── index.css               # 全局样式和主题变量
-│   ├── components/             # 通用组件、聊天组件、设置弹窗、侧栏和布局
-│   ├── components/Layout/      # 主布局、统计弹窗、今日聚焦动作
-│   ├── pages/                  # 业务页面
+│   ├── app/                    # App shell、路由与共享应用状态
+│   ├── features/               # 业务功能、页面、功能级组件
+│   ├── ui/                     # 共享控件和独立懒加载编辑器
+│   ├── lib/                    # 纯工具与编辑器辅助逻辑
 │   ├── services/               # API 客户端和各业务接口封装
 │   ├── stores/                 # Zustand 状态管理
 │   ├── db/                     # Dexie 本地数据库定义
@@ -142,7 +143,7 @@ frontend/
 
 当前 UI 以 Ant Design 为基础，并通过全局 CSS、主题 token、布局组件和局部自定义样式增强视觉表现。
 
-外层目录 `../aether-ref` 是 Android Compose 项目 Aether 的参考代码，主要用于观察它的视觉风格、信息层级、动效节奏和组件细节；它不是 Mnemox 前端源码的一部分。后续如果继续模仿 Aether，建议先提炼设计原则，再映射到 Web 组件：
+外层目录 `../aether-ref` 是 Android Compose 项目 Aether 的参考代码，主要用于观察它的视觉风格、信息层级、动效节奏和组件细节；它不是 启问 前端源码的一部分。后续如果继续模仿 Aether，建议先提炼设计原则，再映射到 Web 组件：
 
 - 更清晰的主工作区与辅助侧栏层级
 - 更轻的边框和阴影，减少默认后台管理感
@@ -152,7 +153,7 @@ frontend/
 ## 开发约定
 
 - 组件文件使用 PascalCase。
-- 页面组件放在 `src/pages`，可复用组件放在 `src/components`。
+- 页面与功能组件放在 `src/features`，跨功能可复用组件放在 `src/ui`，共享逻辑放在 `src/lib`。
 - API 响应和请求类型尽量在对应 `services` 文件中定义。
 - 新增离线模块时，需要同时扩展 Dexie 表、同步适配器、队列入队逻辑和 UI 同步状态。
 - 样式优先复用现有主题变量和布局模式，避免引入新的全局视觉语言。

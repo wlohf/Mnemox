@@ -19,6 +19,7 @@ from app.models.daily_plan import DailyPlan, DailyPlanRevision
 from app.models.goal import Goal, Task
 from app.models.pomodoro import Pomodoro
 from app.models.agent import AgentJob
+from app.models.notification import UserNotification
 from app.models.understanding import UnderstandingPreference, Experience, BehavioralHypothesis, HypothesisRevision
 from app.routers.understanding import router
 from app.routers.plans import router as plans_router
@@ -109,6 +110,9 @@ class DynamicUnderstandingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response['jobs'][0]['status'], 'completed')
         self.assertEqual(response['jobs'][0]['calls'], [])
         self.assertIn('暂不判断', response['jobs'][0]['result']['abstention_reason'])
+        (bell,) = await self.bell()
+        self.assertEqual((bell.kind, bell.title, bell.route), ('analysis', '阶段性分析完成', '/eda#report-understanding'))
+        self.assertIn('暂不判断', bell.body)
 
     async def test_raw_and_derived_sources_group_and_exclude_demo(self):
         async with self.factory() as db:
@@ -239,6 +243,31 @@ class DynamicUnderstandingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(job.checkpoint['calls'][0]['usage']['total_tokens'], 140)
             self.assertEqual(len(job.result['accepted']), 1)
         self.assertEqual(await run_understanding_once(self.factory), 0)
+        (bell,) = await self.bell()
+        self.assertEqual(bell.body, '提出了 1 条新观察，可以去学习报告里查看依据。')
+
+    async def test_a_failed_analysis_tells_the_user_once_and_automatic_refreshes_stay_silent(self):
+        async with self.factory() as db:
+            db.add(self.focus())
+            await enqueue_understanding(db, self.uid, task='refresh', run_key='auto')
+            await db.commit()
+        self.assertEqual(await run_understanding_once(self.factory), 1)
+        self.assertEqual(await self.bell(), [])
+        # Queued separately: jobs created in the same instant run in id order, which is random.
+        async with self.factory() as db:
+            await enqueue_understanding(db, self.uid, task='analyze', run_key='no-key')
+            await db.commit()
+        with patch('app.ai.factory.AIProviderFactory.create_provider', side_effect=ValueError('API Key 未配置')):
+            await run_understanding_once(self.factory)
+        async with self.factory() as db:
+            job = await db.scalar(select(AgentJob).where(AgentJob.task == 'analyze'))
+            self.assertEqual((job.status, job.result['error']), ('failed', 'understanding_ai_configuration_required'))
+        (bell,) = await self.bell()
+        self.assertEqual((bell.title, bell.body), ('阶段性分析没有完成', '请在 AI 设置中配置「主对话」场景使用的连接、模型和 API Key，再重试。'))
+
+    async def bell(self):
+        async with self.factory() as db:
+            return (await db.scalars(select(UserNotification).where(UserNotification.user_id == self.uid))).all()
 
     async def test_reservation_survives_failure_and_caps_future_calls(self):
         async with self.factory() as db:
@@ -287,15 +316,19 @@ class DynamicUnderstandingTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(draft['saved'])
         self.assertIn(f'<!-- task:{tid}:v1 -->', draft['content'])
         self.assertEqual((await self.client.get('/api/plans/2026-09-01')).json()['content'], '我的原始复盘')
-        body = {'content': draft['content'].replace('- [ ] 📝', '- [x] 📝'), 'expected_version': 1}
+        checked = {'content': draft['content'].replace('- [ ] 📝', '- [x] 📝'), 'expected_version': 1}
+        rejected = await self.client.put('/api/plans/2026-09-01', json=checked)
+        self.assertEqual(rejected.status_code, 422)
+        self.assertEqual(rejected.json()['detail']['code'], 'TASK_EVALUATION_REQUIRED')
+        body = {'content': draft['content'], 'expected_version': 1}
         saved = await self.client.put('/api/plans/2026-09-01',json=body)
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual(saved.json()['version'], 2)
         self.assertEqual((await self.client.put('/api/plans/2026-09-01',json=body)).status_code, 409)
         async with self.factory() as db:
             t = await db.get(Task, tid)
-            self.assertEqual(t.status, 'completed')
-            self.assertIsNotNone(t.completed_at)
+            self.assertEqual(t.status, 'pending')
+            self.assertIsNone(t.completed_at)
             self.assertEqual(await db.scalar(select(func.count()).select_from(DailyPlanRevision)), 2)
 
     async def test_canonical_change_during_provider_call_fences_result_and_keeps_usage(self):

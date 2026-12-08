@@ -1,4 +1,15 @@
+import Dexie from 'dexie'
+import { signalLocalSyncNeeded } from './syncEvents'
 import { db as activeDb, type ModuleName, type QueuedOperation, type OpType, type SyncMeta } from '../db/studyDb'
+
+export class DeferredDependencyError extends Error {
+  readonly deferred = true
+
+  constructor(message = '父目标尚未同步') {
+    super(message)
+    this.name = 'DeferredDependencyError'
+  }
+}
 
 /** Queue changes share the caller's Dexie transaction, or create their own. */
 export async function enqueueOperation(
@@ -8,6 +19,10 @@ export async function enqueueOperation(
   payload: Record<string, unknown> = {},
   db = activeDb,
 ): Promise<void> {
+  const enclosingTransaction = Dexie.currentTransaction
+  if (enclosingTransaction) {
+    enclosingTransaction.on('complete', signalLocalSyncNeeded)
+  }
   await db.transaction('rw', db.tables, async () => {
     const existing = (await db.opQueue.where({ module, localId }).toArray()).sort((a, b) => a.id! - b.id!)
     const last = existing[existing.length - 1]
@@ -48,6 +63,7 @@ export async function enqueueOperation(
       _syncError: null, _syncFailedAt: null,
     })
   })
+  if (!enclosingTransaction) signalLocalSyncNeeded()
 }
 
 /** The only offline write boundary: domain row + intent commit or roll back together. */
@@ -108,7 +124,9 @@ export async function claimOperation(id: number, db = activeDb): Promise<QueuedO
     if (op.claimedAt) return op
     if (!local) throw new Error('找不到待同步的本地记录，请先核对云端')
     if (op.opType !== 'create' && !local._serverId) throw new Error('前置创建尚未确认，不能修改或删除')
-    if (op.module === 'goalTasks' && op.opType === 'create' && !local.goal_id) throw new Error('父目标尚未同步')
+    if (op.module === 'goalTasks' && op.opType === 'create' && !local.goal_id) {
+      throw new DeferredDependencyError('父目标尚未同步')
+    }
     const claimed = {
       ...op, operationId: op.operationId ?? crypto.randomUUID(), claimedAt: new Date().toISOString(),
       serverId: local._serverId, expectedVersion: local._serverVersion ?? null,

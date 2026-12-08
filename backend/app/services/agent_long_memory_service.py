@@ -85,10 +85,22 @@ def _json_object(value: str | None) -> dict[str, Any] | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+# Batch counters describe recent event throughput, not lasting learner traits.
+# Keep their original rows for auditing and backward compatibility, but never
+# silently turn them into persistent descriptions of the learner.
+NON_PERSONAL_ACTIVITY_KEYS = frozenset({
+    "agent_recent_learning_activity",
+    "agent_dominant_learning_category",
+    "agent_time_investment_pattern",
+})
+
+
 def _profile_values_from_memory(memory: UserMemory) -> list[str]:
     """Extract concise profile-safe values without dumping internal JSON blobs."""
 
     key = memory.memory_key or ""
+    if key in NON_PERSONAL_ACTIVITY_KEYS:
+        return []
     category = memory.category or "preference"
     payload = _json_object(memory.memory_value)
     values: list[str] = []
@@ -294,7 +306,7 @@ async def upsert_agent_memory(
     await db.flush()
     await db.refresh(row)
     if record_declaration:
-        await record_automatic_memory_declaration(
+        declaration = await record_automatic_memory_declaration(
             db,
             memory=row,
             user_id=user_id,
@@ -302,6 +314,10 @@ async def upsert_agent_memory(
             model_version=declaration_model_version,
             observed_at=now,
         )
+        if declaration.memory_id != row.id:
+            current_row = await db.get(UserMemory, int(declaration.memory_id))
+            if current_row is not None:
+                return current_row
     return row
 
 
@@ -317,6 +333,14 @@ async def list_agent_memories(
     query = select(UserMemory).where(UserMemory.user_id == user_id)
     if review_status:
         query = query.where(UserMemory.review_status == review_status)
+    # Suppress hidden system rows ONLY in the staged user-review queue.
+    if review_status == STAGED:
+        query = query.where(
+            or_(UserMemory.category.is_(None), UserMemory.category != CORE_PROFILE_CATEGORY),
+            or_(UserMemory.memory_key.is_(None), UserMemory.memory_key.notin_(
+                (CORE_PROFILE_KEY, "agent_learning_profile", "agent_memory_learning_checkpoint")
+            )),
+        )
     if not include_ignored:
         if review_status == STAGED:
             query = query.where(UserMemory.status.in_(("active", "staged")))
@@ -436,6 +460,26 @@ async def get_core_profile(db: AsyncSession, user_id: int) -> dict[str, Any]:
     return {"memory": memory_to_dict(row), "profile": _json_loads(row.memory_value, {})}
 
 
+async def keep_single_system_memory(db: AsyncSession, user_id: int, memory_key: str) -> None:
+    """A per-user system row (core profile, learning checkpoint) must exist at most once.
+
+    Two first requests racing each other once created a second copy, which made
+    the single-row lookups fail on every later run. Keep the newest copy.
+    """
+
+    rows = (
+        await db.scalars(
+            select(UserMemory)
+            .where(UserMemory.user_id == user_id, UserMemory.memory_key == memory_key)
+            .order_by(UserMemory.updated_at.desc(), UserMemory.id.desc())
+        )
+    ).all()
+    for extra in rows[1:]:
+        await db.delete(extra)
+    if len(rows) > 1:
+        await db.flush()
+
+
 async def rebuild_core_profile(db: AsyncSession, user_id: int) -> dict[str, Any]:
     """Build a compact, sanitized profile from confirmed active memories."""
 
@@ -448,7 +492,10 @@ async def rebuild_core_profile(db: AsyncSession, user_id: int) -> dict[str, Any]
             UserMemory.review_status == CONFIRMED,
             or_(UserMemory.expires_at.is_(None), UserMemory.expires_at > _now()),
             UserMemory.memory_key != CORE_PROFILE_KEY,
-            UserMemory.category != "system",
+            UserMemory.memory_key.notin_(NON_PERSONAL_ACTIVITY_KEYS),
+            # Single-action responses are audit events, not stable preferences.
+            # The Agent still reads its original JSON from agent_feedback where needed.
+            UserMemory.category.notin_(("system", "agent_feedback", "coach_feedback")),
         )
         .order_by(UserMemory.confidence.desc(), UserMemory.last_seen_at.desc(), UserMemory.id.desc())
         .limit(80)
@@ -467,7 +514,7 @@ async def rebuild_core_profile(db: AsyncSession, user_id: int) -> dict[str, Any]
                 groups[category].append(value)
         source_ids.append(int(row.id))
 
-    ordered_categories = ["goal", "weakness", "style", "preference", "pattern", "agent_feedback"]
+    ordered_categories = ["goal", "weakness", "style", "preference", "pattern"]
     summary: list[dict[str, Any]] = []
     for category in ordered_categories + sorted(set(groups) - set(ordered_categories)):
         values = groups.get(category) or []
@@ -480,6 +527,7 @@ async def rebuild_core_profile(db: AsyncSession, user_id: int) -> dict[str, Any]
         "source_memory_ids": source_ids[:80],
         "safety": "sanitized_no_raw_note_bodies_or_secrets",
     }
+    await keep_single_system_memory(db, user_id, CORE_PROFILE_KEY)
     memory = await upsert_agent_memory(
         db,
         user_id,

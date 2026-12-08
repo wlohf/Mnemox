@@ -3,25 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="启问 Maieutor：不替你学，教你会学。开源、可自部署的主动性 AI 学习教练。" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="启问 Maieutor" />
+    <meta property="og:title" content="启问 Maieutor · 越用越懂你的 AI 学习教练" />
+    <meta property="og:description" content="把私有 RAG 知识库、苏格拉底追问、费曼检验、主动回忆、FSRS 间隔记忆卡、墨砚番茄钟与知识星图融为一体。" />
+    <meta property="og:url" content="https://maieutor.com/" />
+    <link rel="canonical" href="https://maieutor.com/" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f6f7fa" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#101318" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#F4F1EA" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#131210" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>Mnemox · AI 学习教练</title>
-    <script>
-      // Apply the saved theme before first paint to avoid a light flash.
-      (function () {
-        try {
-          var mode = localStorage.getItem('theme_mode') || 'warm'
-          var dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
-          var root = document.documentElement
-          root.setAttribute('data-mx-theme', dark ? 'dark' : 'light')
-          root.setAttribute('data-theme', dark ? 'dark' : 'warm')
-          root.style.colorScheme = dark ? 'dark' : 'light'
-          root.style.background = dark ? '#101318' : '#f6f7fa'
-        } catch (e) {}
-      })()
-    </script>
+    <title>启问 Maieutor · AI 学习教练</title>
+    <!-- Must stay an external file: the CSP (script-src 'self') blocks inline scripts. -->
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>

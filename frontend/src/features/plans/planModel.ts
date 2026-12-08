@@ -1,4 +1,5 @@
-import { localDay } from '../../lib/dates'
+import { dayDiff, formatMonthDay, formatWeekday, localDay } from '../../lib/dates'
+import { getLocale, tr } from '../../i18n'
 
 /*
  * Pure helpers for the daily plan documents: checklist parsing and toggling
@@ -13,12 +14,18 @@ export interface ChecklistItem {
 }
 
 const CHECK = /^(\s*[-*+]\s+\[)([ xX])(\]\s+)(.+)$/
+// Generated lines carry `<!-- task:<id>:v<version> -->` so ticking them completes
+// the linked task on save. Keep it in the content, hide it from readers.
+const COMMENT = /<!--.*?-->/g
+const TASK_MARKER = /<!--\s*task:(\d+):v\d+\s*-->/
+
+const visibleText = (text: string) => text.replace(COMMENT, '').trim()
 
 export function checklistOf(content: string): ChecklistItem[] {
   const out: ChecklistItem[] = []
   content.split('\n').forEach((raw, line) => {
     const m = CHECK.exec(raw)
-    if (m) out.push({ line, title: m[4].trim(), done: m[2].toLowerCase() === 'x' })
+    if (m) out.push({ line, title: visibleText(m[4]), done: m[2].toLowerCase() === 'x' })
   })
   return out
 }
@@ -53,13 +60,50 @@ export function appendTasks(content: string, titles: string[]): string {
   return base ? `${base}\n\n${block}\n` : `${block}\n`
 }
 
+/**
+ * Fold a generated plan into the day's document without losing anything the
+ * learner wrote: an empty day takes the whole draft; otherwise only checklist
+ * items that aren't there yet (same linked task, or same text) are added,
+ * right after the existing checklist.
+ */
+export function mergeGenerated(current: string, generated: string): { content: string; added: number } {
+  if (!current.trim()) return { content: generated, added: checklistOf(generated).length }
+  const key = (text: string) => {
+    const id = TASK_MARKER.exec(text)?.[1]
+    return id ? `task:${id}` : visibleText(text).replace(/\s+/g, ' ').toLowerCase()
+  }
+  const lines = current.split('\n')
+  const seen = new Set<string>()
+  let lastCheck = -1
+  lines.forEach((raw, i) => {
+    const m = CHECK.exec(raw)
+    if (m) {
+      seen.add(key(m[4]))
+      lastCheck = i
+    }
+  })
+  const fresh = generated.split('\n').filter(raw => {
+    const m = CHECK.exec(raw)
+    if (!m || seen.has(key(m[4]))) return false
+    seen.add(key(m[4]))
+    return true
+  })
+  if (fresh.length === 0) return { content: current, added: 0 }
+  if (lastCheck >= 0) lines.splice(lastCheck + 1, 0, ...fresh)
+  else {
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop()
+    lines.push('', ...fresh)
+  }
+  return { content: lines.join('\n'), added: fresh.length }
+}
+
 /** First meaningful line of a plan, for list previews. */
 export function previewOf(content: string): string {
   for (const raw of content.split('\n')) {
     const line = raw.trim()
     if (!line || line.startsWith('#') || line === '---') continue
     const task = CHECK.exec(raw)
-    return (task ? task[4] : line.replace(/^[-*+>]\s+/, '')).replace(/[*_`]/g, '').trim()
+    return visibleText(task ? task[4] : line.replace(/^[-*+>]\s+/, '')).replace(/[*_`]/g, '').trim()
   }
   return ''
 }
@@ -96,18 +140,15 @@ export function monthRange(month: string): { start: string; end: string } {
   return { start: grid[0].day, end: grid[grid.length - 1].day }
 }
 
-const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六']
 
 /** "今天 · 9月25日 周五", "明天 · …", "9月27日 周日" */
 export function dayTitle(day: string, today: string = localDay()): { primary: string; secondary: string } {
-  const [y, m, d] = day.split('-').map(Number)
-  const date = new Date(y, m - 1, d)
-  const base = `${m}月${d}日`
-  const week = `周${WEEKDAY[date.getDay()]}`
-  const t = Date.parse(`${today}T00:00:00`)
-  const diff = Math.round((date.getTime() - t) / 86_400_000)
-  const rel = diff === 0 ? '今天' : diff === 1 ? '明天' : diff === -1 ? '昨天' : null
-  return rel ? { primary: rel, secondary: `${base} ${week}` } : { primary: base, secondary: `${y}年 · ${week}` }
+  const year = day.slice(0, 4)
+  const base = formatMonthDay(day)
+  const week = formatWeekday(day, 'short')
+  const diff = dayDiff(day, today)
+  const rel = diff === 0 ? tr('今天') : diff === 1 ? tr('明天') : diff === -1 ? tr('昨天') : null
+  return rel ? { primary: rel, secondary: `${base} ${week}` } : { primary: base, secondary: `${year}${getLocale() === 'zh-CN' ? '年' : ''} · ${week}` }
 }
 
 export function isPlainDay(value: string | null | undefined): value is string {

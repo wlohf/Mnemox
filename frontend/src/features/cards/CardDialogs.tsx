@@ -3,14 +3,12 @@ import { Download, FileUp, Sparkles } from 'lucide-react'
 import { Button, Dialog, Field, Input, Notice, Textarea, toast } from '../../ui'
 import {
   aiGenerateAnkiCards,
-  createAnkiCard,
   exportAnkiCardsCSV,
   importAnkiCardsCSV,
-  updateAnkiCard,
   type AnkiCardItem,
 } from '../../services/ankiApi'
 import { getApiErrorMessage } from '../../services/apiClient'
-import { csvLooksValid, joinTags, tagsOf } from './cardModel'
+import { csvLooksValid, joinTags, tagsOf, type StudyCard } from './cardModel'
 import s from './cards.module.css'
 
 /* ============================================================================
@@ -20,12 +18,12 @@ export function CardDialog({
   open,
   onOpenChange,
   card,
-  onSaved,
+  onSave,
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
-  card?: AnkiCardItem | null
-  onSaved: (card: AnkiCardItem, created: boolean) => void
+  card?: StudyCard | null
+  onSave: (data: { front: string; back: string; tags: string; note: string }) => Promise<void>
 }) {
   const editing = Boolean(card)
   const [front, setFront] = useState('')
@@ -49,25 +47,21 @@ export function CardDialog({
 
   const submit = async (again: boolean) => {
     setTouched(true)
-    if (!front.trim() || !back.trim()) return
+    if (busy || !front.trim() || !back.trim()) return
     setBusy(true)
     try {
       const payload = {
         front: front.trim(),
         back: back.trim(),
-        tags: joinTags(tags.split(/[,，\s]+/)) || undefined,
-        note: note.trim() || undefined,
+        tags: joinTags(tags.split(/[,，\s]+/)),
+        note: note.trim(),
       }
+      await onSave(payload)
       if (card) {
-        const saved = await updateAnkiCard(card.id, payload)
-        onSaved(saved, false)
-        toast.success('卡片已保存')
+        toast.success('卡片已保存在本机')
         onOpenChange(false)
       } else {
-        const saved = await createAnkiCard(payload)
-        if (!saved) throw new Error('没能创建卡片')
-        onSaved(saved, true)
-        toast.success('已加入卡组', { description: '今天就会出现在复习里。' })
+        toast.success('已加入本机卡组', { description: '联网后会自动同步，现在就可以复习。' })
         if (again) {
           setFront('')
           setBack('')
@@ -190,7 +184,7 @@ export function GenerateDialog({
         topic: topic.trim(),
         source_text: source.trim() || undefined,
         count: n,
-        tags: joinTags(tags.split(/[,，\s]+/)) || undefined,
+        tags: joinTags(tags.split(/[,，\s]+/)),
       })
       if (!r) throw new Error('AI 没能生成卡片，检查一下设置里的 AI 模型')
       setMade(r.cards)

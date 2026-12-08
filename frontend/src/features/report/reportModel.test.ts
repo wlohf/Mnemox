@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { EDAReport } from '../../services/analyticsApi'
-import type { UserProfile } from '../../services/profileApi'
 import {
-  abilityRows,
+  evidenceLimitationLabel,
   formatMinutes,
   heatGrid,
   heatLevel,
@@ -15,40 +14,13 @@ import {
   windowHours,
 } from './reportModel'
 
-const profile = (over: Partial<UserProfile> = {}): UserProfile => ({
-  user_id: 1,
-  total_study_hours: 1.25,
-  total_study_days: 3,
-  total_pomodoros: 3,
-  avg_session_duration: 25,
-  avg_pomodoro_per_day: 1,
-  optimal_hours: '23:00-01:00',
-  preferred_time_slots: null,
-  self_control_score: 60,
-  consistency_score: 0,
-  focus_score: 60,
-  planning_score: 50,
-  streak_days: 0,
-  weak_points: ['费曼复盘'],
-  recent_performance: null,
-  last_updated: '2026-09-25T14:32:31',
-  data_insufficient: true,
-  insights: [],
-  ...over,
-})
-
-describe('abilityRows', () => {
-  it('shows only the measured abilities, on the 0–100 scale the backend uses', () => {
-    const rows = abilityRows(profile({ focus_score: 60, consistency_score: 23.3, streak_days: 7 }))
-    expect(rows.map(r => [r.key, r.value])).toEqual([
-      ['focus', 60],
-      ['consistency', 23],
-    ])
-    expect(rows[1].foot).toBe('已连续学习 7 天，满 30 天记满分')
-  })
-  it('clamps out-of-range and missing scores', () => {
-    const rows = abilityRows(profile({ focus_score: 140, consistency_score: Number.NaN }))
-    expect(rows.map(r => r.value)).toEqual([100, 0])
+describe('evidenceLimitationLabel', () => {
+  it('maps backend machine codes to learner-facing Chinese and hides unknown codes', () => {
+    expect(evidenceLimitationLabel('descriptive_observations_not_traits')).toContain('不把这些观察当作固定特质')
+    expect(evidenceLimitationLabel('limited_task_context_coverage')).toContain('任务情境覆盖较少')
+    expect(evidenceLimitationLabel('time_zone_not_confirmed')).toContain('统计时区尚未由你确认')
+    expect(evidenceLimitationLabel('future_internal_code')).toBe('这项统计还有额外限制，当前界面暂未提供更详细的说明。')
+    expect(evidenceLimitationLabel('只包含可归属时间的记录')).toBe('只包含可归属时间的记录')
   })
 })
 
@@ -80,7 +52,7 @@ describe('formatMinutes', () => {
     expect(formatMinutes(93.1)).toBe('1.6 小时')
     expect(formatMinutes(120)).toBe('2 小时')
     expect(formatMinutes(725)).toBe('12 小时')
-    expect(formatMinutes(null)).toBe('0 分钟')
+    expect(formatMinutes(null)).toBe('未知')
   })
 })
 
@@ -153,7 +125,18 @@ describe('trendCaption', () => {
         { date: '2026-09-23', study_minutes: 0 },
       ],
     } as unknown as EDAReport
-    expect(trendCaption(r)).toBe('近 7 天共学习 50 分钟，其中 2 天有记录；最长的一天是 9/24，25 分钟。')
-    expect(trendCaption({ ...r, daily_points: [] })).toBe('近 7 天还没有学习记录。')
+    expect(trendCaption(r)).toBe('近 7 天已记录 50 分钟，其中 2 天有实际时长；记录时长最多的一天是 9/24，25 分钟。')
+    expect(trendCaption({ ...r, daily_points: [] })).toBe('近 7 天还没有可用的实际时长记录。')
   })
+})
+
+it('does not count early completions twice with the new backend outcome counts', () => {
+  const result = outcomesOf({ pomodoro_count: 10, completion_rate: 80, stop_reason_counts: { completed: 5, early_done: 3, interrupted: 2 } })
+  expect(result.reduce((n, r) => n + r.count, 0)).toBe(10)
+  expect(result.find(r => r.key === 'completed')?.count).toBe(5)
+})
+it('keeps missing heatmap measurements unknown rather than zero', () => {
+  const grid = heatGrid({ charts: { hour_week_heatmap: { points: [[1, 0, null], [2, 0, 0]] } } } as unknown as EDAReport)
+  expect(grid.cells[0][1]).toBeNull()
+  expect(grid.cells[0][2]).toBe(0)
 })

@@ -17,6 +17,7 @@ from app.services.agent_long_memory_service import (
     ignore_memory_candidate,
     upsert_agent_memory,
 )
+from app.services.memory_declaration_service import record_automatic_memory_declaration
 from app.services.memory_service import _upsert_reflection_memories, upsert_user_memories_from_turn
 
 
@@ -240,6 +241,98 @@ class AutomaticMemoryDeclarationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ignored_row.review_status, "ignored")
         self.assertIsNotNone(ignored_row.valid_to)
 
+    async def test_equivalent_stale_projection_reuses_current_fact(self):
+        user_id = await self._create_user("automatic_race")
+        async with self.sessionmaker() as session:
+            current = await upsert_agent_memory(
+                session,
+                user_id,
+                memory_key="agent_recent_learning_activity",
+                memory_value="最近新增 6 条学习事件。",
+                category="pattern",
+                confidence=0.72,
+                source_type="learning_event_aggregate",
+                source_id="events:1-6:activity",
+                evidence=[{"event_count": 6, "kind": "aggregate"}],
+            )
+            await session.commit()
+            current_id = int(current.id)
+
+        async with self.sessionmaker() as session:
+            duplicate = UserMemory(
+                user_id=user_id,
+                memory_key="agent_recent_learning_activity",
+                memory_value="最近新增 6 条学习事件。",
+                category="pattern",
+                confidence=0.72,
+                status="active",
+                review_status="confirmed",
+                source_type="learning_event_aggregate",
+                source_id="events:duplicate:activity",
+                evidence='[{"event_count": 6, "kind": "aggregate"}]',
+                memory_type="semantic",
+            )
+            session.add(duplicate)
+            await session.flush()
+            duplicate_id = int(duplicate.id)
+
+            resolved = await upsert_agent_memory(
+                session,
+                user_id,
+                memory_key="agent_recent_learning_activity",
+                memory_value="最近新增 6 条学习事件。",
+                category="pattern",
+                confidence=0.72,
+                source_type="learning_event_aggregate",
+                source_id="events:duplicate:activity",
+                evidence=[{"event_count": 6, "kind": "aggregate"}],
+            )
+            await session.commit()
+
+        self.assertEqual(int(resolved.id), current_id)
+        async with self.sessionmaker() as session:
+            duplicate_row = await session.get(UserMemory, duplicate_id)
+            current_declarations = (
+                await session.execute(
+                    select(MemoryDeclaration).where(
+                        MemoryDeclaration.user_id == user_id,
+                        MemoryDeclaration.fact_key == "agent_recent_learning_activity",
+                        MemoryDeclaration.review_status == "confirmed",
+                        MemoryDeclaration.valid_to.is_(None),
+                    )
+                )
+            ).scalars().all()
+
+        self.assertEqual(duplicate_row.status, "superseded")
+        self.assertEqual(duplicate_row.review_status, "superseded")
+        self.assertEqual(len(current_declarations), 1)
+        self.assertEqual(int(current_declarations[0].memory_id), current_id)
+
+
+    async def test_equivalent_projection_retires_prior_candidate_declaration(self):
+        user_id = await self._create_user("duplicate_prior")
+        async with self.sessionmaker() as session:
+            duplicate = await upsert_agent_memory(session, user_id, memory_key="style",
+                memory_value="Short examples", review_status=STAGED, source_type="test", source_id="candidate")
+            await session.commit()
+            duplicate_id = int(duplicate.id)
+            prior = await session.scalar(select(MemoryDeclaration).where(MemoryDeclaration.memory_id == duplicate_id))
+            prior_id = int(prior.id)
+            canonical = await upsert_agent_memory(session, user_id, memory_key="style",
+                memory_value="Short examples", review_status="confirmed", source_type="test", source_id="canonical")
+            await session.commit()
+            canonical_id = int(canonical.id)
+            declaration = await record_automatic_memory_declaration(session, memory=duplicate,
+                user_id=user_id, created_by="agent")
+            self.assertEqual(declaration.memory_id, canonical_id)
+            await session.commit()
+        async with self.sessionmaker() as session:
+            prior = await session.get(MemoryDeclaration, prior_id)
+            duplicate = await session.get(UserMemory, duplicate_id)
+            self.assertEqual(duplicate.review_status, "superseded")
+            self.assertEqual(prior.review_status, "superseded")
+            self.assertIsNotNone(prior.valid_to)
+            self.assertEqual(prior.resolution_reason, "equivalent_current_fact")
 
 if __name__ == "__main__":
     unittest.main()

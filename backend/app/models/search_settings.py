@@ -12,6 +12,7 @@ class AISearchSettings(Base):
 
     user_id = Column(Integer, ForeignKey("users.id"), primary_key=True, nullable=False)
     enabled = Column(Boolean, nullable=False, default=False)
+    coach_web_search_enabled = Column(Boolean, nullable=False, default=True, server_default="true")
     default_mode = Column(String(40), nullable=False, default="auto")
     provider = Column(String(40), nullable=False, default="auto")
     tavily_api_key = Column(Text, nullable=False, default="")

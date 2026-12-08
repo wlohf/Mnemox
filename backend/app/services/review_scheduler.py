@@ -9,6 +9,9 @@
   ease_factor 冻结不再变化；SM-2 兜底路径下三者仍按旧算法更新。
 - 存量卡迁移采用"保守初始化"：无 FSRS 状态但已有复习历史的卡，
   以 stability≈当前间隔天数、difficulty 由 ease_factor 线性映射进入 Review 状态。
+- "有复习历史"只看 repetitions / last_review_at；新建行的初始间隔不算历史。
+  缺少 last_review_at 时按 SM-2 的 due = last_review + interval 反推，
+  否则 py-fsrs 会把可提取性当作 0，下一次间隔被放大约 30 倍。
 """
 from __future__ import annotations
 
@@ -103,6 +106,19 @@ def _legacy_difficulty(ease_factor_scaled: int) -> float:
     return min(10.0, max(1.0, 11.0 - (ef - 1.3) * 5.0))
 
 
+def _has_review_history(state: ReviewInput) -> bool:
+    """只有真正完成过的复习才算历史；新建行的初始间隔（如章节任务的 3 天）不算。"""
+    return (state.repetitions or 0) > 0 or state.last_review_at is not None
+
+
+def _last_review_utc(state: ReviewInput, now_utc: datetime) -> datetime:
+    """取上次复习时间；未记录时按 due = last_review + interval 反推，且不晚于现在。"""
+    if state.last_review_at:
+        return _as_utc(state.last_review_at)
+    due_utc = _as_utc(state.due_at) if state.due_at else now_utc
+    return min(due_utc - timedelta(days=max(1, int(state.interval_days or 1))), now_utc)
+
+
 def _build_card(state: ReviewInput, now_utc: datetime) -> Any:
     """从存量字段构建 FSRS Card：已有 FSRS 状态 > 有复习历史 > 全新卡。"""
     if state.stability is not None:
@@ -112,17 +128,16 @@ def _build_card(state: ReviewInput, now_utc: datetime) -> Any:
             stability=float(state.stability),
             difficulty=float(state.difficulty or _legacy_difficulty(state.ease_factor)),
             due=_as_utc(state.due_at) if state.due_at else now_utc,
-            last_review=_as_utc(state.last_review_at) if state.last_review_at else None,
+            last_review=_last_review_utc(state, now_utc),
         )
-    has_history = (state.repetitions or 0) > 0 or (state.interval_days or 1) > 1
-    if has_history:
+    if _has_review_history(state):
         return _FsrsCard(
             state=_FsrsState.Review,
             step=None,
             stability=float(max(1, state.interval_days or 1)),
             difficulty=_legacy_difficulty(state.ease_factor),
             due=_as_utc(state.due_at) if state.due_at else now_utc,
-            last_review=None,
+            last_review=_last_review_utc(state, now_utc),
         )
     return _FsrsCard()
 

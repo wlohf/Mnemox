@@ -6,8 +6,8 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.models.learning_event import LearningEvent
 from app.models.memory import UserMemory
@@ -16,12 +16,16 @@ from app.services.behavior_evidence_service import valid_duration_minutes
 from app.services.agent_long_memory_service import (
     CONFIRMED,
     STAGED,
+    keep_single_system_memory,
     rebuild_core_profile,
     upsert_agent_memory,
 )
-from app.utils.utc import to_utc_iso, utc_now_db
+from app.utils.dialect import is_postgresql
+from app.utils.operation_lock import _local_lock, stable_advisory_lock_key
+from app.utils.utc import to_db_utc, to_utc_iso, utc_now_db
 
 CHECKPOINT_KEY = "agent_memory_learning_checkpoint"
+MEMORY_LEARNING_LOCK_NAMESPACE = "agent-memory-learning"
 
 
 def _now() -> datetime:
@@ -77,8 +81,12 @@ def _event_to_evidence(event: LearningEvent, *, include_payload_title: bool = Tr
 
 
 async def get_learning_checkpoint(db: AsyncSession, user_id: int) -> dict[str, Any]:
+    # Newest copy wins: an older duplicate must not stop learning (the next write removes it).
     result = await db.execute(
-        select(UserMemory).where(UserMemory.user_id == user_id, UserMemory.memory_key == CHECKPOINT_KEY)
+        select(UserMemory)
+        .where(UserMemory.user_id == user_id, UserMemory.memory_key == CHECKPOINT_KEY)
+        .order_by(UserMemory.updated_at.desc(), UserMemory.id.desc())
+        .limit(1)
     )
     row = result.scalar_one_or_none()
     if not row:
@@ -87,6 +95,7 @@ async def get_learning_checkpoint(db: AsyncSession, user_id: int) -> dict[str, A
     return {
         "last_event_id": int(payload.get("last_event_id") or 0),
         "last_event_at": payload.get("last_event_at"),
+        "updated_at": payload.get("updated_at"),
     }
 
 
@@ -102,6 +111,7 @@ async def _set_learning_checkpoint(
         "last_event_at": last_event_at,
         "updated_at": to_utc_iso(_now()),
     }
+    await keep_single_system_memory(db, user_id, CHECKPOINT_KEY)
     return await upsert_agent_memory(
         db,
         user_id,
@@ -356,6 +366,31 @@ async def run_agent_memory_learning(
     }
 
 
+async def _run_agent_memory_learning_if_due_in_session(
+    db: AsyncSession,
+    user_id: int,
+    *,
+    now: datetime | None = None,
+    interval_hours: int = 6,
+) -> dict[str, Any] | None:
+    """Check the checkpoint and run the learner inside one database session."""
+
+    current = to_db_utc(now or _now())
+    checkpoint = await get_learning_checkpoint(db, user_id)
+    updated_at = checkpoint.get("updated_at")
+    if updated_at:
+        try:
+            parsed = datetime.fromisoformat(str(updated_at).replace("Z", "+00:00"))
+            last_run = to_db_utc(parsed)
+            if current - last_run < timedelta(hours=max(1, interval_hours)):
+                return None
+        except (TypeError, ValueError, OverflowError):
+            # Legacy or malformed checkpoints are treated as due once and then
+            # rewritten in canonical UTC format by the successful run.
+            pass
+    return await run_agent_memory_learning(db, user_id)
+
+
 async def run_agent_memory_learning_if_due(
     db: AsyncSession,
     user_id: int,
@@ -363,23 +398,41 @@ async def run_agent_memory_learning_if_due(
     now: datetime | None = None,
     interval_hours: int = 6,
 ) -> dict[str, Any] | None:
-    """Run the deterministic learner when the checkpoint is older than interval."""
+    """Run scheduled memory learning without poisoning the caller transaction.
 
-    current = now or _now()
-    checkpoint = await get_learning_checkpoint(db, user_id)
-    updated_at = _json_loads(str(checkpoint.get("updated_at") or ""), None)
-    # Backward compatibility: older checkpoints did not expose updated_at via get_learning_checkpoint.
-    result = await db.execute(
-        select(UserMemory).where(UserMemory.user_id == user_id, UserMemory.memory_key == CHECKPOINT_KEY)
-    )
-    row = result.scalar_one_or_none()
-    if row:
-        payload = _json_loads(row.memory_value, {})
-        updated_at = payload.get("updated_at") or updated_at
-        try:
-            last_run = datetime.fromisoformat(str(updated_at))
-            if current - last_run < timedelta(hours=max(1, interval_hours)):
-                return None
-        except Exception:
-            pass
-    return await run_agent_memory_learning(db, user_id)
+    Agent pages can request the brief and goal context concurrently. Serialize
+    the scheduled learner per user and execute it in a short independent
+    transaction. The transaction commits before the advisory/local lock is
+    released, so the next waiter observes the refreshed checkpoint instead of
+    replaying the same events.
+    """
+
+    bind = db.bind
+    if bind is None:
+        raise RuntimeError("Agent memory learning requires a bound database session")
+    engine = bind if isinstance(bind, AsyncEngine) else bind.engine
+    session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+    # The learner never commits intermediate checkpoints. Use a transaction
+    # advisory lock on its own connection, not the separate connection used by
+    # long-running sagas. Holding both a lock connection and a learner connection
+    # can exhaust the pool even when the caller has not issued a query yet.
+    async with _local_lock(MEMORY_LEARNING_LOCK_NAMESPACE, int(user_id)):
+        async with session_factory() as learning_db:
+            try:
+                if is_postgresql(engine):
+                    await learning_db.execute(
+                        text("SELECT pg_advisory_xact_lock(CAST(:lock_key AS BIGINT))"),
+                        {"lock_key": stable_advisory_lock_key(MEMORY_LEARNING_LOCK_NAMESPACE, int(user_id))},
+                    )
+                result = await _run_agent_memory_learning_if_due_in_session(
+                    learning_db,
+                    user_id,
+                    now=now,
+                    interval_hours=interval_hours,
+                )
+                await learning_db.commit()
+                return result
+            except BaseException:
+                await learning_db.rollback()
+                raise

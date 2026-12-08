@@ -1,10 +1,25 @@
 import type { AnkiCardItem } from '../../services/ankiApi'
+import type { LocalAnkiCard } from '../../db/studyDb'
 import { dayDiff, localDay } from '../../lib/dates'
 
 /*
  * View model for 记忆卡: queue composition, deck filtering, tag parsing and
  * a plain-language description of each card's schedule.
  */
+
+export type StudyCard = Omit<AnkiCardItem, 'id'> & { id: number | string }
+export type LocalStudyCard = StudyCard & { id: string; syncStatus: LocalAnkiCard['_syncStatus']; pendingReview: boolean; syncError?: string | null }
+
+export function localStudyCard(card: LocalAnkiCard, pendingReviews: Set<string>): LocalStudyCard {
+  return { ...card, id: card._localId, syncStatus: card._syncStatus, pendingReview: pendingReviews.has(card._localId), syncError: card._syncError }
+}
+
+export function offlineSessionQueue(cards: LocalStudyCard[], now = Date.now()): LocalStudyCard[] {
+  const available = cards.filter(c => !c.pendingReview && ['synced', 'pending_create'].includes(c.syncStatus))
+  const due = available.filter(c => stateOf(c, now) === 'due').sort((a, b) => Date.parse(a.due_at!) - Date.parse(b.due_at!))
+  const fresh = available.filter(c => stateOf(c, now) === 'new').sort((a, b) => (a.created_at ?? '').localeCompare(b.created_at ?? ''))
+  return sessionQueue(due.slice(0, 200), fresh, 20)
+}
 
 export type CardState = 'new' | 'due' | 'learning' | 'mature'
 
@@ -55,7 +70,7 @@ export interface DeckCounts {
   mature: number
 }
 
-export function countDeck(cards: AnkiCardItem[], now: number = Date.now()): DeckCounts {
+export function countDeck(cards: StudyCard[], now: number = Date.now()): DeckCounts {
   const c: DeckCounts = { total: cards.length, new: 0, due: 0, learning: 0, mature: 0 }
   for (const card of cards) c[stateOf(card, now)] += 1
   return c
@@ -63,7 +78,7 @@ export function countDeck(cards: AnkiCardItem[], now: number = Date.now()): Deck
 
 export type DeckFilter = 'all' | CardState
 
-export function filterDeck(cards: AnkiCardItem[], filter: DeckFilter, tag: string | null, query: string, now: number = Date.now()): AnkiCardItem[] {
+export function filterDeck<T extends StudyCard>(cards: T[], filter: DeckFilter, tag: string | null, query: string, now: number = Date.now()): T[] {
   const q = query.trim().toLowerCase()
   return cards.filter(card => {
     if (filter !== 'all' && stateOf(card, now) !== filter) return false
@@ -72,7 +87,7 @@ export function filterDeck(cards: AnkiCardItem[], filter: DeckFilter, tag: strin
   })
 }
 
-export function tagCounts(cards: AnkiCardItem[]): Array<{ tag: string; count: number }> {
+export function tagCounts(cards: StudyCard[]): Array<{ tag: string; count: number }> {
   const map = new Map<string, number>()
   for (const card of cards) for (const t of tagsOf(card)) map.set(t, (map.get(t) ?? 0) + 1)
   return [...map.entries()].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'))
@@ -82,9 +97,9 @@ export function tagCounts(cards: AnkiCardItem[]): Array<{ tag: string; count: nu
  * Today's session: due reviews first (oldest due first), then up to
  * `newLimit` new cards in the order they were added.
  */
-export function sessionQueue(review: AnkiCardItem[], fresh: AnkiCardItem[], newLimit = 20): AnkiCardItem[] {
-  const seen = new Set<number>()
-  const out: AnkiCardItem[] = []
+export function sessionQueue<T extends StudyCard>(review: T[], fresh: T[], newLimit = 20): T[] {
+  const seen = new Set<number | string>()
+  const out: T[] = []
   for (const c of [...review, ...fresh.slice(0, newLimit)]) {
     if (seen.has(c.id)) continue
     seen.add(c.id)

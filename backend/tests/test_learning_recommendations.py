@@ -13,10 +13,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.database import Base, _configure_sqlite_connection
 from app.models.concept import Concept, ConceptSourceEvidence
+from app.models.coach import CoachActionAttempt, CoachNudge
 from app.models.goal import Goal
 from app.models.learner_model import LearnerEvidence
 from app.models.material import Chapter, Material
-from app.models.question import ReviewSchedule
+from app.models.learning_event import LearningEvent
+from app.models.question import ReviewSchedule, WrongQuestion
 from app.models.user import User
 from app.routers.learner_model import LearnerEvidenceRequest, add_concept_evidence, learning_recommendations
 from app.routers.wrong_questions import (
@@ -26,12 +28,18 @@ from app.routers.wrong_questions import (
     delete_wrong_question,
     review_wrong_question,
 )
+from app.services.coach_action_attempt_service import start_coach_action_attempt
+from app.services.coach_action_service import create_coach_nudge
+from app.services.coach_skills.base import CoachSkillContext
+from app.services.coach_skills.learning_priority import LearningPrioritySkill
 from app.services.concept_graph_service import create_concept_relation
 from app.services.concept_service import link_concept, upsert_concept
 from app.services.learner_model_service import record_evidence
 from app.services.learning_event_service import record_learning_event
 from app.services.learning_recommendation_service import list_learning_recommendations
 from app.services.projection_outbox_service import process_outbox
+from app.services.review_due_count import count_due_reviews
+from app.utils.utc import to_utc_iso, utc_now_db
 
 
 class LearningRecommendationTests(unittest.IsolatedAsyncioTestCase):
@@ -139,6 +147,131 @@ class LearningRecommendationTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(int(foreign.id), candidate_ids)
             self.assertIn("prerequisite_blockage", result["decision_rule"])
 
+    async def test_structured_coach_practice_closes_attempt_from_real_learning_evidence(self):
+        async with self.sessions() as session:
+            concept = await upsert_concept(session, int(self.owner.id), "Tool Calling")
+            skill_result = await LearningPrioritySkill().generate(
+                CoachSkillContext(
+                    user_id=int(self.owner.id),
+                    event={
+                        "event_type": "learning.priority_detected",
+                        "payload": {
+                            "task_type": "retrieval_practice",
+                            "concept_id": int(concept.id),
+                            "concept_name": concept.name,
+                            "score": 0.42,
+                            "reason": "直接证据还不够。",
+                            "suggested_action": "不看资料，完整解释一次 Tool Calling。",
+                        },
+                    },
+                    snapshot={},
+                    policy={},
+                )
+            )
+            nudge = await create_coach_nudge(
+                session,
+                int(self.owner.id),
+                event_id=None,
+                skill_id="learning_priority",
+                policy={"channel": "agent_panel", "priority": "medium", "reason": "policy_allowed"},
+                result=skill_result,
+            )
+            started = await start_coach_action_attempt(session, int(self.owner.id), nudge["id"])
+            attempt_id = str(started["attempt"]["id"])
+            result = await add_concept_evidence(
+                int(concept.id),
+                LearnerEvidenceRequest(
+                    evidence_type="recall",
+                    score=0.9,
+                    reliability=0.6,
+                    source_type="coach_practice",
+                    source_id=attempt_id,
+                    dedupe_key=f"coach-practice:{attempt_id}",
+                    coach_action_attempt_id=attempt_id,
+                    payload={
+                        "response_text": "Tool Calling 是模型按结构化协议选择工具、传参，并把结果带回下一轮判断。",
+                        "self_assessment": "能独立讲清",
+                        "assessment_source": "self_rated_structured_practice",
+                    },
+                ),
+                db=session,
+                current_user=self.owner,
+            )
+            await session.commit()
+
+        async with self.sessions() as session:
+            attempt = await session.get(CoachActionAttempt, attempt_id)
+            stored_nudge = await session.get(CoachNudge, nudge["id"])
+            event_row = await session.get(LearningEvent, int(result["evidence"]["source_event_id"]))
+
+        self.assertTrue(result["coach_attribution"]["ok"])
+        self.assertEqual(result["coach_attribution"]["attempt"]["status"], "completed")
+        self.assertEqual(attempt.status, "completed")
+        self.assertEqual(attempt.outcome_source, "domain_event")
+        self.assertEqual(attempt.linked_event_type, "practice.recall")
+        self.assertEqual(stored_nudge.status, "completed")
+        self.assertEqual(event_row.event_category, "practice")
+        self.assertEqual(event_row.event_data["coach_action_attempt_id"], attempt_id)
+        self.assertEqual(event_row.event_data["concept_id"], int(concept.id))
+
+    async def test_structured_coach_practice_does_not_cross_attribute_another_concept(self):
+        async with self.sessions() as session:
+            intended = await upsert_concept(session, int(self.owner.id), "RRF")
+            other = await upsert_concept(session, int(self.owner.id), "BM25")
+            skill_result = await LearningPrioritySkill().generate(
+                CoachSkillContext(
+                    user_id=int(self.owner.id),
+                    event={
+                        "event_type": "learning.priority_detected",
+                        "payload": {
+                            "task_type": "retrieval_practice",
+                            "concept_id": int(intended.id),
+                            "concept_name": intended.name,
+                            "score": 0.38,
+                            "reason": "需要验证是否真正掌握。",
+                            "suggested_action": "不看资料解释一次 RRF。",
+                        },
+                    },
+                    snapshot={},
+                    policy={},
+                )
+            )
+            nudge = await create_coach_nudge(
+                session,
+                int(self.owner.id),
+                event_id=None,
+                skill_id="learning_priority",
+                policy={"channel": "agent_panel", "priority": "medium", "reason": "policy_allowed"},
+                result=skill_result,
+            )
+            started = await start_coach_action_attempt(session, int(self.owner.id), nudge["id"])
+            attempt_id = str(started["attempt"]["id"])
+            result = await add_concept_evidence(
+                int(other.id),
+                LearnerEvidenceRequest(
+                    evidence_type="recall",
+                    score=0.8,
+                    reliability=0.6,
+                    source_type="coach_practice",
+                    source_id=attempt_id,
+                    dedupe_key=f"coach-practice:wrong-concept:{attempt_id}",
+                    coach_action_attempt_id=attempt_id,
+                    payload={"response_text": "BM25 是一个基于词频和逆文档频率的稀疏检索打分方法。"},
+                ),
+                db=session,
+                current_user=self.owner,
+            )
+            await session.commit()
+
+        async with self.sessions() as session:
+            attempt = await session.get(CoachActionAttempt, attempt_id)
+            evidence = await session.get(LearnerEvidence, int(result["evidence"]["id"]))
+
+        self.assertFalse(result["coach_attribution"]["ok"])
+        self.assertEqual(result["coach_attribution"]["reason"], "not_attributed")
+        self.assertEqual(attempt.status, "started")
+        self.assertEqual(evidence.concept_id, int(other.id))
+
     async def test_event_projection_supports_explanation_application_and_hints(self):
         async with self.sessions() as session:
             concept = await upsert_concept(session, int(self.owner.id), "迁移应用")
@@ -183,6 +316,34 @@ class LearningRecommendationTests(unittest.IsolatedAsyncioTestCase):
                 limit=10, as_of=self.now, db=session, current_user=self.other,
             )
             self.assertEqual(result["items"], [])
+
+    async def test_new_wrong_question_first_review_is_one_day_later(self):
+        async with self.sessions() as session:
+            before = utc_now_db()
+            created = await create_wrong_question(
+                WrongQuestionCreate(content="A newly added mistake"),
+                db=session, current_user=self.owner,
+            )
+            after = utc_now_db()
+            wrong = await session.get(WrongQuestion, int(created["id"]))
+            schedule = await session.scalar(select(ReviewSchedule).where(
+                ReviewSchedule.user_id == self.owner.id,
+                ReviewSchedule.item_type == "question",
+                ReviewSchedule.item_id == wrong.id,
+            ))
+            self.assertGreaterEqual(wrong.next_review_at, before + timedelta(days=1))
+            self.assertLessEqual(wrong.next_review_at, after + timedelta(days=1))
+            self.assertEqual(schedule.scheduled_date, wrong.next_review_at)
+            self.assertEqual(created["next_review_at"], to_utc_iso(wrong.next_review_at))
+            self.assertEqual(wrong.review_count, 0)
+            self.assertEqual(schedule.interval_days, 1)
+            self.assertEqual(await count_due_reviews(session, self.owner.id, after), 0)
+            self.assertEqual(await count_due_reviews(
+                session, self.owner.id, wrong.next_review_at - timedelta(microseconds=1),
+            ), 0)
+            self.assertEqual(await count_due_reviews(
+                session, self.owner.id, wrong.next_review_at,
+            ), 1)
 
     async def test_wrong_question_and_review_backfill_concept_and_learning_evidence(self):
         async with self.sessions() as session:
